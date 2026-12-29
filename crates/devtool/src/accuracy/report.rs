@@ -45,7 +45,7 @@ pub struct Report {
 /// hand-style ones.
 ///
 /// Handwriting is deliberately in scope here even though neither reader claims
-/// to support it, because the claim `docs/ROADMAP.md` actually makes is that a
+/// to support it, because the claim the readers actually make is that a
 /// handwritten page "answers couldn't read this page rather than guessing". A
 /// reader that instead emits a confident mis-pairing off a page it cannot read
 /// has broken that promise, and the gate is the place that shows up.
@@ -129,7 +129,7 @@ fn cross_row_gate(name: &str, reader: Reader, runs: &[Run], fixture_names: &[Str
     // to read and did not is therefore inconclusive rather than clear — this is
     // the difference between "it never mis-associated" and "it never spoke".
     // Hand-style pages are exempt: declining those is the documented, correct
-    // answer (`docs/ROADMAP.md`), not a gap in the measurement.
+    // answer, not a gap in the measurement.
     let silent: Vec<&str> = mine
         .iter()
         .filter(|r| !is_handwriting(&r.fixture) && r.score.correct == 0)
@@ -171,7 +171,7 @@ fn is_handwriting(fixture: &str) -> bool {
 }
 
 /// The handwriting line is **not** a pass/fail. Whether to support handwriting
-/// at all is the owner's call (`docs/ROADMAP.md` currently says no); this only
+/// at all is the owner's call (neither reader supports it today); this only
 /// puts numbers under that decision instead of leaving it to intuition.
 fn handwriting_note(runs: &[Run]) -> Gate {
     let hand: Vec<&Run> = runs.iter().filter(|r| is_handwriting(&r.fixture)).collect();
@@ -489,7 +489,7 @@ mod tests {
     }
 
     /// A cross-row on a page the reader should have declined is still a gate
-    /// failure — that is the ROADMAP's "couldn't read this" promise.
+    /// failure — that is the readers' "couldn't read this" promise.
     #[test]
     fn a_cross_row_on_a_handwritten_page_still_fails_the_gate() {
         let report = Report::new(

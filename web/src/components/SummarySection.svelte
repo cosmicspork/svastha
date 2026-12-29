@@ -168,8 +168,8 @@
    * - dictionary off: point at Settings. Empty for a read-only recipient —
    *   there's no Settings screen to send them to, so the code alone has to
    *   speak for itself.
-   * - dictionary on, but nothing ships for this code's system (NDC, CPT —
-   *   see docs/ROADMAP.md): say so. "The dictionary may name it after an
+   * - dictionary on, but nothing ships for this code's system (NDC, CPT):
+   *   say so. "The dictionary may name it after an
    *   update" would be a promise no update can keep.
    * - dictionary on and the system covered: the code is genuinely absent from
    *   this edition, and a later one may carry it. */
