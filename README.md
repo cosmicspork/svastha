@@ -251,7 +251,7 @@ Issues and PRs are welcome. Conventional commits, one-line subjects; run
 
 ```bash
 cd web && bun install && bun run dev   # web app
-cargo build --workspace                # rust (rustup, stable)
+cargo build --workspace                # rust (rustup; version in rust-toolchain.toml)
 
 just            # list recipes
 just check      # fmt-check + clippy + svelte-check

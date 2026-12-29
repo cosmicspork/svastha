@@ -18,7 +18,8 @@ event schema, relay protocol). It is the source of truth.
 ## Tooling
 
 - Web: bun (`cd web && bun install`).
-- Rust: rustup (`brew install rustup && rustup default stable`).
+- Rust: rustup (`brew install rustup`); the version is pinned in
+  `rust-toolchain.toml`.
 - Tasks: `just` (run `just` to list).
 
 ## Conventions

@@ -6,7 +6,7 @@
 # store), so — like the relay — there is no OpenSSL/ca-certificates dependency to
 # carry, and the page reader (ocrs/rten) is pure Rust for the same reason.
 
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1.101.0-slim-bookworm AS builder
 WORKDIR /build
 COPY . .
 RUN cargo build -p svastha-node --release
