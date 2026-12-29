@@ -800,4 +800,3 @@ When the core patterns change, update together:
 - `spec/` (the written contract and test vectors) and
   `svastha_core::CONTRACT_VERSION`.
 - The `core` types that implement the contract.
-- `docs/ROADMAP.md`.

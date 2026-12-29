@@ -242,7 +242,6 @@ svelte-check + vitest, and the browser e2e suite.
 | `spec` | Written wire contract + test vectors. |
 | `fixtures` | Synthetic, PHI-free test data. |
 | `docs/ARCHITECTURE.md` | Source of truth for the design. |
-| `docs/ROADMAP.md` | Pending work; removed by the PR that ships it. |
 
 ### Developing
 
