@@ -92,11 +92,11 @@ pub struct Score {
 
 impl Score {
     pub fn precision(&self) -> Option<f64> {
-        (self.proposed > 0).then(|| self.correct as f64 / self.proposed as f64)
+        (self.proposed > 0).then_some(self.correct as f64 / self.proposed as f64)
     }
 
     pub fn recall(&self) -> Option<f64> {
-        (self.expected > 0).then(|| self.correct as f64 / self.expected as f64)
+        (self.expected > 0).then_some(self.correct as f64 / self.expected as f64)
     }
 }
 
