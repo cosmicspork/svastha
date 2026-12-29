@@ -48,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -74,7 +74,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup toolchain install
           rustup target add aarch64-linux-android
       - name: Install WebView libraries
         run: |
@@ -101,7 +101,9 @@ jobs:
       # The web build compiles crates/wasm to WASM via wasm-pack (see the
       # package.json "wasm" script), so the job needs the Rust wasm toolchain.
       - name: Install Rust (wasm32)
-        run: rustup target add wasm32-unknown-unknown
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
       - uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
         with:
           version: v0.13.1
@@ -126,7 +128,9 @@ jobs:
       # Same wasm toolchain as the web job: the Vite dev server that
       # Playwright launches runs `bun run wasm` (wasm-pack) on startup.
       - name: Install Rust (wasm32)
-        run: rustup target add wasm32-unknown-unknown
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
       - uses: jetli/wasm-pack-action@0d096b08b4e5a7de8c28de67e11e945404e9eefa # v0.4.0
         with:
           version: v0.13.1
