@@ -70,6 +70,11 @@ fmt-check:
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
 
+# the relay's request core on its own: no axum, no tokio, no filesystem
+relay-core-check:
+    rustup target add wasm32-unknown-unknown
+    cargo clippy -p svastha-relay --lib --no-default-features --target wasm32-unknown-unknown -- -D warnings
+
 # end-to-end PWA <-> relay browser smoke; also runs in CI as its own `e2e` job
 # (see .github/workflows/ci.yml). Kept out of `just all` since it needs cargo
 # and wasm-pack and is slow. Builds the relay, then Playwright starts the relay
@@ -110,6 +115,6 @@ accuracy *args:
 
 # --- aggregate ---
 
-check: fmt-check clippy web-check
+check: fmt-check clippy relay-core-check web-check
 
 all: check build test web-build tauri-check

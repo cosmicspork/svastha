@@ -74,7 +74,7 @@ mailbox item that was never namespaced away, or a blob an attacker
 overwrote. **There is no reliable way to tell these apart from the filename,
 or even from a blob you wrote yourself.** A blob id is entirely client-chosen
 (the relay only checks it's a short, filesystem-safe token — see `valid_id` in
-`src/routes.rs`); the `ev-`/`doc-`/`att-`/`cur-` convention is something the
+`src/core/routes.rs`); the `ev-`/`doc-`/`att-`/`cur-` convention is something the
 web client happens to follow, not something the relay enforces or ever did.
 So a file that doesn't match one of those prefixes is just as likely to be a
 legitimate custom id you're using as it is to be leftover mailbox residue —

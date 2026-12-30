@@ -1,43 +1,67 @@
-//! Request handlers. The blob, grant, and mailbox handlers are reached only
-//! behind the auth middleware, so they trust the [`Owner`] extension and scope
-//! every operation to it — one identity can never see another's blobs, grants,
-//! or mailbox items except where a grant explicitly says otherwise (the
-//! `/v0/shared/*` handlers).
+//! Request handlers. The blob, grant, and mailbox handlers take an [`Owner`],
+//! which only authentication can produce, and scope every operation to it — one
+//! identity can never see another's blobs, grants, or mailbox items except where
+//! a grant explicitly says otherwise (the `/v0/shared/*` handlers).
 
-use std::convert::Infallible;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use axum::{
-    body::Bytes,
-    extract::{Path, Query, State},
-    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
-    response::{
-        sse::{Event, KeepAlive, Sse},
-        Html, IntoResponse, Response,
-    },
-    Extension, Json,
-};
+use bytes::Bytes;
+use http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use qrcode::{render::svg, QrCode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use svastha_core::CONTRACT_VERSION;
-use tokio_stream::{wrappers::BroadcastStream, Stream, StreamExt};
 
-use crate::auth::Owner;
-use crate::grants::Grant;
-use crate::pokes::Poke;
-use crate::push::{subscription_key, Subscription};
-use crate::share::{ShareState, TombstoneReason};
-use crate::store::BlobStore;
-use crate::AppState;
+use super::auth::Owner;
+use super::grants::Grant;
+use super::pokes::Poke;
+use super::push::{subscription_key, Push, Subscription};
+use super::share::{ShareState, TombstoneReason};
+use super::store::BlobStore;
+use super::{Relay, Response};
 
-/// SSE heartbeat interval. A comment line every this often keeps the long-lived
-/// stream from being idled out by an intermediary — load balancers and reverse
-/// proxies commonly close a connection after ~60s of silence, so a keepalive
-/// comfortably inside that closes the gap. Operators terminating TLS in front of
-/// the relay should set the proxy read/idle timeout above this interval (see the
-/// relay README). Heartbeats are payload-free comments, never content.
-const SSE_HEARTBEAT: Duration = Duration::from_secs(30);
+/// Every handler answers this way: a response, or a bare status with no body.
+type Reply = Result<Response, StatusCode>;
+
+/// A storage failure the caller can do nothing about.
+fn internal<E>(_: E) -> StatusCode {
+    StatusCode::INTERNAL_SERVER_ERROR
+}
+
+fn typed(content_type: &'static str, body: impl Into<Bytes>) -> Response {
+    let mut resp = Response::new(body.into());
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    resp
+}
+
+fn octets(body: Vec<u8>) -> Response {
+    typed("application/octet-stream", body)
+}
+
+fn json<T: Serialize>(value: &T) -> Reply {
+    serde_json::to_vec(value)
+        .map(|body| typed("application/json", body))
+        .map_err(internal)
+}
+
+pub(super) fn empty(status: StatusCode) -> Response {
+    let mut resp = Response::new(Bytes::new());
+    *resp.status_mut() = status;
+    resp
+}
+
+/// `204`: the write or delete landed.
+fn done() -> Reply {
+    Ok(empty(StatusCode::NO_CONTENT))
+}
+
+/// `204` if there was something to delete, `404` if not.
+fn deleted(existed: bool) -> Reply {
+    if existed {
+        done()
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
+}
 
 /// Maximum mailbox item size: it carries one wrapped vault key plus a small
 /// JSON envelope, never anything larger, so a low cap keeps the mailbox from
@@ -45,7 +69,7 @@ const SSE_HEARTBEAT: Duration = Duration::from_secs(30);
 pub const MAILBOX_MAX_BODY: usize = 4096;
 
 /// Maximum sealed share-bundle size (8 MiB). Distinct from (and below) the
-/// global [`crate::auth::MAX_BODY`] blob cap: a share is a re-encrypted subset
+/// global [`super::auth::MAX_BODY`] blob cap: a share is a re-encrypted subset
 /// of a record built for one recipient, not a whole vault, so it gets its own,
 /// tighter ceiling without touching the blob contract.
 pub const SHARE_MAX_BODY: usize = 8 * 1024 * 1024;
@@ -70,7 +94,7 @@ pub const NEXT_HEADER: &str = "svastha-next";
 pub const SHARE_MAX_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 
 /// How long a tombstone (the marker left by expiry or revocation) is retained
-/// before [`crate::share::ShareStore::sweep`] deletes it (90 days). Long enough
+/// before [`super::share::ShareStore::sweep`] deletes it (90 days). Long enough
 /// that a recipient hitting a stale link still gets `410 Gone` rather than a
 /// confusing `404` well after the share ended.
 pub const SHARE_TOMBSTONE_MAX_AGE_SECS: u64 = 90 * 24 * 60 * 60;
@@ -118,52 +142,23 @@ const MAX_PAGE_SIZE: usize = 1000;
 const MAX_CURSOR_LEN: usize = 256;
 
 /// Liveness probe (unauthenticated).
-pub async fn health() -> &'static str {
-    "ok"
+pub(super) fn health() -> Response {
+    typed("text/plain; charset=utf-8", "ok")
 }
 
 #[derive(Serialize)]
-pub struct Info {
+struct Info {
     contract_version: u32,
 }
 
 /// Contract-version negotiation (unauthenticated).
-pub async fn info() -> Json<Info> {
-    Json(Info {
+pub(super) fn info() -> Reply {
+    json(&Info {
         contract_version: CONTRACT_VERSION,
     })
 }
 
-// --- push channel: payload-free SSE pokes (authenticated) ---
-
-/// Long-lived `text/event-stream` of payload-free pokes for the authenticated
-/// caller. Each poke is a "go pull" hint — an SSE `event:` naming which pull to
-/// run (`blobs` or `mailbox`), never a blob id, count, owner, or any content.
-/// The pull path stays the single source of truth, so this channel is lossy by
-/// design: a client that misses a poke (disconnected, or lagging past the
-/// buffer) simply finds the change on its next pull, at no correctness cost.
-///
-/// Subscription happens here, before the response is returned, so a poke that
-/// races the connection handshake is delivered rather than lost between them.
-pub async fn events(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = BroadcastStream::new(state.pokes.subscribe(&owner.0)).map(|result| {
-        let event = match result {
-            Ok(poke) => Event::default().event(poke.event_name()),
-            // The stream fell behind and dropped pokes (past the channel
-            // buffer). Lossy by design: emit one generic "pull everything" hint
-            // rather than name a class, and the full pull reconciles regardless.
-            Err(_) => Event::default().event("sync"),
-        };
-        // A single non-informative data byte so the event dispatches in a strict
-        // SSE parser (an event with an empty data buffer is not dispatched); the
-        // routing hint rides the event name, never the data.
-        Ok(event.data("1"))
-    });
-    Sse::new(stream).keep_alive(KeepAlive::new().interval(SSE_HEARTBEAT))
-}
+// --- pokes: telling readers there is something to pull ---
 
 /// Poke everyone who can read `owner`'s vault that a blob `id` changed: the
 /// owner's own other devices (always — the owner reads their whole vault), plus
@@ -176,42 +171,50 @@ pub async fn events(
 /// carries no id — the grantee never learns which blob changed). Grant lookup
 /// errors are swallowed for the same reason (the push channel is an
 /// optimization, not a source of truth).
-fn poke_vault_readers(state: &AppState, owner: &[u8; 32], id: &str) {
-    poke_identity(state, owner, Poke::Blobs);
-    let Ok(grantees) = state.grants.grantees_of(owner) else {
+async fn poke_vault_readers(relay: &Relay, owner: &[u8; 32], id: &str) {
+    poke_identity(relay, owner, Poke::Blobs).await;
+    let Ok(grantees) = relay.grants.grantees_of(owner).await else {
         return;
     };
-    let now = now_secs();
+    let now = (relay.now)();
     for grantee in grantees {
-        match state.grants.get(owner, &grantee) {
+        match relay.grants.get(owner, &grantee).await {
             Ok(Some(grant)) if !grant.is_expired(now) && grant.admits(id) => {
-                poke_identity(state, &grantee, Poke::Blobs);
+                poke_identity(relay, &grantee, Poke::Blobs).await;
             }
             _ => {}
         }
     }
 }
 
-/// Deliver a poke to an identity over *both* legs of the bus: the live SSE
-/// streams (real-time, always) and — for an identity with registered Web Push
-/// subscriptions and no live stream — Web Push (see [`crate::push`]). The Web
-/// Push leg is a no-op when push is unconfigured, is collapsed to at most one
-/// send per identity per window, and spawns its network I/O so it never blocks
-/// the write that poked.
-fn poke_identity(state: &AppState, identity: &[u8; 32], poke: Poke) {
-    state.pokes.poke(identity, poke);
-    if let Some(push) = state.push.as_ref() {
-        push.notify(&state.pokes, *identity);
+/// Deliver a poke to an identity over *both* legs of the bus: its live event
+/// streams (real-time, always) and Web Push (see [`super::push`]).
+///
+/// Web Push is skipped for an identity that holds a live stream: it is
+/// foregrounded and already got the real-time poke there, so a lock-screen buzz
+/// would be redundant. That is best-effort — a stream that drops in the same
+/// instant just means a missed push, which the next pull corrects.
+async fn poke_identity(relay: &Relay, identity: &[u8; 32], poke: Poke) {
+    relay.pokes.poke(identity, poke).await;
+    if let Some(push) = relay.push.as_ref() {
+        if !relay.pokes.has_live_stream(identity).await {
+            push.sender.notify(identity).await;
+        }
     }
 }
 
 // --- Web Push: subscription registration + VAPID key (authenticated) ---
 
 #[derive(Serialize)]
-pub struct VapidKey {
+struct VapidKey {
     /// The VAPID public key clients pass as `applicationServerKey` when they
     /// subscribe. Base64url, exactly as `web-push` and the browser expect.
     vapid_public_key: String,
+}
+
+/// The host's Web Push, or `503` when it offers none.
+fn push(relay: &Relay) -> Result<&Push, StatusCode> {
+    relay.push.as_ref().ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 /// Return the relay's VAPID public key so the PWA can subscribe with the right
@@ -219,14 +222,10 @@ pub struct VapidKey {
 /// not secret, but keeping the endpoint behind the standard handshake avoids a
 /// second auth scheme). `503` when the relay was started without a VAPID key —
 /// push is optional, and its absence tells the client to stay SSE-only.
-pub async fn get_vapid_key(State(state): State<AppState>) -> Response {
-    match state.push.as_ref() {
-        Some(push) => Json(VapidKey {
-            vapid_public_key: push.public_key().to_string(),
-        })
-        .into_response(),
-        None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
-    }
+pub(super) async fn get_vapid_key(relay: &Relay) -> Reply {
+    json(&VapidKey {
+        vapid_public_key: push(relay)?.sender.public_key().to_string(),
+    })
 }
 
 /// Register (or replace) a Web Push subscription for the authenticated identity.
@@ -235,29 +234,21 @@ pub async fn get_vapid_key(State(state): State<AppState>) -> Response {
 /// hold several subscriptions (one per device/browser); each is keyed by a hash
 /// of its endpoint, so re-registering the same device replaces its entry rather
 /// than piling up duplicates. `503` when push is unconfigured.
-pub async fn put_push(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    body: Bytes,
-) -> StatusCode {
-    let Some(push) = state.push.as_ref() else {
-        return StatusCode::SERVICE_UNAVAILABLE;
-    };
+pub(super) async fn put_push(relay: &Relay, owner: &Owner, body: Bytes) -> Reply {
+    let push = push(relay)?;
     if body.len() > MAX_PUSH_BODY {
-        return StatusCode::PAYLOAD_TOO_LARGE;
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    let sub: Subscription = match serde_json::from_slice(&body) {
-        Ok(sub) => sub,
-        Err(_) => return StatusCode::BAD_REQUEST,
-    };
+    let sub: Subscription = serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
     if sub.endpoint.is_empty() || sub.keys.p256dh.is_empty() || sub.keys.auth.is_empty() {
-        return StatusCode::BAD_REQUEST;
+        return Err(StatusCode::BAD_REQUEST);
     }
     let key = subscription_key(&sub.endpoint);
-    match push.store().put(&owner.0, &key, &sub) {
-        Ok(()) => StatusCode::NO_CONTENT,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    }
+    push.store
+        .put(owner.key(), &key, &sub)
+        .await
+        .map_err(internal)?;
+    done()
 }
 
 /// The minimal shape a `DELETE /v0/push` body needs: just the endpoint that
@@ -273,35 +264,25 @@ struct PushUnsubscribe {
 /// documented "unsubscribe this whole identity" affordance — e.g. a global "turn
 /// off notifications"). Idempotent: `204` whether or not anything matched, so a
 /// client can unsubscribe without first checking. `503` when push is unconfigured.
-pub async fn delete_push(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    body: Bytes,
-) -> StatusCode {
-    let Some(push) = state.push.as_ref() else {
-        return StatusCode::SERVICE_UNAVAILABLE;
-    };
+pub(super) async fn delete_push(relay: &Relay, owner: &Owner, body: Bytes) -> Reply {
+    let push = push(relay)?;
     if body.len() > MAX_PUSH_BODY {
-        return StatusCode::PAYLOAD_TOO_LARGE;
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    let result = if body.is_empty() {
-        push.store().delete_all(&owner.0).map(|_| ())
-    } else {
-        let unsub: PushUnsubscribe = match serde_json::from_slice(&body) {
-            Ok(u) => u,
-            Err(_) => return StatusCode::BAD_REQUEST,
-        };
-        if unsub.endpoint.is_empty() {
-            return StatusCode::BAD_REQUEST;
-        }
-        push.store()
-            .delete(&owner.0, &subscription_key(&unsub.endpoint))
-            .map(|_| ())
-    };
-    match result {
-        Ok(()) => StatusCode::NO_CONTENT,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    if body.is_empty() {
+        push.store.delete_all(owner.key()).await.map_err(internal)?;
+        return done();
     }
+    let unsub: PushUnsubscribe =
+        serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if unsub.endpoint.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    push.store
+        .delete(owner.key(), &subscription_key(&unsub.endpoint))
+        .await
+        .map_err(internal)?;
+    done()
 }
 
 // --- landing page: relay → device QR linking (unauthenticated) ---
@@ -316,7 +297,7 @@ const LANDING_TEMPLATE: &str = include_str!("landing.html");
 /// Serve the landing page. The relay's own address is derived from this
 /// request's headers, never configured, so it's always correct for whatever
 /// host or port the caller actually reached.
-pub async fn landing(State(state): State<AppState>, headers: HeaderMap) -> Html<String> {
+pub(super) async fn landing(relay: &Relay, headers: &HeaderMap) -> Reply {
     let proto = headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
@@ -330,7 +311,7 @@ pub async fn landing(State(state): State<AppState>, headers: HeaderMap) -> Html<
     let qr_card = match host {
         Some(host) => {
             let base_url = format!("{proto}://{host}");
-            let target = match &state.app_url {
+            let target = match &relay.app_url {
                 // Device → device linking (Settings' "Link another device")
                 // lands the new device straight on restore with the relay
                 // prefilled; see `web/src/routes/Onboard.svelte`.
@@ -348,7 +329,7 @@ pub async fn landing(State(state): State<AppState>, headers: HeaderMap) -> Html<
     let html = LANDING_TEMPLATE
         .replace("{qr_card}", &qr_card)
         .replace("{contract_version}", &CONTRACT_VERSION.to_string());
-    Html(html)
+    Ok(typed("text/html; charset=utf-8", html))
 }
 
 /// Render `target` as an inline SVG QR on a white card, with the same address
@@ -390,24 +371,20 @@ fn escape_html(s: &str) -> String {
 }
 
 /// Store (or replace) a blob for the authenticated owner.
-pub async fn put_blob(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(id): Path<String>,
-    body: Bytes,
-) -> Result<StatusCode, StatusCode> {
-    if !valid_id(&id) {
+pub(super) async fn put_blob(relay: &Relay, owner: &Owner, id: &str, body: Bytes) -> Reply {
+    if !valid_id(id) {
         return Err(StatusCode::BAD_REQUEST);
     }
-    state
+    relay
         .store
-        .put(&owner.0, &id, body.to_vec())
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .put(owner.key(), id, body.to_vec())
+        .await
+        .map_err(internal)?;
     // Blobs changed: poke the owner's other devices and any grantee whose scope
     // admits this id, so a connected client pulls promptly instead of waiting
     // for its timer.
-    poke_vault_readers(&state, &owner.0, &id);
-    Ok(StatusCode::NO_CONTENT)
+    poke_vault_readers(relay, owner.key(), id).await;
+    done()
 }
 
 /// Fetch a blob owned by the caller, as opaque octets. A `cur-` id additionally
@@ -417,24 +394,21 @@ pub async fn put_blob(
 /// the AAD-free hash; every other namespace is content-addressed already (a
 /// client never re-fetches an id it has) so an etag there would cost more than
 /// it saves.
-pub async fn get_blob(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    if !valid_id(&id) {
-        return StatusCode::BAD_REQUEST.into_response();
+pub(super) async fn get_blob(relay: &Relay, owner: &Owner, id: &str, headers: &HeaderMap) -> Reply {
+    if !valid_id(id) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    match state.store.get(&owner.0, &id) {
-        Ok(Some(blob)) => etag_response(&id, blob, &headers),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    let blob = relay
+        .store
+        .get(owner.key(), id)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(etag_response(id, blob, headers))
 }
 
 #[derive(Serialize)]
-pub struct BlobList {
+struct BlobList {
     ids: Vec<String>,
     /// The cursor to resume from, present only when more ids remain past this
     /// page. Absent (not `null`) on an unpaginated listing and on the final
@@ -448,10 +422,25 @@ pub struct BlobList {
 /// independent of each other; see [`paginate_ids`] for how an absent `limit`
 /// alongside a present `cursor` is handled, and [`framed_page`] for `include`.
 #[derive(Deserialize)]
-pub struct ListQuery {
+struct ListQuery {
     limit: Option<usize>,
     cursor: Option<String>,
     include: Option<String>,
+}
+
+/// Parse a listing's query string. A malformed one is the only `400` here that
+/// carries text, naming the parameter at fault.
+fn list_query(query: Option<&str>) -> Result<ListQuery, String> {
+    let pairs = form_urlencoded::parse(query.unwrap_or_default().as_bytes());
+    serde_path_to_error::deserialize(serde_urlencoded::Deserializer::new(pairs))
+        .map_err(|e| format!("Failed to deserialize query string: {e}"))
+}
+
+/// `400` with a line saying what was wrong.
+pub(super) fn bad_request(why: String) -> Response {
+    let mut resp = typed("text/plain; charset=utf-8", why);
+    *resp.status_mut() = StatusCode::BAD_REQUEST;
+    resp
 }
 
 /// Whether this listing request opted into inline blob bodies. Only `body` is
@@ -530,7 +519,7 @@ fn paginate_ids(
 /// semantics [`paginate_ids`] defines), so the caller resumes at the first id
 /// that did not ship. When the whole page ships, `next` is `paginate_ids`' own
 /// value and the walk proceeds exactly as the JSON listing's would.
-fn framed_page(
+async fn framed_page(
     store: &dyn BlobStore,
     owner: &[u8; 32],
     page: &[String],
@@ -539,9 +528,7 @@ fn framed_page(
     let mut body: Vec<u8> = Vec::new();
     let mut consumed: usize = 0;
     for id in page {
-        let size = store
-            .size(owner, id)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let size = store.size(owner, id).await.map_err(internal)?;
         // Deleted between the listing and this read: still consumed, so the
         // cursor moves past it, but there is nothing to frame.
         let Some(size) = size else {
@@ -556,9 +543,7 @@ fn framed_page(
         if !body.is_empty() && body.len() + frame_len > BATCH_BYTE_BUDGET {
             break;
         }
-        let blob = store
-            .get(owner, id)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let blob = store.get(owner, id).await.map_err(internal)?;
         // Deleted between the stat above and this read: same as the listing
         // race above, still consumed but nothing to frame.
         let Some(blob) = blob else {
@@ -589,7 +574,7 @@ fn framed_page(
     } else {
         page_next
     };
-    let mut resp = ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response();
+    let mut resp = octets(body);
     if let Some(next) = next {
         // Every caller filters ids through `valid_id` (see
         // `drop_unwritable_ids`) before they ever reach here, so `next` is
@@ -623,27 +608,22 @@ fn drop_unwritable_ids(ids: Vec<String>) -> Vec<String> {
 /// List the ids the caller has stored. See [`paginate_ids`] for the optional
 /// `limit`/`cursor` params' semantics, and [`framed_page`] for the optional
 /// `include=body` batched form.
-pub async fn list_blobs(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Query(query): Query<ListQuery>,
-) -> Result<Response, StatusCode> {
-    let ids = drop_unwritable_ids(
-        state
-            .store
-            .list(&owner.0)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-    );
+pub(super) async fn list_blobs(relay: &Relay, owner: &Owner, query: Option<&str>) -> Reply {
+    let query = match list_query(query) {
+        Ok(query) => query,
+        Err(why) => return Ok(bad_request(why)),
+    };
+    let ids = drop_unwritable_ids(relay.store.list(owner.key()).await.map_err(internal)?);
     if wants_bodies(&query) {
         // A framed page is always paginated: byte-compatibility only constrains
         // the JSON shape, and an unbounded body page is the very thing the byte
         // budget exists to prevent.
         let limit = Some(query.limit.unwrap_or(DEFAULT_PAGE_SIZE));
         let (page, next) = paginate_ids(ids, limit, query.cursor.as_deref())?;
-        return framed_page(&*state.store, &owner.0, &page, next);
+        return framed_page(&*relay.store, owner.key(), &page, next).await;
     }
     let (ids, next) = paginate_ids(ids, query.limit, query.cursor.as_deref())?;
-    Ok(Json(BlobList { ids, next }).into_response())
+    json(&BlobList { ids, next })
 }
 
 /// A strong validator over a blob's exact bytes: cheap and free of any AAD or
@@ -680,37 +660,34 @@ fn if_none_match_hits(headers: &HeaderMap, etag: &str) -> bool {
 /// response does not also carry these validators.
 fn etag_response(id: &str, blob: Vec<u8>, headers: &HeaderMap) -> Response {
     if !id.starts_with("cur-") {
-        return ([(header::CONTENT_TYPE, "application/octet-stream")], blob).into_response();
+        return octets(blob);
     }
     let etag = strong_etag(&blob);
     let etag_header = etag.parse().expect("hex + quotes is a valid header value");
     if if_none_match_hits(headers, &etag) {
-        let mut resp = StatusCode::NOT_MODIFIED.into_response();
+        let mut resp = empty(StatusCode::NOT_MODIFIED);
         resp.headers_mut().insert(header::ETAG, etag_header);
         return resp;
     }
-    let mut resp = ([(header::CONTENT_TYPE, "application/octet-stream")], blob).into_response();
+    let mut resp = octets(blob);
     resp.headers_mut().insert(header::ETAG, etag_header);
     resp
 }
 
-pub async fn delete_blob(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(id): Path<String>,
-) -> StatusCode {
-    if !valid_id(&id) {
-        return StatusCode::BAD_REQUEST;
+pub(super) async fn delete_blob(relay: &Relay, owner: &Owner, id: &str) -> Reply {
+    if !valid_id(id) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    match state.store.delete(&owner.0, &id) {
-        Ok(true) => {
-            // The blob set changed; poke readers the same as on a write.
-            poke_vault_readers(&state, &owner.0, &id);
-            StatusCode::NO_CONTENT
-        }
-        Ok(false) => StatusCode::NOT_FOUND,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    let existed = relay
+        .store
+        .delete(owner.key(), id)
+        .await
+        .map_err(internal)?;
+    if existed {
+        // The blob set changed; poke readers the same as on a write.
+        poke_vault_readers(relay, owner.key(), id).await;
     }
+    deleted(existed)
 }
 
 /// A blob id is a short, filesystem-safe token — no path separators, never `.`
@@ -751,13 +728,13 @@ fn valid_pubkey_hex(s: &str) -> Option<[u8; 32]> {
 /// that never sends a body produces, so old and new callers coexist. Because the
 /// auth preimage binds the body hash, the scope is covered by the caller's
 /// signature for free; no separate binding is needed.
-pub async fn put_grant(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(grantee_hex): Path<String>,
+pub(super) async fn put_grant(
+    relay: &Relay,
+    owner: &Owner,
+    grantee_hex: &str,
     body: Bytes,
-) -> Result<StatusCode, StatusCode> {
-    let grantee = valid_pubkey_hex(&grantee_hex).ok_or(StatusCode::BAD_REQUEST)?;
+) -> Reply {
+    let grantee = valid_pubkey_hex(grantee_hex).ok_or(StatusCode::BAD_REQUEST)?;
     // Empty body = unscoped grant (and the legacy no-body request shape).
     let grant: Grant = if body.is_empty() {
         Grant::default()
@@ -772,67 +749,55 @@ pub async fn put_grant(
     {
         return Err(StatusCode::BAD_REQUEST);
     }
-    state
+    relay
         .grants
-        .put(&owner.0, &grantee, &grant)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(StatusCode::NO_CONTENT)
+        .put(owner.key(), &grantee, &grant)
+        .await
+        .map_err(internal)?;
+    done()
 }
 
 /// Revoke a grant. Only stops future reads — it cannot retract anything the
 /// grantee has already synced (see `docs/ARCHITECTURE.md`, "Vaults and grants");
 /// the UI is responsible for saying so.
-pub async fn delete_grant(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(grantee_hex): Path<String>,
-) -> StatusCode {
-    let Some(grantee) = valid_pubkey_hex(&grantee_hex) else {
-        return StatusCode::BAD_REQUEST;
-    };
-    match state.grants.delete(&owner.0, &grantee) {
-        Ok(true) => StatusCode::NO_CONTENT,
-        Ok(false) => StatusCode::NOT_FOUND,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    }
+pub(super) async fn delete_grant(relay: &Relay, owner: &Owner, grantee_hex: &str) -> Reply {
+    let grantee = valid_pubkey_hex(grantee_hex).ok_or(StatusCode::BAD_REQUEST)?;
+    let existed = relay.grants.delete(owner.key(), &grantee).await;
+    deleted(existed.map_err(internal)?)
 }
 
 #[derive(Serialize)]
-pub struct GranteeList {
+struct GranteeList {
     grantees: Vec<String>,
 }
 
-pub async fn list_grants(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-) -> Result<Json<GranteeList>, StatusCode> {
-    let grantees = state
+pub(super) async fn list_grants(relay: &Relay, owner: &Owner) -> Reply {
+    let grantees = relay
         .grants
-        .grantees_of(&owner.0)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(GranteeList {
+        .grantees_of(owner.key())
+        .await
+        .map_err(internal)?;
+    json(&GranteeList {
         grantees: grantees.iter().map(hex::encode).collect(),
-    }))
+    })
 }
 
 // --- shared: reading a vault someone else granted the caller ---
 
 #[derive(Serialize)]
-pub struct OwnerList {
+struct OwnerList {
     owners: Vec<String>,
 }
 
-pub async fn list_shared(
-    State(state): State<AppState>,
-    Extension(caller): Extension<Owner>,
-) -> Result<Json<OwnerList>, StatusCode> {
-    let owners = state
+pub(super) async fn list_shared(relay: &Relay, caller: &Owner) -> Reply {
+    let owners = relay
         .grants
-        .granters_to(&caller.0)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(OwnerList {
+        .granters_to(caller.key())
+        .await
+        .map_err(internal)?;
+    json(&OwnerList {
         owners: owners.iter().map(hex::encode).collect(),
-    }))
+    })
 }
 
 /// List `owner`'s blob ids, gated on a live grant from `owner` to the caller.
@@ -851,30 +816,29 @@ pub async fn list_shared(
 /// batched form — which composes the same way, since it runs after both the
 /// grant check and the scope filter, so it can only ever carry bodies for ids
 /// this caller could already have fetched one at a time.
-pub async fn list_shared_blobs(
-    State(state): State<AppState>,
-    Extension(caller): Extension<Owner>,
-    Path(owner_hex): Path<String>,
-    Query(query): Query<ListQuery>,
-) -> Result<Response, StatusCode> {
-    let owner = valid_pubkey_hex(&owner_hex).ok_or(StatusCode::BAD_REQUEST)?;
-    let grant = live_grant(&state, &owner, &caller.0)?;
-    let ids: Vec<String> = drop_unwritable_ids(
-        state
-            .store
-            .list(&owner)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-    )
-    .into_iter()
-    .filter(|id| grant.admits(id))
-    .collect();
+pub(super) async fn list_shared_blobs(
+    relay: &Relay,
+    caller: &Owner,
+    owner_hex: &str,
+    query: Option<&str>,
+) -> Reply {
+    let query = match list_query(query) {
+        Ok(query) => query,
+        Err(why) => return Ok(bad_request(why)),
+    };
+    let owner = valid_pubkey_hex(owner_hex).ok_or(StatusCode::BAD_REQUEST)?;
+    let grant = live_grant(relay, &owner, caller.key()).await?;
+    let ids: Vec<String> = drop_unwritable_ids(relay.store.list(&owner).await.map_err(internal)?)
+        .into_iter()
+        .filter(|id| grant.admits(id))
+        .collect();
     if wants_bodies(&query) {
         let limit = Some(query.limit.unwrap_or(DEFAULT_PAGE_SIZE));
         let (page, next) = paginate_ids(ids, limit, query.cursor.as_deref())?;
-        return framed_page(&*state.store, &owner, &page, next);
+        return framed_page(&*relay.store, &owner, &page, next).await;
     }
     let (ids, next) = paginate_ids(ids, query.limit, query.cursor.as_deref())?;
-    Ok(Json(BlobList { ids, next }).into_response())
+    json(&BlobList { ids, next })
 }
 
 /// Fetch the caller's live grant on `owner`, or `Err(404)` when there is no
@@ -882,9 +846,13 @@ pub async fn list_shared_blobs(
 /// two-404 non-leak rule keeps holding: a probing caller cannot tell an expired
 /// grant, a revoked one, and one that never existed apart. Returns the grant so
 /// callers can apply its prefix allowlist.
-fn live_grant(state: &AppState, owner: &[u8; 32], caller: &[u8; 32]) -> Result<Grant, StatusCode> {
-    match state.grants.get(owner, caller) {
-        Ok(Some(grant)) if !grant.is_expired(now_secs()) => Ok(grant),
+async fn live_grant(
+    relay: &Relay,
+    owner: &[u8; 32],
+    caller: &[u8; 32],
+) -> Result<Grant, StatusCode> {
+    match relay.grants.get(owner, caller).await {
+        Ok(Some(grant)) if !grant.is_expired((relay.now)()) => Ok(grant),
         Ok(_) => Err(StatusCode::NOT_FOUND),
         Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
@@ -901,32 +869,30 @@ fn live_grant(state: &AppState, owner: &[u8; 32], caller: &[u8; 32]) -> Result<G
 /// own-vault fetch (see [`etag_response`]) — the node's grant is the case this
 /// exists for: it is a continuous grantee of `cur-` and would otherwise re-pull
 /// every curation record's full body on every sync.
-pub async fn get_shared_blob(
-    State(state): State<AppState>,
-    Extension(caller): Extension<Owner>,
-    Path((owner_hex, id)): Path<(String, String)>,
-    headers: HeaderMap,
-) -> Response {
-    let Some(owner) = valid_pubkey_hex(&owner_hex) else {
-        return StatusCode::BAD_REQUEST.into_response();
-    };
-    if !valid_id(&id) {
-        return StatusCode::BAD_REQUEST.into_response();
+pub(super) async fn get_shared_blob(
+    relay: &Relay,
+    caller: &Owner,
+    owner_hex: &str,
+    id: &str,
+    headers: &HeaderMap,
+) -> Reply {
+    let owner = valid_pubkey_hex(owner_hex).ok_or(StatusCode::BAD_REQUEST)?;
+    if !valid_id(id) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    let grant = match live_grant(&state, &owner, &caller.0) {
-        Ok(grant) => grant,
-        Err(status) => return status.into_response(),
-    };
+    let grant = live_grant(relay, &owner, caller.key()).await?;
     // An id outside the allowlist is invisible: same 404 as a missing blob, so
     // the excluded namespace is indistinguishable from an empty one.
-    if !grant.admits(&id) {
-        return StatusCode::NOT_FOUND.into_response();
+    if !grant.admits(id) {
+        return Err(StatusCode::NOT_FOUND);
     }
-    match state.store.get(&owner, &id) {
-        Ok(Some(blob)) => etag_response(&id, blob, &headers),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    let blob = relay
+        .store
+        .get(&owner, id)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok(etag_response(id, blob, headers))
 }
 
 // --- mailbox: a store-and-forward drop box for wrapped vault keys ---
@@ -937,50 +903,46 @@ pub async fn get_shared_blob(
 /// `web/src/lib/exchange.ts`), and depositing costs the sender nothing an
 /// attacker would want (it cannot read or overwrite anyone else's item; ids
 /// are scoped per recipient).
-pub async fn put_mailbox(
-    State(state): State<AppState>,
-    Extension(from): Extension<Owner>,
-    Path((recipient_hex, id)): Path<(String, String)>,
+pub(super) async fn put_mailbox(
+    relay: &Relay,
+    from: &Owner,
+    recipient_hex: &str,
+    id: &str,
     body: Bytes,
-) -> Result<StatusCode, StatusCode> {
-    let recipient = valid_pubkey_hex(&recipient_hex).ok_or(StatusCode::BAD_REQUEST)?;
-    if !valid_id(&id) {
+) -> Reply {
+    let recipient = valid_pubkey_hex(recipient_hex).ok_or(StatusCode::BAD_REQUEST)?;
+    if !valid_id(id) {
         return Err(StatusCode::BAD_REQUEST);
     }
     if body.len() > MAILBOX_MAX_BODY {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
-    state
+    relay
         .mailbox
-        .put(&recipient, &id, from.0, body.to_vec())
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // A deposit landed: poke the recipient (SSE + Web Push) to pull the mailbox.
-    poke_identity(&state, &recipient, Poke::Mailbox);
-    Ok(StatusCode::NO_CONTENT)
+        .put(&recipient, id, *from.key(), body.to_vec())
+        .await
+        .map_err(internal)?;
+    // A deposit landed: poke the recipient to pull the mailbox.
+    poke_identity(relay, &recipient, Poke::Mailbox).await;
+    done()
 }
 
 #[derive(Serialize)]
-pub struct MailboxItemSummary {
+struct MailboxItemSummary {
     id: String,
     from: String,
 }
 
 #[derive(Serialize)]
-pub struct MailboxList {
+struct MailboxList {
     items: Vec<MailboxItemSummary>,
 }
 
 /// List the caller's mailbox items (no bodies — just enough to decide what to
 /// fetch).
-pub async fn list_mailbox(
-    State(state): State<AppState>,
-    Extension(caller): Extension<Owner>,
-) -> Result<Json<MailboxList>, StatusCode> {
-    let items = state
-        .mailbox
-        .list(&caller.0)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(MailboxList {
+pub(super) async fn list_mailbox(relay: &Relay, caller: &Owner) -> Reply {
+    let items = relay.mailbox.list(caller.key()).await.map_err(internal)?;
+    json(&MailboxList {
         items: items
             .into_iter()
             .map(|(id, from)| MailboxItemSummary {
@@ -988,49 +950,39 @@ pub async fn list_mailbox(
                 from: hex::encode(from),
             })
             .collect(),
-    }))
+    })
 }
 
 /// Fetch one of the caller's mailbox items. The depositor's identity travels
 /// as the `svastha-from` response header — the relay attests who deposited it
 /// (their signature verified through the auth middleware), which the client
 /// then binds to the payload's claimed identity (see `web/src/lib/exchange.ts`).
-pub async fn get_mailbox(
-    State(state): State<AppState>,
-    Extension(caller): Extension<Owner>,
-    Path(id): Path<String>,
-) -> Response {
-    if !valid_id(&id) {
-        return StatusCode::BAD_REQUEST.into_response();
+pub(super) async fn get_mailbox(relay: &Relay, caller: &Owner, id: &str) -> Reply {
+    if !valid_id(id) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    match state.mailbox.get(&caller.0, &id) {
-        Ok(Some((blob, from))) => {
-            let headers = [
-                (header::CONTENT_TYPE, "application/octet-stream".to_string()),
-                (HeaderName::from_static("svastha-from"), hex::encode(from)),
-            ];
-            (headers, blob).into_response()
-        }
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
+    let (blob, from) = relay
+        .mailbox
+        .get(caller.key(), id)
+        .await
+        .map_err(internal)?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let mut resp = octets(blob);
+    resp.headers_mut().insert(
+        HeaderName::from_static("svastha-from"),
+        HeaderValue::from_str(&hex::encode(from)).map_err(internal)?,
+    );
+    Ok(resp)
 }
 
 /// Delete one of the caller's mailbox items (accept or decline both end with
 /// this).
-pub async fn delete_mailbox(
-    State(state): State<AppState>,
-    Extension(caller): Extension<Owner>,
-    Path(id): Path<String>,
-) -> StatusCode {
-    if !valid_id(&id) {
-        return StatusCode::BAD_REQUEST;
+pub(super) async fn delete_mailbox(relay: &Relay, caller: &Owner, id: &str) -> Reply {
+    if !valid_id(id) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    match state.mailbox.delete(&caller.0, &id) {
-        Ok(true) => StatusCode::NO_CONTENT,
-        Ok(false) => StatusCode::NOT_FOUND,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-    }
+    let existed = relay.mailbox.delete(caller.key(), id).await;
+    deleted(existed.map_err(internal)?)
 }
 
 // --- shares: sealed bundles fetched by an unguessable bearer token ---
@@ -1040,13 +992,6 @@ pub async fn delete_mailbox(
 /// unauthenticated, so the token *is* the credential.
 fn valid_share_token(token: &str) -> bool {
     token.len() >= MIN_SHARE_TOKEN_LEN && valid_id(token)
-}
-
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Upload (or replace) a sealed share bundle for the authenticated owner. The
@@ -1059,26 +1004,26 @@ fn now_secs() -> u64 {
 /// recipient who also holds a relay account — gets the same `404` as
 /// [`delete_share`]'s wrong-owner branch, so it can neither hijack a live token
 /// nor squat on a tombstoned one.
-pub async fn put_share(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(token): Path<String>,
-    headers: HeaderMap,
+pub(super) async fn put_share(
+    relay: &Relay,
+    owner: &Owner,
+    token: &str,
+    headers: &HeaderMap,
     body: Bytes,
-) -> Result<StatusCode, StatusCode> {
-    if !valid_share_token(&token) {
+) -> Reply {
+    if !valid_share_token(token) {
         return Err(StatusCode::BAD_REQUEST);
     }
     if body.len() > SHARE_MAX_BODY {
         return Err(StatusCode::PAYLOAD_TOO_LARGE);
     }
     // A token, once used, is bound to its creating owner — live or tombstoned.
-    match state.shares.owner(&token) {
-        Ok(Some((stored, _))) if stored != owner.0 => return Err(StatusCode::NOT_FOUND),
+    match relay.shares.owner(token).await {
+        Ok(Some((stored, _))) if stored != *owner.key() => return Err(StatusCode::NOT_FOUND),
         Ok(_) => {}
         Err(_) => return Err(StatusCode::INTERNAL_SERVER_ERROR),
     }
-    let now = now_secs();
+    let now = (relay.now)();
     let ceiling = now.saturating_add(SHARE_MAX_TTL_SECS);
     let requested = headers
         .get(SHARE_EXPIRES_HEADER)
@@ -1086,11 +1031,12 @@ pub async fn put_share(
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(ceiling);
     let expires_at = requested.min(ceiling);
-    state
+    relay
         .shares
-        .put(&token, owner.0, body.to_vec(), now, expires_at)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(StatusCode::NO_CONTENT)
+        .put(token, *owner.key(), body.to_vec(), now, expires_at)
+        .await
+        .map_err(internal)?;
+    done()
 }
 
 /// Fetch a share bundle by token. **This is the system's only unauthenticated
@@ -1100,27 +1046,23 @@ pub async fn put_share(
 /// this endpoint distinguishes gone from never-existed to give a better error:
 /// `200` live, `410 Gone` for an expired (detected and tombstoned lazily here)
 /// or revoked share, `404` for a token that never existed. See `spec/README.md`.
-pub async fn get_share(State(state): State<AppState>, Path(token): Path<String>) -> Response {
-    if !valid_share_token(&token) {
-        return StatusCode::BAD_REQUEST.into_response();
+pub(super) async fn get_share(relay: &Relay, token: &str) -> Reply {
+    if !valid_share_token(token) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    match state.shares.get(&token) {
-        Ok(ShareState::Missing) => StatusCode::NOT_FOUND.into_response(),
-        Ok(ShareState::Tombstone { .. }) => StatusCode::GONE.into_response(),
-        Ok(ShareState::Live { expires_at, .. }) if expires_at <= now_secs() => {
+    match relay.shares.get(token).await.map_err(internal)? {
+        ShareState::Missing => Err(StatusCode::NOT_FOUND),
+        ShareState::Tombstone { .. } => Err(StatusCode::GONE),
+        ShareState::Live { expires_at, .. } if expires_at <= (relay.now)() => {
             // Lazy expiry: drop the bundle bytes and leave a tombstone so this
             // and later fetches answer 410, not 404, and stop serving content.
-            let _ = state
+            let _ = relay
                 .shares
-                .tombstone(&token, TombstoneReason::Expired, now_secs());
-            StatusCode::GONE.into_response()
+                .tombstone(token, TombstoneReason::Expired, (relay.now)())
+                .await;
+            Err(StatusCode::GONE)
         }
-        Ok(ShareState::Live { sealed_bundle, .. }) => (
-            [(header::CONTENT_TYPE, "application/octet-stream")],
-            sealed_bundle,
-        )
-            .into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        ShareState::Live { sealed_bundle, .. } => Ok(octets(sealed_bundle)),
     }
 }
 
@@ -1131,45 +1073,36 @@ pub async fn get_share(State(state): State<AppState>, Path(token): Path<String>)
 /// the bundle bytes and leaves a `revoked` tombstone; revocation only stops
 /// *future* fetches and cannot recall what was already pulled (the client says
 /// so). `204` on success, `404` if the token never existed.
-pub async fn delete_share(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-    Path(token): Path<String>,
-) -> StatusCode {
-    if !valid_share_token(&token) {
-        return StatusCode::BAD_REQUEST;
+pub(super) async fn delete_share(relay: &Relay, owner: &Owner, token: &str) -> Reply {
+    if !valid_share_token(token) {
+        return Err(StatusCode::BAD_REQUEST);
     }
-    match state.shares.owner(&token) {
-        Ok(None) => StatusCode::NOT_FOUND,
+    match relay.shares.owner(token).await.map_err(internal)? {
+        None => Err(StatusCode::NOT_FOUND),
         // Not the caller's share → indistinguishable from "never existed".
-        Ok(Some((stored, _))) if stored != owner.0 => StatusCode::NOT_FOUND,
-        Ok(Some((_, is_live))) => {
-            if is_live {
-                match state
-                    .shares
-                    .tombstone(&token, TombstoneReason::Revoked, now_secs())
-                {
-                    Ok(_) => StatusCode::NO_CONTENT,
-                    Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
-                }
-            } else {
-                // Already tombstoned (expired or a prior revoke): revoke is idempotent.
-                StatusCode::NO_CONTENT
-            }
+        Some((stored, _)) if stored != *owner.key() => Err(StatusCode::NOT_FOUND),
+        Some((_, true)) => {
+            relay
+                .shares
+                .tombstone(token, TombstoneReason::Revoked, (relay.now)())
+                .await
+                .map_err(internal)?;
+            done()
         }
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        // Already tombstoned (expired or a prior revoke): revoke is idempotent.
+        Some((_, false)) => done(),
     }
 }
 
 #[derive(Serialize)]
-pub struct ShareInfo {
+struct ShareInfo {
     token: String,
     created_at: u64,
     expires_at: u64,
 }
 
 #[derive(Serialize)]
-pub struct ShareList {
+struct ShareList {
     shares: Vec<ShareInfo>,
 }
 
@@ -1181,15 +1114,13 @@ pub struct ShareList {
 /// it. A share whose `expires_at` has passed is filtered out here even if the
 /// store hasn't yet lazily tombstoned it on a `GET /v0/share/{token}` — the
 /// listing and the read path must agree on what's still live.
-pub async fn list_shares(
-    State(state): State<AppState>,
-    Extension(owner): Extension<Owner>,
-) -> Result<Json<ShareList>, StatusCode> {
-    let now = now_secs();
-    let shares = state
+pub(super) async fn list_shares(relay: &Relay, owner: &Owner) -> Reply {
+    let now = (relay.now)();
+    let shares = relay
         .shares
-        .list_by_owner(owner.0)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .list_by_owner(*owner.key())
+        .await
+        .map_err(internal)?
         .into_iter()
         .filter(|(_, _, expires_at)| *expires_at > now)
         .map(|(token, created_at, expires_at)| ShareInfo {
@@ -1198,12 +1129,13 @@ pub async fn list_shares(
             expires_at,
         })
         .collect();
-    Ok(Json(ShareList { shares }))
+    json(&ShareList { shares })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
     use std::collections::HashMap;
     use std::io;
     use std::sync::Mutex;
@@ -1217,31 +1149,32 @@ mod tests {
         get_calls: Mutex<Vec<String>>,
     }
 
+    #[async_trait]
     impl BlobStore for CountingStore {
-        fn put(&self, _owner: &[u8; 32], _id: &str, _blob: Vec<u8>) -> io::Result<()> {
+        async fn put(&self, _owner: &[u8; 32], _id: &str, _blob: Vec<u8>) -> io::Result<()> {
             unimplemented!("not exercised by framed_page")
         }
 
-        fn get(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
+        async fn get(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
             self.get_calls.lock().unwrap().push(id.to_string());
             Ok(self.blobs.get(id).cloned())
         }
 
-        fn size(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
+        async fn size(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
             Ok(self.blobs.get(id).map(|b| b.len() as u64))
         }
 
-        fn list(&self, _owner: &[u8; 32]) -> io::Result<Vec<String>> {
+        async fn list(&self, _owner: &[u8; 32]) -> io::Result<Vec<String>> {
             unimplemented!("not exercised by framed_page")
         }
 
-        fn delete(&self, _owner: &[u8; 32], _id: &str) -> io::Result<bool> {
+        async fn delete(&self, _owner: &[u8; 32], _id: &str) -> io::Result<bool> {
             unimplemented!("not exercised by framed_page")
         }
     }
 
-    #[test]
-    fn framed_page_never_reads_a_blob_the_stat_shows_wont_fit() {
+    #[tokio::test]
+    async fn framed_page_never_reads_a_blob_the_stat_shows_wont_fit() {
         let owner = [0u8; 32];
         let mut blobs = HashMap::new();
         blobs.insert("a".to_string(), vec![1u8; 1024]);
@@ -1254,7 +1187,7 @@ mod tests {
         };
         let page = vec!["a".to_string(), "b".to_string()];
 
-        let resp = framed_page(&store, &owner, &page, None).unwrap();
+        let resp = framed_page(&store, &owner, &page, None).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
         assert_eq!(
@@ -1264,8 +1197,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn framed_page_omits_the_cursor_header_instead_of_panicking_on_an_unencodable_id() {
+    #[tokio::test]
+    async fn framed_page_omits_the_cursor_header_instead_of_panicking_on_an_unencodable_id() {
         // Defense in depth: every caller filters ids through `valid_id` (see
         // `drop_unwritable_ids`) before a listing ever reaches `framed_page`,
         // so this should never fire in practice. Exercised directly here,
@@ -1284,7 +1217,9 @@ mod tests {
         // `page_next` mimics `paginate_ids` reporting more ids remain past
         // this page, with the bad id as the last one seen — the case that
         // used to reach the removed `.expect()`.
-        let resp = framed_page(&store, &owner, &page, Some(bad_id)).unwrap();
+        let resp = framed_page(&store, &owner, &page, Some(bad_id))
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert!(
             resp.headers().get(NEXT_HEADER).is_none(),
@@ -1301,30 +1236,31 @@ mod tests {
         blobs: HashMap<String, Vec<u8>>,
     }
 
+    #[async_trait]
     impl BlobStore for RacyStore {
-        fn put(&self, _owner: &[u8; 32], _id: &str, _blob: Vec<u8>) -> io::Result<()> {
+        async fn put(&self, _owner: &[u8; 32], _id: &str, _blob: Vec<u8>) -> io::Result<()> {
             unimplemented!("not exercised by framed_page")
         }
 
-        fn get(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
+        async fn get(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
             Ok(self.blobs.get(id).cloned())
         }
 
-        fn size(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
+        async fn size(&self, _owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
             Ok(self.reported_sizes.get(id).copied())
         }
 
-        fn list(&self, _owner: &[u8; 32]) -> io::Result<Vec<String>> {
+        async fn list(&self, _owner: &[u8; 32]) -> io::Result<Vec<String>> {
             unimplemented!("not exercised by framed_page")
         }
 
-        fn delete(&self, _owner: &[u8; 32], _id: &str) -> io::Result<bool> {
+        async fn delete(&self, _owner: &[u8; 32], _id: &str) -> io::Result<bool> {
             unimplemented!("not exercised by framed_page")
         }
     }
 
-    #[test]
-    fn framed_page_rechecks_the_real_size_after_a_racy_stat() {
+    #[tokio::test]
+    async fn framed_page_rechecks_the_real_size_after_a_racy_stat() {
         let owner = [0u8; 32];
         let a = vec![1u8; 1024];
         // "b"'s stat lies: it reports small enough to fit right after "a",
@@ -1342,7 +1278,7 @@ mod tests {
         };
         let page = vec!["a".to_string(), "b".to_string()];
 
-        let resp = framed_page(&store, &owner, &page, None).unwrap();
+        let resp = framed_page(&store, &owner, &page, None).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()

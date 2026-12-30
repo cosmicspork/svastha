@@ -1,10 +1,5 @@
-//! Mailbox storage: a store-and-forward drop box for wrapped vault keys. A
-//! grant (`grants.rs`) authorizes reading a vault's blobs, but the vault key
-//! itself still has to reach the grantee somehow — it travels here, wrapped
-//! (ECIES) to the grantee's X25519 key, so the relay never sees it in the
-//! clear. Any authed identity may deposit into any mailbox (there is nothing to
-//! protect: the payload is opaque and the recipient chooses whether to trust
-//! it); reading and deleting are scoped to the recipient.
+//! The container shell's [`MailboxStore`]s: in-memory and filesystem. The trait
+//! and what a mailbox is for live in [`crate::core::mailbox`].
 
 use std::collections::HashMap;
 use std::fs;
@@ -12,23 +7,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use async_trait::async_trait;
 use tempfile::NamedTempFile;
 
-/// A store of opaque mailbox items, each tagged with the depositor's identity
-/// so the recipient can verify who claims to have sent it (see the
-/// `svastha-from` response header in `routes.rs`). Implementations must be
-/// cheap to share across request handlers (`Send + Sync`); `id` is
-/// caller-validated (see the route layer's `valid_id`).
-pub trait MailboxStore: Send + Sync {
-    /// Deposit an item for `recipient`. Replaces any existing item under `id`.
-    fn put(&self, recipient: &[u8; 32], id: &str, from: [u8; 32], blob: Vec<u8>) -> io::Result<()>;
-    /// List `recipient`'s items: `(id, from)` pairs, no bodies.
-    fn list(&self, recipient: &[u8; 32]) -> io::Result<Vec<(String, [u8; 32])>>;
-    /// Fetch one item's `(blob, from)`, or `None` if absent.
-    fn get(&self, recipient: &[u8; 32], id: &str) -> io::Result<Option<(Vec<u8>, [u8; 32])>>;
-    /// Delete an item; returns whether one existed.
-    fn delete(&self, recipient: &[u8; 32], id: &str) -> io::Result<bool>;
-}
+pub use crate::core::mailbox::*;
 
 type Item = ([u8; 32], Vec<u8>); // (from, blob)
 type Recipients = HashMap<[u8; 32], HashMap<String, Item>>;
@@ -45,8 +27,15 @@ impl MemoryMailboxStore {
     }
 }
 
+#[async_trait]
 impl MailboxStore for MemoryMailboxStore {
-    fn put(&self, recipient: &[u8; 32], id: &str, from: [u8; 32], blob: Vec<u8>) -> io::Result<()> {
+    async fn put(
+        &self,
+        recipient: &[u8; 32],
+        id: &str,
+        from: [u8; 32],
+        blob: Vec<u8>,
+    ) -> io::Result<()> {
         self.recipients
             .lock()
             .unwrap()
@@ -56,7 +45,7 @@ impl MailboxStore for MemoryMailboxStore {
         Ok(())
     }
 
-    fn list(&self, recipient: &[u8; 32]) -> io::Result<Vec<(String, [u8; 32])>> {
+    async fn list(&self, recipient: &[u8; 32]) -> io::Result<Vec<(String, [u8; 32])>> {
         Ok(self
             .recipients
             .lock()
@@ -71,7 +60,7 @@ impl MailboxStore for MemoryMailboxStore {
             .unwrap_or_default())
     }
 
-    fn get(&self, recipient: &[u8; 32], id: &str) -> io::Result<Option<(Vec<u8>, [u8; 32])>> {
+    async fn get(&self, recipient: &[u8; 32], id: &str) -> io::Result<Option<(Vec<u8>, [u8; 32])>> {
         Ok(self
             .recipients
             .lock()
@@ -81,7 +70,7 @@ impl MailboxStore for MemoryMailboxStore {
             .map(|(from, blob)| (blob.clone(), *from)))
     }
 
-    fn delete(&self, recipient: &[u8; 32], id: &str) -> io::Result<bool> {
+    async fn delete(&self, recipient: &[u8; 32], id: &str) -> io::Result<bool> {
         Ok(self
             .recipients
             .lock()
@@ -134,8 +123,15 @@ impl FsMailboxStore {
     }
 }
 
+#[async_trait]
 impl MailboxStore for FsMailboxStore {
-    fn put(&self, recipient: &[u8; 32], id: &str, from: [u8; 32], blob: Vec<u8>) -> io::Result<()> {
+    async fn put(
+        &self,
+        recipient: &[u8; 32],
+        id: &str,
+        from: [u8; 32],
+        blob: Vec<u8>,
+    ) -> io::Result<()> {
         let dir = self.recipient_dir(recipient);
         fs::create_dir_all(&dir)?;
         let mut tmp = NamedTempFile::new_in(&self.tmp)?;
@@ -145,7 +141,7 @@ impl MailboxStore for FsMailboxStore {
         Ok(())
     }
 
-    fn list(&self, recipient: &[u8; 32]) -> io::Result<Vec<(String, [u8; 32])>> {
+    async fn list(&self, recipient: &[u8; 32]) -> io::Result<Vec<(String, [u8; 32])>> {
         let entries = match fs::read_dir(self.recipient_dir(recipient)) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -162,7 +158,7 @@ impl MailboxStore for FsMailboxStore {
         Ok(out)
     }
 
-    fn get(&self, recipient: &[u8; 32], id: &str) -> io::Result<Option<(Vec<u8>, [u8; 32])>> {
+    async fn get(&self, recipient: &[u8; 32], id: &str) -> io::Result<Option<(Vec<u8>, [u8; 32])>> {
         match fs::read(self.recipient_dir(recipient).join(id)) {
             Ok(bytes) => Ok(Self::decode(bytes).map(|(from, blob)| (blob, from))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -170,7 +166,7 @@ impl MailboxStore for FsMailboxStore {
         }
     }
 
-    fn delete(&self, recipient: &[u8; 32], id: &str) -> io::Result<bool> {
+    async fn delete(&self, recipient: &[u8; 32], id: &str) -> io::Result<bool> {
         match fs::remove_file(self.recipient_dir(recipient).join(id)) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -188,44 +184,50 @@ mod tests {
         [b; 32]
     }
 
-    #[test]
-    fn fs_round_trip() {
+    #[tokio::test]
+    async fn fs_round_trip() {
         let dir = tempdir().unwrap();
         let store = FsMailboxStore::new(dir.path()).unwrap();
         let (recipient, from) = (id(1), id(2));
 
         store
             .put(&recipient, "vaultkey-abcd1234", from, b"wrapped".to_vec())
+            .await
             .unwrap();
-        let (blob, got_from) = store.get(&recipient, "vaultkey-abcd1234").unwrap().unwrap();
+        let (blob, got_from) = store
+            .get(&recipient, "vaultkey-abcd1234")
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(blob, b"wrapped");
         assert_eq!(got_from, from);
         assert_eq!(
-            store.list(&recipient).unwrap(),
+            store.list(&recipient).await.unwrap(),
             vec![("vaultkey-abcd1234".to_string(), from)]
         );
 
-        assert!(store.delete(&recipient, "vaultkey-abcd1234").unwrap());
+        assert!(store.delete(&recipient, "vaultkey-abcd1234").await.unwrap());
         assert!(store
             .get(&recipient, "vaultkey-abcd1234")
+            .await
             .unwrap()
             .is_none());
     }
 
-    #[test]
-    fn fs_missing_recipient_is_empty() {
+    #[tokio::test]
+    async fn fs_missing_recipient_is_empty() {
         let dir = tempdir().unwrap();
         let store = FsMailboxStore::new(dir.path()).unwrap();
-        assert!(store.list(&id(9)).unwrap().is_empty());
-        assert!(store.get(&id(9), "x").unwrap().is_none());
+        assert!(store.list(&id(9)).await.unwrap().is_empty());
+        assert!(store.get(&id(9), "x").await.unwrap().is_none());
     }
 
     /// Regression: both stores are constructed on the same data dir (see
     /// `main.rs`) and both key on `hex(identity)`, so an un-namespaced mailbox
     /// root made an identity's mailbox and its blob directory the same one.
     /// Each store must see only its own writes.
-    #[test]
-    fn fs_mailbox_and_blobs_share_a_root_without_colliding() {
+    #[tokio::test]
+    async fn fs_mailbox_and_blobs_share_a_root_without_colliding() {
         use crate::store::{BlobStore, FsStore};
 
         let dir = tempdir().unwrap();
@@ -237,6 +239,7 @@ mod tests {
 
         blobs
             .put(&identity, "ev-abc", b"sealed-event".to_vec())
+            .await
             .unwrap();
         mailbox
             .put(
@@ -245,17 +248,22 @@ mod tests {
                 from,
                 b"handoff".to_vec(),
             )
+            .await
             .unwrap();
 
-        assert_eq!(blobs.list(&identity).unwrap(), vec!["ev-abc".to_string()]);
         assert_eq!(
-            mailbox.list(&identity).unwrap(),
+            blobs.list(&identity).await.unwrap(),
+            vec!["ev-abc".to_string()]
+        );
+        assert_eq!(
+            mailbox.list(&identity).await.unwrap(),
             vec![("keyring-0123456789abcdef".to_string(), from)]
         );
         // And neither can read the other's item by id.
-        assert!(mailbox.get(&identity, "ev-abc").unwrap().is_none());
+        assert!(mailbox.get(&identity, "ev-abc").await.unwrap().is_none());
         assert!(blobs
             .get(&identity, "keyring-0123456789abcdef")
+            .await
             .unwrap()
             .is_none());
     }

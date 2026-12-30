@@ -176,12 +176,12 @@ async fn subscription_crud_round_trip() {
     let base = now();
     register_at(&app, &alice, e1, base).await;
     register_at(&app, &alice, e2, base + 1).await;
-    assert_eq!(store.list(&pk_bytes(&alice)).unwrap().len(), 2);
+    assert_eq!(store.list(&pk_bytes(&alice)).await.unwrap().len(), 2);
 
     // Re-registering the same device replaces rather than duplicates (a later
     // timestamp so it isn't seen as a replay of the first registration).
     register_at(&app, &alice, e1, base + 2).await;
-    assert_eq!(store.list(&pk_bytes(&alice)).unwrap().len(), 2);
+    assert_eq!(store.list(&pk_bytes(&alice)).await.unwrap().len(), 2);
 
     // DELETE naming one endpoint removes just that device.
     let del_one = serde_json::to_vec(&json!({ "endpoint": e1 })).unwrap();
@@ -191,7 +191,7 @@ async fn subscription_crud_round_trip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-    let left = store.list(&pk_bytes(&alice)).unwrap();
+    let left = store.list(&pk_bytes(&alice)).await.unwrap();
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].0, subscription_key(e2));
 
@@ -202,7 +202,7 @@ async fn subscription_crud_round_trip() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NO_CONTENT);
-    assert!(store.list(&pk_bytes(&alice)).unwrap().is_empty());
+    assert!(store.list(&pk_bytes(&alice)).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -227,7 +227,7 @@ async fn malformed_subscription_is_rejected() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    assert!(store.list(&pk_bytes(&alice)).unwrap().is_empty());
+    assert!(store.list(&pk_bytes(&alice)).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -352,7 +352,7 @@ async fn gone_response_prunes_the_subscription() {
     let bob = Identity::from_seed(b"bob");
 
     register(&app, &alice, &mock.endpoint("dev-1")).await;
-    assert_eq!(store.list(&pk_bytes(&alice)).unwrap().len(), 1);
+    assert_eq!(store.list(&pk_bytes(&alice)).await.unwrap().len(), 1);
 
     deposit(&app, &bob, &alice, "item-1", now()).await;
     mock.wait_hit().await;
@@ -360,7 +360,7 @@ async fn gone_response_prunes_the_subscription() {
     // The prune happens right after the send returns; poll briefly for it.
     let mut pruned = false;
     for _ in 0..50 {
-        if store.list(&pk_bytes(&alice)).unwrap().is_empty() {
+        if store.list(&pk_bytes(&alice)).await.unwrap().is_empty() {
             pruned = true;
             break;
         }
