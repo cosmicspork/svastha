@@ -1,5 +1,14 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait } from './helpers'
+import {
+  onboardViaUI,
+  connectRelayViaUI,
+  logBP,
+  logFood,
+  syncNowAndWait,
+  PASSPHRASE,
+  RELAY,
+} from './helpers'
+import { stubAnswers } from './synthetic'
 
 /** Visit "Your people", set a display name, and return this identity's exchange
  * code (`svastha1:{ed}:{x}:{label}`). */
@@ -67,7 +76,6 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
   })
   await pageA.getByTestId('enroll-paste').fill(codeB)
   await expect(pageA.getByTestId('enroll-fingerprint')).toBeVisible()
-  await expect(pageA.getByTestId('enroll-kind-household')).toBeChecked()
   await pageA.getByTestId('enroll-submit').click()
   await expect(pageA.getByTestId('enroll-done')).toBeVisible()
 
@@ -116,4 +124,119 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
 
   await contextA.close()
   await contextB.close()
+})
+
+test('a vault that had a processing node opens, syncs, and can revoke its grant', async ({
+  page,
+}) => {
+  const words = await onboardViaUI(page)
+  await connectRelayViaUI(page)
+  await logBP(page, '120', '80')
+  await waitForPushed(page)
+
+  // Everything a build with node support left behind: the grant and its local
+  // record, the directory row, the preferences, a question the node never
+  // answered, and an answer and a command reply waiting in the mailbox.
+  const nodeEd = await page.evaluate(
+    async ({ relay, words }) => {
+      const { initSvastha, WasmIdentity } = await import('/src/lib/svastha.ts')
+      const { RelayClient } = await import('/src/lib/relay.ts')
+      const { fromHex } = await import('/src/lib/hex.ts')
+      const { put } = await import('/src/lib/db.ts')
+      await initSvastha()
+      const owner = WasmIdentity.from_mnemonic(words.join(' '), '')
+      const node = WasmIdentity.generate()
+      const ed = node.ed25519_public_hex
+      const x25519 = node.x25519_public_hex
+      const prefixes = ['ev-', 'att-', 'doc-', 'cur-']
+
+      await new RelayClient(relay, owner).putGrant(ed, { prefixes })
+      const issuedAt = new Date().toISOString()
+      await put(
+        'prefs',
+        { [ed]: { ed, x25519, label: 'Home node', kind: 'node', prefixes, issuedAt } },
+        'grantMeta',
+      )
+      await put('proposers', { ed, x25519, label: 'Home node', kind: 'node' })
+      await put('prefs', 'node', 'ai-answer-where')
+      await put('chat', {
+        id: 'a'.repeat(64),
+        role: 'user',
+        text: 'what did I ask the node?',
+        citations: [],
+        createdAt: issuedAt,
+      })
+
+      const mail = new RelayClient(relay, node)
+      const bodies: [string, unknown][] = [
+        ['chat_msg', { role: 'answer', text: 'late answer from the node', citations: [] }],
+        ['admin_reply', { in_reply_to: 'b'.repeat(64), ok: true, detail: '[queued: 3]' }],
+      ]
+      for (const [kind, body] of bodies) {
+        const envelope = node.seal_message(
+          fromHex(owner.x25519_public_hex),
+          kind,
+          Date.now(),
+          new TextEncoder().encode(JSON.stringify(body)),
+        )
+        await mail.putMailbox(
+          owner.ed25519_public_hex,
+          `old-${kind}`,
+          new TextEncoder().encode(envelope),
+        )
+      }
+      return ed
+    },
+    { relay: RELAY, words },
+  )
+
+  await page.evaluate(() => (window.location.hash = '#/'))
+  await page.reload()
+  await page.getByTestId('unlock-passphrase').fill(PASSPHRASE)
+  await page.getByTestId('unlock-submit').click()
+  await expect(page.getByTestId('home-records')).toBeVisible()
+
+  // The real pull, over the real envelopes: both are tolerated, not dropped.
+  await syncNowAndWait(page)
+  const pulled = await page.evaluate(async () => {
+    const { pullMailbox } = await import('/src/lib/mailbox.ts')
+    const { ignored, dropped } = await pullMailbox()
+    return { ignored, dropped }
+  })
+  expect(pulled).toEqual({ ignored: 2, dropped: 0 })
+
+  // Syncing still pushes.
+  await logFood(page, 'after-the-node')
+  await waitForPushed(page)
+
+  // With an endpoint set, the old "answer on the node" preference no longer
+  // routes anything, and the unanswered question does not read as pending.
+  await stubAnswers(page, 'You logged after-the-node.')
+  await page.evaluate(() => (window.location.hash = '#/search'))
+  await page.getByTestId('search-ai-toggle').click()
+  await expect(page.getByTestId('search-turn')).toHaveCount(1)
+  await expect(page.getByTestId('search-waiting')).toHaveCount(0)
+  await page.getByTestId('search-input').fill('when did I log after-the-node?')
+  await page.getByTestId('search-send').click()
+  await expect(
+    page.getByTestId('search-turn').filter({ hasText: 'You logged after-the-node.' }),
+  ).toBeVisible()
+
+  // The grant is an ordinary row, and revoking it reaches the relay.
+  await page.evaluate(() => (window.location.hash = '#/share/people'))
+  const row = page.getByTestId(`grant-${nodeEd}`)
+  await expect(row).toContainText('Home node')
+  await page.getByTestId(`grant-revoke-${nodeEd}`).click()
+  await page.getByTestId('rotate-confirm-yes').click()
+  await expect(page.getByTestId('rotate-confirm')).toHaveCount(0)
+  await expect(row).toHaveCount(0)
+  const grants = await page.evaluate(
+    async ({ relay, words }) => {
+      const { WasmIdentity } = await import('/src/lib/svastha.ts')
+      const { RelayClient } = await import('/src/lib/relay.ts')
+      return new RelayClient(relay, WasmIdentity.from_mnemonic(words.join(' '), '')).listGrants()
+    },
+    { relay: RELAY, words },
+  )
+  expect(grants).toEqual([])
 })

@@ -87,8 +87,8 @@ export const MIGRATIONS: ((db: IDBDatabase, tx: IDBTransaction) => void)[] = [
 
     db.createObjectStore('proposers', { keyPath: 'ed' })
   },
-  // v9: the ask screen (RAG chat) and node admin surface (see lib/chat.ts,
-  // lib/nodeadmin.ts) — both device-local, never synced; the medical content in
+  // v9: the ask screen (see lib/chat.ts) and the processing-node admin log,
+  // which nothing reads or writes since the node was retired — both device-local, never synced; the medical content in
   // a chat turn is sealed on the mailbox and only ever at rest here (same
   // boundary as `events`). `chat` holds one row per conversation turn, keyed by
   // the mailbox envelope message id (the spec's dedupe identity, so a re-pulled
@@ -228,7 +228,7 @@ export function putAll(storeName: string, values: unknown[]): Promise<void> {
  * keeps both in one transaction, which is what makes a compare-and-update
  * actually compare: `mutate` can read the stored value, decide it is not the one
  * it meant to update, and decline — with no window in which that decision goes
- * stale. See `answerScope.ts`'s `trackScopeDelivery`.
+ * stale.
  *
  * `fn` must be **synchronous**. It runs inside the transaction's request
  * callback; an `await` in there would let the transaction auto-commit and the

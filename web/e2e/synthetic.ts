@@ -47,24 +47,6 @@ export async function importFixtures(page: Page): Promise<void> {
   await page.getByTestId('import-view-timeline').click()
 }
 
-/** Register a freshly generated node identity as a known proposer, the way
- * pairing would. Returns its key and mnemonic so a test can speak as it. */
-export async function registerNode(page: Page): Promise<{ ed: string; mnemonic: string }> {
-  return page.evaluate(async () => {
-    const { initSvastha, WasmIdentity } = await import('/src/lib/svastha.ts')
-    const { put } = await import('/src/lib/db.ts')
-    await initSvastha()
-    const n = WasmIdentity.generate()
-    await put('proposers', {
-      ed: n.ed25519_public_hex,
-      x25519: n.x25519_public_hex,
-      label: 'Home node',
-      kind: 'node',
-    })
-    return { ed: n.ed25519_public_hex, mnemonic: n.mnemonic ?? '' }
-  })
-}
-
 /** Deposit OCR drafts mirroring the fake lab report as a real sealed
  * `proposal` envelope through the live relay — the same shape
  * proposals.spec.ts uses — from a new proposer registered as "Home node". */
@@ -121,34 +103,26 @@ export async function depositLabProposals(page: Page, words: string[], sourceBlo
   )
 }
 
-/** Mail the owner a cited `chat_msg` answer as the given node, as if it had
- * answered the question waiting in Search's Ask mode. */
-export async function depositAnswer(
-  page: Page,
-  answer: { words: string[]; nodeMnemonic: string; text: string; citations: string[] },
-): Promise<void> {
-  await page.evaluate(
-    async ({ relay, words, nodeMnemonic, text, citations }) => {
-      const { initSvastha, WasmIdentity } = await import('/src/lib/svastha.ts')
-      const { RelayClient } = await import('/src/lib/relay.ts')
-      const { fromHex } = await import('/src/lib/hex.ts')
-      await initSvastha()
-      const owner = WasmIdentity.from_mnemonic(words.join(' '), '')
-      const node = WasmIdentity.from_mnemonic(nodeMnemonic, '')
-      const body = new TextEncoder().encode(JSON.stringify({ role: 'answer', text, citations }))
-      const envelope = node.seal_message(
-        fromHex(owner.x25519_public_hex),
-        'chat_msg',
-        Date.now(),
-        body,
-      )
-      const client = new RelayClient(relay, node)
-      await client.putMailbox(
-        owner.ed25519_public_hex,
-        `chat-${Date.now()}`,
-        new TextEncoder().encode(envelope),
-      )
-    },
-    { relay: RELAY, ...answer },
+/** The invented endpoint {@link stubAnswers} stands in for. */
+export const ANSWER_HOST = 'ai.example.com'
+
+/** Point this device at an endpoint that answers every question with `text`,
+ * citing the best match retrieval sent it. Only the model is faked: ranking, the
+ * prompt and the grounding of the citation are the app's own. */
+export async function stubAnswers(page: Page, text: string): Promise<void> {
+  await page.route(`https://${ANSWER_HOST}/v1/chat/completions`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+      body: JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ answer: text, used: [1] }) } }],
+      }),
+    }),
   )
+  await page.evaluate(async (url) => {
+    const { put } = await import('/src/lib/db.ts')
+    await put('prefs', url, 'inferenceUrl')
+    await put('prefs', 'stub-model', 'inferenceModel')
+  }, `https://${ANSWER_HOST}/v1`)
 }

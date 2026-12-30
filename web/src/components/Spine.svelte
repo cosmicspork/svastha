@@ -204,8 +204,8 @@
   }
 
 
-  // Reading a page files drafts into the same review queue a node's proposals
-  // land in; nothing enters the record until it is approved and signed there.
+  // Reading a page files drafts into the same review queue mailed
+  // proposals land in; nothing enters the record until it is approved and signed there.
   //
   // Every outcome goes back into the viewer (see AttachmentViewer's `notice`):
   // the viewer is a fixed, full-screen layer, so anything rendered out here sits

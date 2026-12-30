@@ -1,4 +1,4 @@
-// Answering a question on this device, with no processing node in the loop.
+// Answering a question on this device.
 //
 // The browser already holds the whole decrypted vault (see sync.ts / db.ts), so
 // everything except the model call happens locally: assemble candidates, rank
@@ -45,7 +45,6 @@ import {
 } from './inference'
 import { appendLocalTurn, dropTurn } from './chat'
 import { filterSensitive, loadOptIns } from './answerScope'
-import { answersHere, loadAnswerWhere } from './answerWhere'
 import type { Code } from './codes'
 
 /** How many ranked items reach the model. Matches the node's `MAX_CONTEXT` so
@@ -185,35 +184,16 @@ async function gatherCandidates(): Promise<Candidate[]> {
 }
 
 /**
- * The local endpoint capability, its honest host label, and whether the owner's
- * Answers preference routes the next question here. One config snapshot keeps
- * all three consistent if Settings changes while the Ask screen mounts.
+ * Whether this device can answer, and the honest label for where a question
+ * goes. One config snapshot keeps the two consistent if Settings changes while
+ * the Ask screen mounts.
  */
-export async function localAnswerer(): Promise<{
-  ready: boolean
-  host: string
-  answerHere: boolean
-}> {
+export async function localAnswerer(): Promise<{ ready: boolean; host: string }> {
   const config = await loadConfig()
-  const ready = !!config?.endpoint && !!config.model
   return {
-    ready,
+    ready: !!config?.endpoint && !!config.model,
     host: endpointHost(config?.endpoint ?? ''),
-    answerHere: answersHere(await loadAnswerWhere(), ready),
   }
-}
-
-/**
- * Whether the next question is answered here rather than sent to the node.
- *
- * This is the **routing decision**, not a capability check, and the difference
- * shows in one branch: an owner who set Answers to "This device" gets `true`
- * even with nothing configured, so {@link askLocally} raises its honest "no
- * endpoint" error instead of the question quietly going to the node they
- * excluded. See `answerWhere.ts`.
- */
-export async function canAnswerLocally(): Promise<boolean> {
-  return (await localAnswerer()).answerHere
 }
 
 /**

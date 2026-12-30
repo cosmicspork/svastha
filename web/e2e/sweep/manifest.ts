@@ -300,7 +300,7 @@ export const STATES: SweepState[] = [
     id: 'search-ask',
     area: 'search',
     route: '/search',
-    title: 'Ask: a cited answer from the node',
+    title: 'Ask: a cited answer',
     act: async (page) => {
       await byId(page, 'search-ai-toggle').click()
       await shown(page, 'search-turn')

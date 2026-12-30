@@ -18,44 +18,8 @@
     enableAssets,
     disableAssets,
   } from '../../lib/ocr-assets'
-  import {
-    OPT_IN_CATEGORIES,
-    optInsFrom,
-    loadAnswerScope,
-    resolveNodeScopeState,
-    type NodeScopeState,
-    type AnswerScopeRecord,
-  } from '../../lib/answerScope'
-  import {
-    loadAnswerWhere,
-    saveAnswerWhere,
-    type AnswerWhere,
-  } from '../../lib/answerWhere'
-  import {
-    loadNodeEndpoint,
-    resolveNodeEndpointState,
-    parseJobStatus,
-    type NodeEndpointRecord,
-    type NodeEndpointState,
-  } from '../../lib/nodeEndpoint'
+  import { OPT_IN_CATEGORIES, loadOptIns, saveOptIns } from '../../lib/answerScope'
   import { CATEGORY_META, type Category } from '../../lib/category'
-  import {
-    commitAnswerScope,
-    retryAnswerScope,
-    commitNodeEndpoint,
-    sendAdminCommand,
-  } from '../../lib/mailbox'
-  import {
-    adminLog,
-    refreshAdminLog,
-    enrolledNode,
-    getNodeLastSeen,
-    describeCommand,
-    replyState,
-    type AdminCommand,
-  } from '../../lib/nodeadmin'
-  import { formatDay, formatTime, dayKey } from '../../lib/time'
-  import type { ProposerRecord } from '../../lib/proposals'
   import Sheet from '../../components/Sheet.svelte'
   import BulkReadSheet from '../../components/BulkReadSheet.svelte'
   import { unreadAttachmentPages, type BulkPage } from '../../lib/bulk-read'
@@ -80,9 +44,6 @@
   let typingModel = $state(false)
   const modelIsPicker = $derived(modelOptions.length > 0 && !typingModel)
 
-  // Where questions are answered (answerWhere.ts). Page reading follows it too.
-  let answerWhere = $state<AnswerWhere>('auto')
-
   // Page reading is enabled unless this device explicitly turns it off. Its
   // runtime stays lazy: this is only the preference, not a claim that assets
   // have been downloaded and verified.
@@ -106,85 +67,8 @@
   let optInBusy = $state(false)
   let optInError = $state('')
 
-  // Whether the NODE has agreed with the local choice — tracked separately
-  // because it is a separate fact. A deposited command is not an applied one:
-  // an offline node, a node too old to parse the command, and a node whose
-  // state file will not write (`ok: false`) all leave the owner switched off
-  // here and still disclosed there. Only its `admin_reply` promotes this to
-  // `confirmed`; there is deliberately no "assume it worked" path.
-  //
-  // The node's *identity*, not merely whether one exists: a confirmation from a
-  // node the owner has since replaced says nothing about the one enrolled now,
-  // which has never been sent the scope.
-  let nodeEd = $state<string | null>(null)
-  let scopeRecord = $state<AnswerScopeRecord | undefined>(undefined)
-  // Ticked so an outstanding command ages into `unconfirmed` without a reload.
-  let nowMs = $state(Date.now())
-  let nodeScope = $derived<NodeScopeState>(
-    resolveNodeScopeState(scopeRecord, $adminLog, nodeEd, nowMs),
-  )
-
-  // --- processing node ---
-  let node = $state<ProposerRecord | null>(null)
-  let lastSeen = $state<string | null>(null)
-  let nodeEndpoint = $state('')
-  let nodeApiKey = $state('')
-  let nodeBusy = $state(false)
-  let nodeError = $state('')
-  let endpointRecord = $state<NodeEndpointRecord | undefined>(undefined)
-  let nodeEndpointState = $derived<NodeEndpointState>(
-    resolveNodeEndpointState(endpointRecord, $adminLog, nodeEd, nowMs),
-  )
-  // The node's own account of itself, read from the most recent `job_status` it
-  // answered. Unknown until it has answered one — shown as unknown rather than
-  // as zero, because "0 pages waiting" is a claim and this device has none.
-  const jobStatus = $derived(
-    parseJobStatus(
-      $adminLog.find((e) => e.command.cmd === 'job_status' && e.reply?.ok)?.reply?.detail,
-    ),
-  )
-
-  // A command that was sent and has no reply yet. Deliberately independent of
-  // `nowMs`, so the clock below does not retrigger its own effect.
-  let awaitingReply = $derived(
-    (!!scopeRecord?.pending.id &&
-      !$adminLog.find((e) => e.id === scopeRecord?.pending.id)?.reply) ||
-      (!!endpointRecord?.pending.id &&
-        !$adminLog.find((e) => e.id === endpointRecord?.pending.id)?.reply),
-  )
-  // Log rows age out too (`replyState`), so the clock has to run for them as
-  // well — otherwise a job-status row sits on "Waiting…" until something else
-  // happens to re-render. Also `nowMs`-independent, for the same reason.
-  let unrepliedRows = $derived($adminLog.filter((e) => !e.reply))
-  $effect(() => {
-    if (!awaitingReply && unrepliedRows.length === 0) return
-    const tick = setInterval(() => {
-      nowMs = Date.now()
-      // Every unreplied row has aged out and nothing else is outstanding, so no
-      // further tick can change what's on screen: stop rather than run forever
-      // against a log that keeps its unanswered rows.
-      if (!awaitingReply && unrepliedRows.every((e) => replyState(e, nowMs) === 'unanswered')) {
-        clearInterval(tick)
-      }
-    }, 5000)
-    return () => clearInterval(tick)
-  })
-
   onMount(async () => {
-    // ONE read of the scope record, with both the switches and the confirmation
-    // banner derived from it. Reading it twice is two transactions, and a commit
-    // landing between them would leave the switches showing one set while the
-    // banner reasons about another.
-    const record = await loadAnswerScope()
-    scopeRecord = record
-    optIns = optInsFrom(record)
-    answerWhere = await loadAnswerWhere()
-    node = await enrolledNode()
-    nodeEd = node?.ed ?? null
-    lastSeen = (await getNodeLastSeen()) ?? null
-    endpointRecord = await loadNodeEndpoint()
-    nodeEndpoint = endpointRecord?.endpoint ?? ''
-    await refreshAdminLog()
+    optIns = await loadOptIns()
     ocrOn = await pageReadingEnabled()
     const config = await loadConfig()
     if (config) {
@@ -267,11 +151,6 @@
     }
   }
 
-  async function pickAnswerWhere(where: AnswerWhere) {
-    answerWhere = where
-    await saveAnswerWhere(where)
-  }
-
   async function toggleOcr() {
     ocrError = ''
     if (ocrOn) {
@@ -313,59 +192,15 @@
     const next = new Set(optIns)
     if (next.has(category)) next.delete(category)
     else next.add(category)
-    let commit: Awaited<ReturnType<typeof commitAnswerScope>>
     try {
-      commit = await commitAnswerScope(next)
+      await saveOptIns(next)
+      optIns = next
     } catch {
-      // Nothing written, nothing sent — leave the switch where it was.
+      // Nothing written — leave the switch where it was.
       optInError = "That couldn't be saved on this device, so nothing changed. Try again."
+    } finally {
       optInBusy = false
-      return
     }
-    // Installed from what the commit persisted, not from `next` and not from a
-    // re-read: the record IS the truth, and a second read is a second thing that
-    // can fail. (They differ only if another tab committed underneath us, in
-    // which case the owner's latest choice is the one to show.)
-    optIns = optInsFrom(commit.record)
-    scopeRecord = commit.record
-    nowMs = Date.now()
-    // Past the commit. A failure refreshing the log is not a commit failure and
-    // must not be reported as one — the choice is already in force.
-    try {
-      if (commit.node !== 'no-node') await refreshAdminLog()
-    } catch {
-      // The reply, if any, will be folded in by the next pull.
-    }
-    optInBusy = false
-  }
-
-  /** Re-send the same desired set. A retry, not a reversal — the copy this
-   * replaced told the owner to "toggle again", which would have sent the
-   * opposite set and left the node further from what they wanted. */
-  async function retryScope() {
-    optInError = ''
-    optInBusy = true
-    let retry: Awaited<ReturnType<typeof retryAnswerScope>>
-    try {
-      retry = await retryAnswerScope()
-    } catch {
-      optInError = "That couldn't be saved on this device, so nothing was sent. Try again."
-      optInBusy = false
-      return
-    }
-    optIns = optInsFrom(retry.record)
-    scopeRecord = retry.record
-    // From the record the retry just wrote, not a fresh lookup: the retry
-    // already resolved the node and stamped it, and a second read is a second
-    // answer that can differ from the one the command was actually sent to.
-    if (retry.record.pending.nodeEd) nodeEd = retry.record.pending.nodeEd
-    nowMs = Date.now()
-    try {
-      await refreshAdminLog()
-    } catch {
-      // As above: the send already happened.
-    }
-    optInBusy = false
   }
 
   async function disconnect() {
@@ -379,54 +214,6 @@
     status = ''
     error = ''
   }
-
-  // --- processing node ---
-
-  async function sendToNode(command: AdminCommand): Promise<void> {
-    if (!node) return
-    nodeBusy = true
-    nodeError = ''
-    try {
-      await sendAdminCommand({ ed: node.ed, x25519: node.x25519 }, command)
-      await refreshAdminLog()
-      nowMs = Date.now()
-    } catch {
-      nodeError = "That couldn't be sent. Try again."
-    } finally {
-      nodeBusy = false
-    }
-  }
-
-  /** Set the endpoint the node runs THIS owner's work against. The key is sent
-   * and not stored here — see `commitNodeEndpoint`. */
-  async function setNodeEndpoint(): Promise<void> {
-    const value = nodeEndpoint.trim()
-    if (!value) return
-    nodeBusy = true
-    nodeError = ''
-    let commit: Awaited<ReturnType<typeof commitNodeEndpoint>>
-    try {
-      commit = await commitNodeEndpoint(value, nodeApiKey)
-    } catch {
-      nodeError = "That couldn't be saved on this device, so nothing was sent. Try again."
-      nodeBusy = false
-      return
-    }
-    endpointRecord = commit.record
-    nodeEndpoint = commit.record.endpoint
-    nodeApiKey = ''
-    nowMs = Date.now()
-    try {
-      if (commit.node !== 'no-node') await refreshAdminLog()
-    } catch {
-      // The reply, if any, is folded in by the next pull.
-    }
-    nodeBusy = false
-  }
-
-  function seenLabel(iso: string): string {
-    return `${formatDay(dayKey(iso))}, ${formatTime(iso)}`
-  }
 </script>
 
 <h1>AI</h1>
@@ -435,7 +222,7 @@
   <h2>This device</h2>
   <p class="muted intro">
     Point this device at an OpenAI-compatible endpoint and it can read your documents and answer
-    questions about your record without a processing node. Whatever you point it at sees the parts of
+    questions about your record. Whatever you point it at sees the parts of
     your record it is asked about, so choose it the way you would choose a person to hand a file to.
   </p>
 
@@ -528,44 +315,10 @@
 </section>
 
 <section class="stack">
-  <h2>Answers</h2>
-  <div class="setrow">
-    <span class="l">Answers<small>Where questions are answered</small></span>
-    <div class="seg" style:width="14rem">
-      <button
-        aria-pressed={answerWhere === 'auto'}
-        onclick={() => pickAnswerWhere('auto')}
-        data-testid="answer-where-auto"
-      >
-        Auto
-      </button>
-      <button
-        aria-pressed={answerWhere === 'device'}
-        onclick={() => pickAnswerWhere('device')}
-        data-testid="answer-where-device"
-      >
-        Device
-      </button>
-      <button
-        aria-pressed={answerWhere === 'node'}
-        onclick={() => pickAnswerWhere('node')}
-        data-testid="answer-where-node"
-      >
-        Node
-      </button>
-    </div>
-  </div>
-  <p class="muted note">
-    Auto answers here when an endpoint is set and asks your node otherwise. Reading pages follows the
-    same choice.
-  </p>
-</section>
-
-<section class="stack">
   <h2>Opt-in entries</h2>
   <p class="muted intro">
     Cycle and Mind entries stay out of AI answers unless you turn them on here — the same rule
-    doctor shares follow. This choice covers answers from this device and from your node.
+    doctor shares follow.
   </p>
 
   <div class="optin" role="group" aria-label="Opt-in entries">
@@ -593,55 +346,6 @@
 
   {#if optInError}
     <p class="error" data-testid="answer-optin-error">{optInError}</p>
-  {/if}
-
-  <!-- What the NODE is doing with this choice. Its own line, because a switch
-       that governs two machines cannot report on one of them and imply the
-       other. Only `confirmed` claims the node agrees. -->
-  {#if nodeScope.state === 'pending'}
-    <p class="muted" data-testid="answer-optin-node-pending">Telling your node…</p>
-  {:else if nodeScope.state === 'confirmed'}
-    <p class="ok" data-testid="answer-optin-node-confirmed">Your node has applied this.</p>
-  {:else if nodeScope.state === 'refused'}
-    <p class="error" data-testid="answer-optin-node-refused">
-      Your node refused this and kept its previous setting{nodeScope.detail
-        ? `: ${nodeScope.detail}`
-        : '.'}
-    </p>
-    <button type="button" onclick={retryScope} disabled={optInBusy} data-testid="answer-optin-retry">
-      Send again
-    </button>
-  {:else if nodeScope.state === 'superseded'}
-    <p class="error" data-testid="answer-optin-node-superseded">
-      Your node is using a different setting — {nodeScope.applied.length > 0
-        ? `it is reading ${nodeScope.applied.map((c) => CATEGORY_META[c].label).join(' and ')}`
-        : 'it is reading neither of these'}, because another of your devices set it more recently.
-      Send again to make this device's choice the one in force.
-    </p>
-    <button type="button" onclick={retryScope} disabled={optInBusy} data-testid="answer-optin-retry">
-      Send again
-    </button>
-  {:else if nodeScope.state === 'node-changed'}
-    <p class="error" data-testid="answer-optin-node-changed">
-      Your node has changed since you last set this, so the node you're using now has never been
-      told. What it reads is unknown until you send this again.
-    </p>
-    <button type="button" onclick={retryScope} disabled={optInBusy} data-testid="answer-optin-retry">
-      Send again
-    </button>
-  {:else if nodeScope.state === 'unconfirmed' || nodeScope.state === 'unsent'}
-    <p class="error" data-testid="answer-optin-node-unconfirmed">
-      {#if nodeScope.state === 'unsent'}
-        This is saved on this device, but your node hasn't been told yet.
-      {:else}
-        This is saved on this device, but your node hasn't confirmed it — it may be offline, or
-        running a version that doesn't know about opt-in entries.
-      {/if}
-      Until it confirms, assume it is still using your previous setting.
-    </p>
-    <button type="button" onclick={retryScope} disabled={optInBusy} data-testid="answer-optin-retry">
-      Send again
-    </button>
   {/if}
 
   <p class="muted note">
@@ -690,182 +394,6 @@
         Read pages
       </button>
     </div>
-  {/if}
-</section>
-
-<section class="stack" data-testid="node-admin">
-  <h2>Processing node</h2>
-  {#if !node}
-    <p class="muted intro" data-testid="node-none">
-      No processing node is enrolled. One is still the way to process a large backlog, or to read
-      handwriting — enrol one from People.
-    </p>
-  {:else}
-    <p class="last-seen muted" data-testid="node-last-seen">
-      {node.label || 'Home Node'} ·
-      {#if lastSeen}
-        last heard from {seenLabel(lastSeen)}
-      {:else}
-        not heard from yet
-      {/if}
-    </p>
-
-    <div class="cmd-row">
-      <label class="endpoint-field">
-        <span class="field-label">Inference endpoint</span>
-        <input
-          type="url"
-          bind:value={nodeEndpoint}
-          placeholder="https://…/v1"
-          data-testid="admin-endpoint-input"
-        />
-      </label>
-      <button
-        type="button"
-        class="tonal"
-        disabled={nodeBusy || nodeEndpoint.trim() === ''}
-        onclick={setNodeEndpoint}
-        data-testid="admin-set-endpoint"
-      >
-        Set
-      </button>
-    </div>
-    <label class="endpoint-field key-field">
-      <span class="field-label">API key <span class="muted">(if the endpoint needs one)</span></span>
-      <input
-        type="password"
-        bind:value={nodeApiKey}
-        autocomplete="off"
-        data-testid="admin-endpoint-key"
-      />
-    </label>
-    <p class="muted note">
-      Your endpoint on this node — other people it serves set their own.
-    </p>
-
-    {#if nodeError}
-      <p class="error" data-testid="admin-endpoint-error">{nodeError}</p>
-    {/if}
-    {#if nodeEndpointState.state === 'pending'}
-      <p class="muted" data-testid="admin-endpoint-pending">Telling your node…</p>
-    {:else if nodeEndpointState.state === 'confirmed'}
-      <p class="ok" data-testid="admin-endpoint-confirmed">
-        Your node is using this endpoint for your record.
-      </p>
-    {:else if nodeEndpointState.state === 'refused'}
-      <p class="error" data-testid="admin-endpoint-refused">
-        Your node refused this and kept its previous endpoint{nodeEndpointState.detail
-          ? `: ${nodeEndpointState.detail}`
-          : '.'}
-      </p>
-    {:else if nodeEndpointState.state === 'superseded'}
-      <p class="error" data-testid="admin-endpoint-superseded">
-        Your node is sending your record to {nodeEndpointState.applied || 'nowhere'}, because another
-        of your devices set it more recently. Set it again to make this the one in force.
-      </p>
-    {:else if nodeEndpointState.state === 'node-changed'}
-      <p class="error" data-testid="admin-endpoint-node-changed">
-        Your node has changed since you set this, so the node you're using now has never been told.
-        Where it sends your record is unknown until you set it again.
-      </p>
-    {:else if nodeEndpointState.state === 'unconfirmed' || nodeEndpointState.state === 'unsent'}
-      <p class="error" data-testid="admin-endpoint-unconfirmed">
-        {#if nodeEndpointState.state === 'unsent'}
-          This is saved on this device, but your node hasn't been told yet.
-        {:else}
-          This is saved on this device, but your node hasn't confirmed it — it may be offline, or
-          running a version that doesn't know about per-person endpoints.
-        {/if}
-        Until it confirms, assume it is still using its previous endpoint.
-      </p>
-    {/if}
-
-    <dl class="node-status" data-testid="node-status">
-      <dt>Reading</dt>
-      <dd data-testid="node-status-reading">
-        {jobStatus.reading === null ? '—' : jobStatus.reading ? 'reading' : 'paused'}
-      </dd>
-      <dt>Waiting</dt>
-      <dd data-testid="node-status-queued">
-        {jobStatus.queued === null ? '—' : `${jobStatus.queued} pages`}
-      </dd>
-      <dt>Each pass</dt>
-      <dd data-testid="node-status-cap">
-        {jobStatus.maxPerPass === null ? '—' : `up to ${jobStatus.maxPerPass}`}
-      </dd>
-    </dl>
-
-    <div class="cmd-actions">
-      {#if jobStatus.reading}
-        <button
-          type="button"
-          class="tonal"
-          disabled={nodeBusy}
-          onclick={() => sendToNode({ cmd: 'pause_ocr' })}
-          data-testid="admin-pause-ocr"
-        >
-          Pause reading
-        </button>
-      {:else}
-        <button
-          type="button"
-          class="tonal"
-          disabled={nodeBusy}
-          onclick={() => sendToNode({ cmd: 'resume_ocr' })}
-          data-testid="admin-resume-ocr"
-        >
-          Resume reading
-        </button>
-      {/if}
-      <button
-        type="button"
-        class="tonal"
-        disabled={nodeBusy}
-        onclick={() => sendToNode({ cmd: 'job_status' })}
-        data-testid="admin-job-status"
-      >
-        Job status
-      </button>
-      <button
-        type="button"
-        class="tonal"
-        disabled={nodeBusy}
-        onclick={() => sendToNode({ cmd: 'log_tail' })}
-        data-testid="admin-log-tail"
-      >
-        Log tail
-      </button>
-    </div>
-
-    {#if $adminLog.length > 0}
-      <ul class="admin-log" data-testid="admin-log">
-        {#each $adminLog as entry (entry.id)}
-          <li class="log-entry" data-testid="admin-log-entry">
-            <span class="log-cmd">{describeCommand(entry.command)}</span>
-            {#if entry.reply}
-              <span
-                class="log-reply"
-                class:ok={entry.reply.ok}
-                class:err={!entry.reply.ok}
-                data-testid="admin-reply"
-              >
-                {entry.reply.ok ? 'OK' : 'Failed'}{entry.reply.detail
-                  ? ` — ${entry.reply.detail}`
-                  : ''}
-              </span>
-            {:else if replyState(entry, nowMs) === 'unanswered'}
-              <span class="log-reply pending muted" data-testid="admin-unanswered">
-                No answer — the node may be offline.
-              </span>
-            {:else}
-              <span class="log-reply pending muted" data-testid="admin-pending">
-                Waiting for the node…
-              </span>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
   {/if}
 </section>
 
@@ -958,24 +486,6 @@
     font-size: var(--text-sm);
   }
 
-  .setrow {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    margin-bottom: var(--space-3);
-  }
-
-  .setrow .l {
-    font-size: var(--text-sm);
-  }
-
-  .setrow .l small {
-    display: block;
-    color: var(--muted);
-    font-size: var(--text-xs);
-  }
-
   /* The opt-in group, matching the doctor-share sheet's: a bordered surface box
      that separates "off unless you say so" from the ordinary settings around it,
      so the two places the owner meets this choice look like one rule. */
@@ -1065,101 +575,5 @@
 
   .consent-points li + li {
     margin-top: var(--space-2);
-  }
-
-  /* --- processing node --- */
-
-  .last-seen {
-    font-size: var(--text-sm);
-    margin: 0 0 var(--space-3);
-  }
-
-  .cmd-row {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--space-2);
-  }
-
-  .endpoint-field {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    flex: 1;
-    min-width: 0;
-  }
-
-  .key-field {
-    margin-top: var(--space-2);
-  }
-
-  .field-label {
-    font-size: var(--text-xs);
-    color: var(--muted);
-  }
-
-  .endpoint-field input {
-    width: 100%;
-  }
-
-  .node-status {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: var(--space-1) var(--space-3);
-    margin: var(--space-4) 0;
-    font-size: var(--text-sm);
-  }
-
-  .node-status dt {
-    color: var(--muted);
-  }
-
-  .node-status dd {
-    margin: 0;
-  }
-
-  .cmd-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    margin-bottom: var(--space-4);
-  }
-
-  .admin-log {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-
-  .log-entry {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: var(--space-2);
-    padding: var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    font-size: var(--text-sm);
-  }
-
-  .log-cmd {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .log-reply {
-    margin-left: auto;
-    font-size: var(--text-xs);
-  }
-
-  .log-reply.ok {
-    color: var(--action);
-  }
-
-  .log-reply.err {
-    color: var(--flare);
   }
 </style>

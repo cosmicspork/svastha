@@ -31,7 +31,7 @@ describe('pure helpers', () => {
 
   it('reports the conversation state honestly', () => {
     expect(conversationState([])).toBe('empty')
-    expect(conversationState([turn('q1', 'user')])).toBe('waiting')
+    expect(conversationState([turn('local-q1', 'user')])).toBe('waiting')
     expect(
       conversationState([
         turn('q1', 'user', { createdAt: '2026-07-24T10:00:00.000Z' }),
@@ -44,9 +44,15 @@ describe('pure helpers', () => {
     const turns = [
       turn('q1', 'user', { createdAt: '2026-07-24T10:00:00.000Z' }),
       turn('a1', 'node', { createdAt: '2026-07-24T10:00:01.000Z' }),
-      turn('q2', 'user', { createdAt: '2026-07-24T10:00:02.000Z' }),
+      turn('local-q2', 'user', { createdAt: '2026-07-24T10:00:02.000Z' }),
     ]
     expect(conversationState(turns)).toBe('waiting')
+  })
+
+  // Node turns were keyed by a bare envelope id. Nothing answers one any more,
+  // so reading it as `waiting` would show a spinner that never resolves.
+  it('does not wait on a question that went to a processing node', () => {
+    expect(conversationState([turn('9f3c', 'user')])).toBe('unanswered')
   })
 })
 

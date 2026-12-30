@@ -4,16 +4,14 @@
 // The exclusion is the whole feature, so it is pinned directly on the pure
 // filter rather than only through `askLocally` — a regression here is a
 // disclosure, not a wrong answer.
-import { beforeEach, describe, expect, it } from 'vitest'
-import { deleteDb, get } from '../db'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { deleteDb, get, put } from '../db'
 import {
   filterSensitive,
   includeList,
   loadOptIns,
-  commitScopeLocally,
-  loadAnswerScope,
+  saveOptIns,
   OPT_IN_CATEGORIES,
-  type AnswerScopeRecord,
 } from '../answerScope'
 import { CATEGORIES, CATEGORY_META, type Category } from '../category'
 import { BP_SYSTOLIC, CYCLE_START, CYCLE_FLOW, MOOD, GRATITUDE } from '../codes'
@@ -84,26 +82,31 @@ describe('the stored choice', () => {
     expect(await loadOptIns()).toEqual(new Set())
   })
 
-  it('round-trips as one record holding the list and its tracking together', async () => {
-    await commitScopeLocally(set('mind', 'cycle'))
-    // One key, one value: the desired set and the command about it cannot be
-    // written apart, so they cannot be read apart either.
-    const stored = await get<AnswerScopeRecord>('prefs', 'ai-answer-scope')
-    expect(stored?.include).toEqual(['cycle', 'mind'])
-    expect(stored?.pending).toMatchObject({ id: null, include: ['cycle', 'mind'] })
+  it('round-trips as one record, in a stable order', async () => {
+    await saveOptIns(set('mind', 'cycle'))
+    expect(await get('prefs', 'ai-answer-scope')).toEqual({ include: ['cycle', 'mind'] })
     expect(await loadOptIns()).toEqual(set('cycle', 'mind'))
   })
 
+  it('rejects when the write does, so the caller leaves its switch alone', async () => {
+    await saveOptIns(set('cycle'))
+    const refuse = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    await expect(saveOptIns(set())).rejects.toThrow()
+    refuse.mockRestore()
+    expect(await loadOptIns()).toEqual(set('cycle'))
+  })
+
   it('records turning the last category back off, rather than leaving the old one', async () => {
-    await commitScopeLocally(set('cycle'))
-    await commitScopeLocally(set())
+    await saveOptIns(set('cycle'))
+    await saveOptIns(set())
     expect(await loadOptIns()).toEqual(new Set())
   })
 
   it('drops a stored category that is no longer opt-in', async () => {
     // A value written by a build with a different taxonomy must never re-open
     // something the current one does not treat as a switch.
-    const { put } = await import('../db')
     await put(
       'prefs',
       { include: ['cycle', 'vital'], pending: { id: null, include: [], sentAt: '' } },
@@ -112,17 +115,26 @@ describe('the stored choice', () => {
     expect(await loadOptIns()).toEqual(set('cycle'))
   })
 
-  // The two-key shape an earlier build of this branch wrote. Its opt-ins are
-  // honoured (the owner chose them), but it carries no trustworthy tracking, so
-  // it reads as never-told rather than as a confirmation nobody can back up.
-  it('migrates the legacy two-key shape, and reads it as untracked', async () => {
-    const { put } = await import('../db')
+  // What a build that could drive a processing node stored. The choice is the
+  // owner's and carries over; the command tracking beside it means nothing now.
+  it('reads the record a node-era build wrote', async () => {
+    await put(
+      'prefs',
+      {
+        include: ['mind'],
+        generation: 4,
+        pending: { id: 'c', include: ['cycle'], sentAt: '', nodeEd: 'a' },
+      },
+      'ai-answer-scope',
+    )
+    expect(await loadOptIns()).toEqual(set('mind'))
+  })
+
+  it('reads the bare list only until there is a record, which then wins', async () => {
     await put('prefs', ['cycle'], 'ai-answer-opt-ins')
     expect(await loadOptIns()).toEqual(set('cycle'))
-    expect(await loadAnswerScope()).toMatchObject({
-      include: ['cycle'],
-      pending: { id: null, include: ['cycle'] },
-    })
+    await saveOptIns(set())
+    expect(await loadOptIns()).toEqual(new Set())
   })
 })
 
@@ -132,7 +144,7 @@ describe('includeList', () => {
     expect(includeList(set('mind'))).toEqual(['mind'])
   })
 
-  it('is empty — not absent — when nothing is on, so "none" can be instructed', () => {
+  it('is empty — not absent — when nothing is on, so "none" can be stored', () => {
     expect(includeList(set())).toEqual([])
   })
 })
