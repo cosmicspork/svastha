@@ -21,7 +21,9 @@ import {
   ASSET_BASE,
   type OcrManifest,
 } from '../ocr-assets'
+import { hasCached } from '../ocr-cache'
 import { wordsFromResult } from '../ocr-engine'
+import { fakeCaches } from './fake-caches'
 
 const enc = new TextEncoder()
 
@@ -73,7 +75,8 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('verifyAssets', () => {
   it('verifies every runtime file against its checksum', async () => {
-    await expect(verifyAssets(manifest)).resolves.toBeUndefined()
+    const files = await verifyAssets(manifest)
+    expect(files.map((f) => f.path)).toEqual(['worker.min.js', 'eng.traineddata'])
     const asked = fetchMock.mock.calls.map((c) => c[0] as string)
     expect(asked).toEqual([`${ASSET_BASE}/worker.min.js`, `${ASSET_BASE}/eng.traineddata`])
   })
@@ -204,6 +207,72 @@ describe('assetsEnabled revision enforcement', () => {
     await enableAssets()
     expect(await verifiedRevision()).toBe(manifest.revision)
     expect(await verifiedRevision()).not.toBe(manifest.version)
+  })
+})
+
+describe('the offline copy', () => {
+  let caches: ReturnType<typeof fakeCaches>
+  beforeEach(async () => {
+    await disableAssets() // forgets the last test's background attempt
+    prefs.clear()
+    caches = fakeCaches()
+    vi.stubGlobal('caches', caches)
+    vi.stubGlobal('navigator', { serviceWorker: {} })
+  })
+
+  it('is written by switching reading on, and removed by switching it off', async () => {
+    await enableAssets()
+    expect(await hasCached(caches, 'rev-1')).toBe(true)
+    await disableAssets()
+    expect(await caches.keys()).toEqual([])
+  })
+
+  it('never holds a file that failed to verify', async () => {
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => manifest,
+      arrayBuffer: async () => enc.encode(url.endsWith('eng.traineddata') ? 'tampered' : bodyFor(url)),
+    }))
+    await expect(enableAssets()).rejects.toThrow(OcrVerificationError)
+    expect(await caches.keys()).toEqual([])
+  })
+
+  it('is filled in for a device that switched reading on before there was one', async () => {
+    prefs.set('ocr-manifest', 'rev-1')
+    expect(await assetsEnabled()).toBe(true)
+    await vi.waitFor(async () => expect(await hasCached(caches, 'rev-1')).toBe(true))
+
+    // And only then: a complete copy is not downloaded again.
+    fetchMock.mockClear()
+    expect(await assetsEnabled()).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('is not made for a device that never switched reading on', async () => {
+    expect(await assetsEnabled()).toBe(false)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(await caches.keys()).toEqual([])
+  })
+
+  it('failing to write costs offline reading, not reading', async () => {
+    caches.open = async () => {
+      throw new DOMException('full', 'QuotaExceededError')
+    }
+    await enableAssets()
+    for (let i = 0; i < 3; i++) expect(await assetsEnabled()).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // One download to switch on and one background attempt, not one per read.
+    const workers = fetchMock.mock.calls.filter(([url]) => (url as string).endsWith('worker.min.js'))
+    expect(workers).toHaveLength(2)
+  })
+
+  it('is fetched past every cache, so old bytes are never what gets verified', async () => {
+    await enableAssets()
+    const files = fetchMock.mock.calls.filter(([url]) => !(url as string).endsWith('manifest.json'))
+    expect(files.length).toBe(2)
+    for (const [, init] of files) expect(init).toEqual({ cache: 'no-cache' })
   })
 })
 
