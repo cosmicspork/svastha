@@ -3,7 +3,7 @@
 // unit-test without a clock or a DB. Consumed by the Home "At a glance" cards.
 import type { StoredEvent } from './events'
 import type { Category } from './category'
-import { VITALS, BP_SYSTOLIC, BP_DIASTOLIC, canonicalSystem } from './codes'
+import { VITALS, BP_SYSTOLIC, BP_DIASTOLIC, canonicalSystem, vitalCodes } from './codes'
 import { categorize } from './category'
 import { quantityOf, describeEvent } from './timeline'
 
@@ -62,10 +62,10 @@ interface Sample {
   unit: string
 }
 
-function samplesFor(events: StoredEvent[], code: string): Sample[] {
+function samplesFor(events: StoredEvent[], codes: string[]): Sample[] {
   const out: Sample[] = []
   for (const { event } of events) {
-    if (event.code?.code !== code || !event.effective_at) continue
+    if (!event.code || !codes.includes(event.code.code) || !event.effective_at) continue
     const q = quantityOf(event)
     if (!q) continue
     const n = Number(q.value)
@@ -110,8 +110,8 @@ export function vitalGlances(events: StoredEvent[], now = Date.now()): VitalGlan
     if (v.key === 'height') continue
 
     if (v.key === 'bp') {
-      const sys = samplesFor(events, BP_SYSTOLIC.code)
-      const dia = samplesFor(events, BP_DIASTOLIC.code)
+      const sys = samplesFor(events, [BP_SYSTOLIC.code])
+      const dia = samplesFor(events, [BP_DIASTOLIC.code])
       const ls = latest(sys)
       const ld = latest(dia)
       if (!ls || !ld) continue
@@ -131,7 +131,7 @@ export function vitalGlances(events: StoredEvent[], now = Date.now()): VitalGlan
       continue
     }
 
-    const samples = samplesFor(events, v.loinc.code)
+    const samples = samplesFor(events, vitalCodes(v))
     const l = latest(samples)
     if (!l) continue
     const avg = windowMean(samples, w1, now)

@@ -500,3 +500,14 @@ describe('buildTimeline: paper records (attachment documents)', () => {
     expect(entry.attachments).toHaveLength(2)
   })
 })
+
+describe('buildTimeline: glucose', () => {
+  it.each(['15074-8', '2339-0'])('labels %s as Glucose', (code) => {
+    const e = ev({
+      effective_at: '2026-01-01T09:00:00+00:00',
+      code: { system: LOINC, code, display: 'something longer' },
+      value: { quantity: { value: '105', unit: { system: UCUM, code: 'mg/dL' } } },
+    })
+    expect(buildTimeline([e], 'all')[0].entries[0]).toMatchObject({ label: 'Glucose', value: '105 mg/dL' })
+  })
+})

@@ -4,6 +4,7 @@
 // builders deliberately stamp them with one shared timestamp.
 import {
   VITALS,
+  vitalCodes,
   BP_SYSTOLIC,
   BP_DIASTOLIC,
   EXERCISE_DURATION,
@@ -124,7 +125,7 @@ function attachmentRefs(events: Ev[]): AttachmentRef[] {
     .sort((a, b) => a.sha256.localeCompare(b.sha256))
 }
 
-const VITAL_LABELS = new Map(VITALS.map((v) => [v.loinc.code, v.label]))
+const VITAL_LABELS = new Map(VITALS.flatMap((v) => vitalCodes(v).map((code) => [code, v.label] as const)))
 
 function formatVitals(
   events: Ev[],

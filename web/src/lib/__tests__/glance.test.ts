@@ -39,6 +39,16 @@ const qty = (value: string): StoredEvent['event']['value'] => ({
 })
 
 describe('vitalGlances', () => {
+  it('averages glucose across the mass code and legacy mg/dL under the moles code', () => {
+    const glucose = VITALS.find((v) => v.key === 'glucose')!
+    const mgdl = glucose.units.find((u) => u.unit.code === 'mg/dL')!
+    const at = (code: typeof glucose.loinc, value: string, daysAgo: number) =>
+      evt({ code, value: { quantity: { value, unit: mgdl.unit } }, at: iso(daysAgo) })
+    const all = vitalGlances([at(glucose.loinc, '100', 5), at(mgdl.loinc!, '110', 1)], NOW)
+    expect(all).toHaveLength(1)
+    expect(all[0]).toMatchObject({ key: 'glucose', value: '105.0', unit: 'mg/dL', basis: 'avg' })
+  })
+
   it('averages blood pressure over the last week and trends vs the prior week', () => {
     const events = [
       // last 7 days: systolic mean 118, diastolic mean 76

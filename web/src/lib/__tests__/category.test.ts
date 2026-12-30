@@ -4,6 +4,7 @@ import {
   LOINC,
   SNOMED,
   VITALS,
+  vitalCode,
   BP_DIASTOLIC,
   EXERCISE_ACTIVITY,
   EXERCISE_DURATION,
@@ -42,6 +43,9 @@ describe('categorize by kind', () => {
 describe('categorize observations', () => {
   it('classes every vitals LOINC (including diastolic) as vital', () => {
     for (const vital of VITALS) {
+      for (const u of vital.units) {
+        expect(categorize({ kind: 'observation', code: vitalCode(vital, u.unit) })).toBe('vital')
+      }
       expect(categorize({ kind: 'observation', code: vital.loinc })).toBe('vital')
     }
     expect(categorize({ kind: 'observation', code: BP_DIASTOLIC })).toBe('vital')

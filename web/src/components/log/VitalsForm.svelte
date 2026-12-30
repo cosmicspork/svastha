@@ -3,6 +3,8 @@
   import { get, put } from '../../lib/db'
   import {
     VITALS,
+    vitalCode,
+    vitalCodes,
     BP_SYSTOLIC,
     BP_DIASTOLIC,
     BP_SYSTOLIC_RANGE,
@@ -10,7 +12,7 @@
     type VitalDef,
     type VitalUnit,
   } from '../../lib/codes'
-  import { bpDrafts, vitalDraft, type Draft, type DraftTemplate } from '../../lib/drafts'
+  import { bpDrafts, recodeVitalTemplate, vitalDraft, type Draft, type DraftTemplate } from '../../lib/drafts'
   import LogShell from './LogShell.svelte'
 
   let selectedKey = $state('bp')
@@ -73,7 +75,7 @@
       return bpDrafts(systolic.trim(), diastolic.trim(), effectiveAt)
     }
     if (!valid(single, selected.decimals)) return null
-    return [vitalDraft(selected.loinc, single.trim(), currentUnit.unit, effectiveAt)]
+    return [vitalDraft(vitalCode(selected, currentUnit.unit), single.trim(), currentUnit.unit, effectiveAt)]
   }
 
   function favoriteLabel(): string {
@@ -101,7 +103,7 @@
       return
     }
     for (const vital of VITALS) {
-      const v = values.get(vital.loinc.code)
+      const v = vitalCodes(vital).map((code) => values.get(code)).find((x) => x !== undefined)
       if (v !== undefined) {
         selectedKey = vital.key
         single = v
@@ -111,7 +113,15 @@
   }
 </script>
 
-<LogShell title="Vitals" category="vital" {buildDrafts} {favoriteLabel} {onPrefill} {onReset}>
+<LogShell
+  title="Vitals"
+  category="vital"
+  {buildDrafts}
+  {favoriteLabel}
+  {onPrefill}
+  {onReset}
+  adaptTemplates={(templates) => templates.map(recodeVitalTemplate)}
+>
   <div class="segments" role="radiogroup" aria-label="Vital type">
     {#each VITALS as vital (vital.key)}
       <button

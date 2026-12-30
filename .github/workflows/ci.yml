@@ -42,7 +42,7 @@ jobs:
             ci
             perf
 
-  rust:
+  lint:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -59,7 +59,46 @@ jobs:
       # filesystem. The workspace build above always has all three.
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo clippy -p svastha-relay --lib --no-default-features --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo test --workspace
+
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: nextest@0.9.155
+      - run: cargo nextest run --workspace --no-fail-fast
+      # nextest does not run doctests.
+      - run: cargo test --workspace --doc
+
+  # The branch rule requires a check named `rust`, so this job keeps the name
+  # and stands for both halves.
+  rust:
+    needs: [lint, test]
+    # Always runs: a skipped job reports as passed, so without this a failed
+    # half would skip the gate and let the PR merge.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every part to have passed or been skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
 
   # The native shell (src-tauri) is its own Cargo workspace, kept out of the
   # rust job so that job needs no WebView libraries. Covers the Linux host and
@@ -121,9 +160,14 @@ jobs:
       - run: bun run check
       - run: bun run build
 
-  e2e:
+  e2e-shard:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      # Let the other shards finish, so one run shows every failing spec.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: web
@@ -169,14 +213,38 @@ jobs:
         run: bunx playwright install chromium
       - name: Run e2e suite
         # --workers=1: a known FAB-click flake shows up under Playwright's
-        # default parallelism, so this suite is intentionally serial.
-        run: bun run e2e -- --workers=1
+        # default parallelism, so each shard is intentionally serial.
+        # The total comes from the matrix, so adding a shard cannot leave specs
+        # out of every one of them.
+        run: bun run e2e -- --workers=1 --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             web/playwright-report
             web/test-results
           retention-days: 7
+
+  # The branch rule requires a check named `e2e`. The shards report as
+  # `e2e-shard (1)` and so on, names that change with their number.
+  e2e:
+    needs: e2e-shard
+    # Always runs: a skipped job reports as passed, so without this a failed
+    # shard would skip the gate and let the PR merge.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every shard to have passed or been skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) exit 1 ;;
+            esac
+          done
