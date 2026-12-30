@@ -389,6 +389,33 @@ describe('buildSummary: latest vitals', () => {
   })
 })
 
+describe('buildSummary: glucose', () => {
+  const MOLES: Code = { system: LOINC, code: '15074-8', display: 'Glucose [Moles/volume] in Blood' }
+  const MASS: Code = { system: LOINC, code: '2339-0', display: 'Glucose [Mass/volume] in Blood' }
+  const legacy = ev({ code: MOLES, value: q('110', 'mg/dL'), effective_at: '2024-12-01T09:00:00+00:00' })
+  const current = ev({ code: MASS, value: q('105', 'mg/dL'), effective_at: '2025-01-01T09:00:00+00:00' })
+
+  it('folds both codes, legacy mg/dL included, into one vitals row', () => {
+    const summary = buildSummary([legacy, current], { now: NOW })
+    expect(summary.latestVitals.recent).toHaveLength(1)
+    expect(summary.latestVitals.recent[0]).toMatchObject({
+      label: 'Glucose',
+      detail: '105 mg/dL',
+      count: 2,
+      eventIds: expect.arrayContaining([legacy.event.id, current.event.id]),
+      focusId: current.event.id,
+      coding: { system: 'LOINC', code: '2339-0' },
+    })
+    expect(summary.recentResults.recent).toEqual([])
+  })
+
+  it('shows a newer legacy reading over an older current one', () => {
+    const later = ev({ code: MOLES, value: q('98', 'mg/dL'), effective_at: '2025-02-01T09:00:00+00:00' })
+    const row = buildSummary([current, later], { now: NOW }).latestVitals.recent[0]
+    expect(row).toMatchObject({ detail: '98 mg/dL', count: 2, coding: { system: 'LOINC', code: '15074-8' } })
+  })
+})
+
 describe('buildSummary: recent results', () => {
   it('selects only coded non-vital observations, newest first, respecting the limit', () => {
     const events = [

@@ -4,6 +4,7 @@ import {
   freeJobStart,
   bpDrafts,
   vitalDraft,
+  recodeVitalTemplate,
   symptomDraft,
   freeTextSymptomDraft,
   medDraft,
@@ -40,6 +41,7 @@ import {
   EXERCISE_DURATION,
   SYMPTOMS,
   VITALS,
+  vitalCode,
   MOOD,
   MOOD_NOTE,
   GRATITUDE,
@@ -317,6 +319,40 @@ describe('visitAllergiesDrafts', () => {
     )
     expect(drafts).toHaveLength(2)
     expect(drafts.every((d) => d.effective_at === AT)).toBe(true)
+  })
+})
+
+describe('glucose codes', () => {
+  const glucose = VITALS.find((v) => v.key === 'glucose')!
+  const [mmol, mgdl] = glucose.units.map((u) => u.unit)
+
+  it('picks the code from the unit', () => {
+    expect(mmol.code).toBe('mmol/L')
+    expect(mgdl.code).toBe('mg/dL')
+    expect(vitalCode(glucose, mmol).code).toBe('15074-8')
+    expect(vitalCode(glucose, mgdl)).toMatchObject({
+      code: '2339-0',
+      display: 'Glucose [Mass/volume] in Blood',
+    })
+  })
+
+  it('leaves a vital whose units share one code alone', () => {
+    const weight = VITALS.find((v) => v.key === 'weight')!
+    for (const u of weight.units) expect(vitalCode(weight, u.unit)).toEqual(weight.loinc)
+  })
+
+  it('follows the same rule in a visit', () => {
+    const row = { vital: glucose, systolic: '', diastolic: '', single: '105', unit: mgdl }
+    expect(visitVitalsDrafts([row], AT)![0].code!.code).toBe('2339-0')
+    expect(visitVitalsDrafts([{ ...row, single: '5.8', unit: mmol }], AT)![0].code!.code).toBe('15074-8')
+  })
+
+  it('recodes an old mg/dL favorite, and only that', () => {
+    const old = toTemplate(vitalDraft(glucose.loinc, '105', mgdl, AT))
+    expect(recodeVitalTemplate(old)).toEqual({ ...old, code: vitalCode(glucose, mgdl) })
+    expect(old.code!.code).toBe('15074-8')
+    const untouched = [vitalDraft(glucose.loinc, '5.8', mmol, AT), ...bpDrafts('118', '76', AT)].map(toTemplate)
+    expect(untouched.map(recodeVitalTemplate)).toEqual(untouched)
   })
 })
 

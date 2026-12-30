@@ -50,3 +50,46 @@ test('quick-log flows land on the spine, grouped, flared, and persistent', async
   await expect(entryWith(page, 'Headache')).toHaveAttribute('data-flare', 'true')
   await expect(entryWith(page, 'coffee, oatmeal')).toHaveCount(1)
 })
+
+test('glucose is stored under the code its unit calls for, old favorites included', async ({ page }) => {
+  await onboardViaUI(page)
+  // A favorite saved when both units shared the moles code.
+  await page.evaluate(async () => {
+    const { addFavorite } = await import('/src/lib/favorites.ts')
+    await addFavorite({
+      label: 'Glucose 98 mg/dL',
+      category: 'vital',
+      drafts: [
+        {
+          kind: 'observation',
+          code: { system: 'http://loinc.org', code: '15074-8', display: 'Glucose [Moles/volume] in Blood' },
+          value: { quantity: { value: '98', unit: { system: 'http://unitsofmeasure.org', code: 'mg/dL' } } },
+        },
+      ],
+    })
+  })
+
+  for (const [unit, value] of [
+    ['mmol/L', '5.8'],
+    ['mg/dL', '105'],
+  ]) {
+    await openLog(page, 'vitals')
+    await page.getByTestId('vital-glucose').click()
+    await page.getByTestId(`unit-${unit}`).click()
+    await page.getByTestId('vital-value').fill(value)
+    await page.getByTestId('save').click()
+    await expect(entryWith(page, `${value} ${unit}`)).toContainText('Glucose')
+  }
+  await openLog(page, 'vitals')
+  await page.getByTestId('favorite-instant').click()
+  await expect(entryWith(page, '98 mg/dL')).toContainText('Glucose')
+
+  const stored = await page.evaluate(async () => {
+    const { allEvents } = await import('/src/lib/events.ts')
+    return (await allEvents()).map(({ event }) => [
+      event.value && 'quantity' in event.value ? event.value.quantity.value : '',
+      event.code?.code,
+    ])
+  })
+  expect(Object.fromEntries(stored)).toEqual({ '5.8': '15074-8', '105': '2339-0', '98': '2339-0' })
+})

@@ -132,6 +132,9 @@ export interface VitalUnit {
   unit: Code
   min: number
   max: number
+  /** The code a reading in this unit is stored under, when the vital's own
+   * `loinc` names a different kind of quantity (moles against mass). */
+  loinc?: Code
 }
 
 export interface VitalDef {
@@ -208,17 +211,34 @@ export const VITALS: VitalDef[] = [
     loinc: loinc('15074-8', 'Glucose [Moles/volume] in Blood'),
     units: [
       { unit: ucum('mmol/L'), min: 1, max: 35 },
-      { unit: ucum('mg/dL'), min: 20, max: 630 },
+      {
+        unit: ucum('mg/dL'),
+        min: 20,
+        max: 630,
+        loinc: loinc('2339-0', 'Glucose [Mass/volume] in Blood'),
+      },
     ],
     decimals: 1,
   },
 ]
 
+/** The code to store a new reading under, by the unit it was entered in. */
+export function vitalCode(vital: VitalDef, unit: Code): Code {
+  return vital.units.find((u) => u.unit.code === unit.code)?.loinc ?? vital.loinc
+}
+
+/** Every LOINC code one vital's readings are found under. Read by code alone,
+ * never by code and unit together: mg/dL glucose was once stored under the
+ * moles code, and signed events are never rewritten. */
+export function vitalCodes(vital: VitalDef): string[] {
+  return [vital.loinc.code, ...vital.units.flatMap((u) => (u.loinc ? [u.loinc.code] : []))]
+}
+
 /** Every LOINC code that classifies an observation as a vital — includes the
  * diastolic code, which has no VITALS entry of its own. */
 export const VITAL_LOINC_CODES: ReadonlySet<string> = new Set([
   BP_DIASTOLIC.code,
-  ...VITALS.map((v) => v.loinc.code),
+  ...VITALS.flatMap(vitalCodes),
 ])
 
 // --- symptoms ---

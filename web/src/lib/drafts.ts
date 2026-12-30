@@ -5,6 +5,10 @@ import type { Code, VitalDef } from './codes'
 import {
   BP_SYSTOLIC,
   BP_DIASTOLIC,
+  vitalCode,
+  vitalCodes,
+  VITALS,
+  LOINC,
   MMHG,
   EXERCISE_ACTIVITY,
   EXERCISE_DURATION,
@@ -107,6 +111,17 @@ export function bpDrafts(systolic: string, diastolic: string, effectiveAt: strin
 
 export function vitalDraft(loinc: Code, value: string, unit: Code, effectiveAt: string): Draft {
   return { kind: 'observation', code: loinc, effective_at: effectiveAt, value: quantity(value, unit) }
+}
+
+/** A vitals favorite as it should be logged today: one saved before mg/dL
+ * glucose had its own code still carries the moles code, and logging it as
+ * saved would keep writing the mismatch. The stored favorite is left alone. */
+export function recodeVitalTemplate(template: DraftTemplate): DraftTemplate {
+  const { code, value } = template
+  if (code?.system !== LOINC || !value || !('quantity' in value) || !value.quantity.unit) return template
+  const vital = VITALS.find((v) => vitalCodes(v).includes(code.code))
+  // A pair's diastolic half has no entry of its own, so it falls through here.
+  return vital ? { ...template, code: vitalCode(vital, value.quantity.unit) } : template
 }
 
 // --- symptoms ---
@@ -420,7 +435,7 @@ function visitVitalRowDrafts(row: VisitVitalRow, effectiveAt: string): Draft[] |
   }
   if (!row.single.trim()) return []
   if (!validNumber(row.single, row.vital.decimals)) return null
-  return [vitalDraft(row.vital.loinc, row.single.trim(), row.unit, effectiveAt)]
+  return [vitalDraft(vitalCode(row.vital, row.unit), row.single.trim(), row.unit, effectiveAt)]
 }
 
 /** All vitals-section rows for one visit, sharing `effectiveAt`. `null` if
