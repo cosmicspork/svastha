@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { deleteDb, get } from '../db'
 import {
-  defaultPrefixes,
   buildOutgoing,
   granteesToReKey,
   enrollGrantee,
@@ -9,11 +8,9 @@ import {
   putGrantMeta,
   removeGrantMeta,
   HOUSEHOLD_PREFIXES,
-  NODE_PREFIXES,
   type GrantMeta,
   type EnrollRelay,
 } from '../grants'
-import { getProposer } from '../proposals'
 import type { SealingIdentity, WrappableKeyring } from '../keyring'
 
 beforeEach(async () => {
@@ -37,14 +34,6 @@ function meta(overrides: Partial<GrantMeta> = {}): GrantMeta {
   }
 }
 
-describe('defaultPrefixes', () => {
-  it('gives households record + attachments, nodes the full read set', () => {
-    expect(defaultPrefixes('household')).toEqual(HOUSEHOLD_PREFIXES)
-    expect(defaultPrefixes('node')).toEqual(NODE_PREFIXES)
-    expect(defaultPrefixes('node')).toEqual(['ev-', 'att-', 'doc-', 'cur-'])
-  })
-})
-
 describe('buildOutgoing', () => {
   it('resolves each grantee against local metadata, flagging legacy edges', () => {
     const known = meta()
@@ -59,6 +48,21 @@ describe('buildOutgoing', () => {
       legacy: false,
     })
     expect(byEd[legacyEd]).toMatchObject({ label: '', prefixes: [], legacy: true })
+  })
+
+  it('keeps a grant issued to a processing node, so it can still be revoked', () => {
+    const node = meta({ label: 'Home node', kind: 'node', prefixes: ['ev-', 'att-', 'doc-', 'cur-'] })
+    expect(buildOutgoing([node.ed], { [node.ed]: node })).toEqual([
+      {
+        ed: node.ed,
+        label: 'Home node',
+        kind: 'node',
+        prefixes: ['ev-', 'att-', 'doc-', 'cur-'],
+        expiresAt: undefined,
+        legacy: false,
+      },
+    ])
+    expect(granteesToReKey({ [node.ed]: node }, null).map((g) => g.ed)).toEqual([node.ed])
   })
 
   it('sorts by label then ed for a stable render', () => {
@@ -128,7 +132,7 @@ describe('enrollGrantee', () => {
       identity: fakeIdentity(),
       keyring: fakeKeyring(),
       ownerLabel: 'Alex',
-      grantee: { ed: GRANTEE_ED, x25519: GRANTEE_X, label: 'Bailey', kind: 'household' },
+      grantee: { ed: GRANTEE_ED, x25519: GRANTEE_X, label: 'Bailey' },
       now: 1000,
     })
 
@@ -139,33 +143,5 @@ describe('enrollGrantee', () => {
 
     const stored = (await getGrantMeta())[GRANTEE_ED]
     expect(stored).toMatchObject({ kind: 'household', prefixes: HOUSEHOLD_PREFIXES, label: 'Bailey' })
-    // A household grantee is NOT written to the proposer directory.
-    expect(await getProposer(GRANTEE_ED)).toBeUndefined()
-  })
-
-  it('enrolls a node with node scopes and records it in the proposer directory', async () => {
-    const relay = fakeRelay()
-    await enrollGrantee({
-      relay,
-      identity: fakeIdentity(),
-      keyring: fakeKeyring(),
-      ownerLabel: 'Alex',
-      grantee: { ed: GRANTEE_ED, x25519: GRANTEE_X, label: 'My node', kind: 'node', expiresAt: 42 },
-      now: 1000,
-    })
-
-    expect(relay.grants).toEqual([
-      { ed: GRANTEE_ED, scope: { prefixes: NODE_PREFIXES, expires_at: 42 } },
-    ])
-    // The proposer directory C2's inbox seals replies to (node's X25519 + label).
-    // `kind: 'node'` must be stamped — nodeadmin's `nodeProposers` filters on it
-    // to gate both the Ask surface and the inbound sender gate for the node's
-    // answers; without it the node is invisible and its replies are dropped.
-    expect(await getProposer(GRANTEE_ED)).toEqual({
-      ed: GRANTEE_ED,
-      x25519: GRANTEE_X,
-      label: 'My node',
-      kind: 'node',
-    })
   })
 })

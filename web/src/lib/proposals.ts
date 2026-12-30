@@ -1,5 +1,5 @@
-// The proposal inbox: draft events a granted identity (a processing node today,
-// a human caregiver later) deposited into the owner's mailbox for review. The
+// The proposal inbox: draft events for review, read on this device
+// (read-page.ts) or deposited into the owner's mailbox by another identity. The
 // owner approves / edits-then-approves / rejects each; approved drafts are
 // signed by the owner's own device (stamping `proposed` provenance) and appended
 // to the log, and the decision is echoed back to the proposer as a
@@ -70,21 +70,16 @@ export interface ProposalRecord {
 }
 
 /** The proposer identity directory: the label and — crucially — the X25519 key
- * needed to seal a `proposal_result` back to a proposer. Populated by node
- * enrollment (the granted identity's `svastha1:` code carries both keys); read
- * here. The incoming `proposal` envelope carries only the proposer's Ed25519
+ * needed to seal a `proposal_result` back to a proposer. Enrolling a processing
+ * node used to write it, and nothing in the app does now; the rows it wrote are
+ * still read, so a proposal such a node left behind can be decided and answered. The incoming `proposal` envelope carries only the proposer's Ed25519
  * (`from`), so the reply key must come from this out-of-band record. */
 export interface ProposerRecord {
   ed: string
   x25519: string
   label: string
-  /** What this granted identity is, when enrollment knows: a processing `node`
-   * (the ask screen + node admin surface act on it) or a human `caregiver`.
-   * Optional and additive — a record written before this field, or by an
-   * enrollment path that doesn't set it, reads back `undefined`, which the node
-   * accessor (see nodeadmin.ts) treats as "not a node". Node enrollment (C1)
-   * stamps `'node'`; until it does, no node resolves and the ask screen shows
-   * its no-node empty state, which is the honest default. */
+  /** What the identity is, when the writer knew. Stored rows carry it; nothing
+   * reads it. */
   kind?: 'node' | 'caregiver'
 }
 
@@ -359,12 +354,6 @@ export function proposalsFrom(fromEd: string): Promise<ProposalRecord[]> {
 
 export function getProposer(ed: string): Promise<ProposerRecord | undefined> {
   return get<ProposerRecord>('proposers', ed)
-}
-
-/** Every granted identity in the directory (nodes and caregivers alike). The
- * ask screen / node admin surface filter this for `kind === 'node'`. */
-export function listProposers(): Promise<ProposerRecord[]> {
-  return getAll<ProposerRecord>('proposers')
 }
 
 export function putProposer(record: ProposerRecord): Promise<void> {

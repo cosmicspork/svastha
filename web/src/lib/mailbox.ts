@@ -7,14 +7,10 @@
 //
 //   key_handoff / legacy deposit -> a household-share invite (shared.ts)
 //   proposal                      -> the proposal inbox (proposals.ts)
-//   anything else (proposal_result, admin_cmd/reply, chat_msg, unknown future
-//                  kinds)          -> ignored, per the spec's additive-versioning
-//                                     "unknown kinds are tolerated" rule
-//
-// C3 (ask screen, node admin) extends this by registering handlers for
-// chat_msg / admin_* against the same dispatch table — it does not add a second
-// mailbox scanner. C2 deliberately implements only the two live kinds plus the
-// ignore path; it does not speculatively handle chat/admin bodies.
+//   anything else (proposal_result, unknown future kinds, and the
+//                  admin_cmd / admin_reply / chat_msg messages a processing
+//                  node used)     -> ignored, per the spec's additive-versioning
+//                                    "unknown kinds are tolerated" rule
 //
 // Like sync.ts / shared.ts, this module never imports the rune-based session
 // runtime: the relay client, the identity, and the wasm `verify_message` are
@@ -38,32 +34,6 @@ import {
   getProposer,
   type DraftEvent,
 } from './proposals'
-import { appendTurn, type ChatTurn } from './chat'
-import {
-  applyAdminReply,
-  recordCommand,
-  noteNodeSeen,
-  isEnrolledNode,
-  enrolledNode,
-  getAdminEntry,
-  notifiesOnReply,
-  describeCommand,
-  type AdminCommand,
-} from './nodeadmin'
-import { notifyNodeReply } from './notifications'
-import {
-  commitScopeLocally,
-  loadAnswerScope,
-  restampScopeForRetry,
-  trackScopeDelivery,
-  type AnswerScopeRecord,
-} from './answerScope'
-import {
-  commitEndpointLocally,
-  trackEndpointDelivery,
-  type NodeEndpointRecord,
-} from './nodeEndpoint'
-import type { Category } from './category'
 
 /** The mailbox surface this layer needs. `RelayClient` satisfies it
  * structurally (mirrors shared.ts's `SharingClient`). */
@@ -221,22 +191,6 @@ interface KeyHandoffBody {
   wrapped_hex: string
 }
 
-/** The kind-specific chat body (spec's `ChatMsgBody`). The owner deposits
- * `question` turns; the node deposits `answer` turns carrying `citations`. */
-interface ChatMsgBody {
-  role: 'question' | 'answer'
-  text: string
-  citations?: string[]
-}
-
-/** The kind-specific admin-reply body (spec's `AdminReplyBody`). `in_reply_to`
- * is the owner's `admin_cmd` message id, so a reply folds onto its command. */
-interface AdminReplyBody {
-  in_reply_to: string
-  ok: boolean
-  detail?: string
-}
-
 // --- pull ---
 
 export interface MailboxPullResult {
@@ -251,14 +205,9 @@ export interface MailboxPullResult {
    * a body that would not open, or unparseable bytes — counted and logged the
    * way the share viewer counts dropped events. */
   dropped: number
-  /** Node answers stored this pull (verified `chat_msg` answer turns, deduped by
-   * message id). */
-  chatAnswers: number
-  /** Node `admin_reply` bodies folded onto their issued command this pull. */
-  adminReplies: number
-  /** Envelopes of a kind this layer does not act on (proposal_result, admin_cmd,
-   * a chat question echoed back, an orphan reply, unknown future kinds) —
-   * tolerated and skipped, not dropped. */
+  /** Envelopes of a kind this layer does not act on (proposal_result, a
+   * processing node's leftover messages, unknown future kinds) — tolerated and
+   * skipped, not dropped. */
   ignored: number
 }
 
@@ -274,8 +223,6 @@ export async function pullMailbox(): Promise<MailboxPullResult> {
     proposalsAdded: 0,
     merged: 0,
     dropped: 0,
-    chatAnswers: 0,
-    adminReplies: 0,
     ignored: 0,
   }
   if (!client || !identity || !verifyMessage) return result
@@ -348,24 +295,11 @@ export async function pullMailbox(): Promise<MailboxPullResult> {
         if (added) result.proposalsAdded++
         break
       }
-      case 'chat_msg': {
-        const outcome = await handleChatMsg(env, itemId, body)
-        if (outcome === 'stored') result.chatAnswers++
-        else if (outcome === 'dropped') result.dropped++
-        else result.ignored++
-        break
-      }
-      case 'admin_reply': {
-        const outcome = await handleAdminReply(env, itemId, body)
-        if (outcome === 'applied') result.adminReplies++
-        else if (outcome === 'dropped') result.dropped++
-        else result.ignored++
-        break
-      }
       default:
-        // proposal_result (echoed to a proposer, not received here), admin_cmd
-        // (owner→node, never received here), and any unknown future kind:
-        // tolerated and skipped (spec's additive-versioning rule).
+        // proposal_result (echoed to a proposer, not received here), the
+        // chat_msg / admin_reply a retired processing node may have left, and
+        // any unknown future kind: tolerated and skipped (spec's
+        // additive-versioning rule).
         result.ignored++
     }
   }
@@ -476,360 +410,6 @@ async function handleProposal(env: Envelope, itemId: string, body: Uint8Array): 
   return upsertProposal(record)
 }
 
-/** A verified inbound node message's fate: rendered, refused, or tolerated. */
-type NodeMsgOutcome = 'stored' | 'applied' | 'dropped' | 'ignored'
-
-/**
- * Store a verified `chat_msg` **answer** as a node turn, deduped by envelope
- * message id, and advance the node's last-seen. **Sender-gated:** the envelope
- * signature proves who signed, not that the signer is the owner's node — mailbox
- * deposits are open to any authenticated identity — so an answer from an
- * identity that is not an enrolled node is `dropped` (never stored, never
- * rendered as if it came from the node), not merely ignored. Only an `answer`
- * role is stored (the owner never receives its own `question`); a node's
- * non-answer is tolerated (`ignored`). The item is deleted once handled by the
- * node: an answer is terminal, unlike a proposal the owner acts on later.
- */
-async function handleChatMsg(env: Envelope, itemId: string, body: Uint8Array): Promise<NodeMsgOutcome> {
-  if (!(await isEnrolledNode(env.from))) return 'dropped'
-
-  let parsed: ChatMsgBody
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(body)) as ChatMsgBody
-  } catch {
-    return 'ignored'
-  }
-  if (parsed.role !== 'answer') return 'ignored'
-
-  const turn: ChatTurn = {
-    id: env.id,
-    role: 'node',
-    text: parsed.text ?? '',
-    citations: Array.isArray(parsed.citations) ? parsed.citations : [],
-    createdAt: new Date().toISOString(),
-  }
-  const added = await appendTurn(turn)
-  await noteNodeSeen(turn.createdAt)
-  if (client) await client.deleteMailbox(itemId)
-  return added ? 'stored' : 'ignored'
-}
-
-/**
- * Fold a verified `admin_reply` onto the `admin_cmd` it answers, advance
- * last-seen, and delete the item. **Sender-gated** identically to
- * `handleChatMsg`: a reply from an identity that is not an enrolled node is
- * `dropped`. Beyond the gate, `in_reply_to` must match a command this device
- * actually issued — commands only ever go to the enrolled node, so the two
- * together mean a reply is accepted only from the node the command was sent to;
- * an orphan reply (no such command) is tolerated (`ignored`).
- */
-async function handleAdminReply(env: Envelope, itemId: string, body: Uint8Array): Promise<NodeMsgOutcome> {
-  if (!(await isEnrolledNode(env.from))) return 'dropped'
-
-  let parsed: AdminReplyBody
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(body)) as AdminReplyBody
-  } catch {
-    return 'ignored'
-  }
-  if (typeof parsed.in_reply_to !== 'string' || parsed.in_reply_to === '') return 'ignored'
-
-  const ok = parsed.ok === true
-  const detail = typeof parsed.detail === 'string' ? parsed.detail : undefined
-  const applied = await applyAdminReply(parsed.in_reply_to, {
-    ok,
-    detail,
-    receivedAt: new Date().toISOString(),
-  })
-  // Only after the fold succeeded: an orphan reply has no command to name, and a
-  // notification pointing at a log row that isn't there would be a dead end.
-  if (applied) {
-    const entry = await getAdminEntry(parsed.in_reply_to)
-    if (entry && notifiesOnReply(entry.command)) {
-      await notifyNodeReply({
-        inReplyTo: parsed.in_reply_to,
-        label: describeCommand(entry.command),
-        ok,
-        detail,
-      })
-    }
-  }
-  await noteNodeSeen(new Date().toISOString())
-  if (client) await client.deleteMailbox(itemId)
-  return applied ? 'applied' : 'ignored'
-}
-
-// --- outbound: seal owner→node chat questions and admin commands ---
-//
-// The ask screen and node admin surface call these; they own the sealing (to
-// the node's X25519, from the proposer directory) and deposit, then record the
-// local turn / command, mirroring how `resolveProposalIfDone` below seals and
-// deposits a reply. The medical content in a question is sealed here and never
-// logged.
-
-/** The minimum a send needs from the node directory: where to deposit (Ed25519)
- * and what to seal to (X25519). `ProposerRecord` satisfies it structurally. */
-export interface NodeTarget {
-  ed: string
-  x25519: string
-}
-
-/** The message id the relay and every client dedupe on lives inside the sealed
- * envelope JSON (see spec's "Message id"); read it back so the local turn keys
- * on the exact same id an eventual reply/echo will reference. */
-function messageIdOf(envelopeJson: string): string {
-  return (JSON.parse(envelopeJson) as { id: string }).id
-}
-
-/**
- * Seal a `chat_msg` question to the node and deposit it, then store the local
- * `user` turn keyed by the envelope message id. Returns the stored turn, or
- * `null` if the mailbox layer is not configured. Never logs `text` (it is
- * medical content).
- */
-export async function sendChatMessage(node: NodeTarget, text: string): Promise<ChatTurn | null> {
-  if (!client || !identity) return null
-  const body = new TextEncoder().encode(JSON.stringify({ role: 'question', text, citations: [] }))
-  const envelope = identity.seal_message(fromHex(node.x25519), 'chat_msg', Date.now(), body)
-  const id = messageIdOf(envelope)
-  await client.putMailbox(node.ed, `chat-${id}`, new TextEncoder().encode(envelope))
-  const turn: ChatTurn = { id, role: 'user', text, citations: [], createdAt: new Date().toISOString() }
-  await appendTurn(turn)
-  return turn
-}
-
-/** The only endpoint representation allowed in device-local command history.
- * URL paths, query strings, and userinfo can carry credentials; the host is the
- * recipient the owner needs to identify. */
-function endpointForAdminLog(endpoint: string): string {
-  try {
-    return new URL(endpoint).host
-  } catch {
-    return '(invalid endpoint)'
-  }
-}
-
-/** Remove credentials before a command becomes device-local history. The sealed
- * envelope carries an endpoint key only to the node; the admin log is plaintext
- * IndexedDB and must retain enough to match the reply without retaining a secret. */
-function commandForAdminLog(command: AdminCommand): AdminCommand {
-  if (command.cmd === 'set_inference_endpoint') {
-    return { cmd: command.cmd, endpoint: endpointForAdminLog(command.endpoint) }
-  }
-  return command
-}
-
-/**
- * Seal an `admin_cmd` to the node and deposit it, then record the local command
- * keyed by the envelope message id (so the node's `admin_reply`, which carries
- * that id as `in_reply_to`, folds back onto it).
- *
- * Returns that message id, or null when nothing could be sent. The id is the
- * only handle a caller has on whether the node ever answered, so it is returned
- * rather than a bare boolean — depositing a command and the node applying it are
- * different events, and a caller that needs the second one needs this.
- */
-export async function sendAdminCommand(
-  node: NodeTarget,
-  command: AdminCommand,
-): Promise<string | null> {
-  if (!client || !identity) return null
-  const body = new TextEncoder().encode(JSON.stringify({ command }))
-  const envelope = identity.seal_message(fromHex(node.x25519), 'admin_cmd', Date.now(), body)
-  const id = messageIdOf(envelope)
-  await client.putMailbox(node.ed, `admin-${id}`, new TextEncoder().encode(envelope))
-  await recordCommand({ id, command: commandForAdminLog(command), sentAt: new Date().toISOString() })
-  return id
-}
-
-/** The result of {@link commitAnswerScope}: what is now persisted here, and how
- * far the node half got. `node` is never `confirmed` — a deposit is not an
- * application, and only an `admin_reply` can promote it (see
- * `answerScope.ts`'s `resolveNodeScopeState`). */
-export interface AnswerScopeCommit {
-  /**
-   * The record now persisted on this device — the authoritative value, handed
-   * back so the caller never needs a follow-up read.
-   *
-   * That read used to be the caller's job, and it was a separate transaction
-   * that could reject on its own. A UI that treated the rejection as a commit
-   * failure kept its previous in-memory record — including an older confirming
-   * reply — and reported that nothing had changed, while the opt-out had in fact
-   * been persisted. Returning the record removes the read, and with it the
-   * failure mode.
-   */
-  record: AnswerScopeRecord
-  /** The set now persisted — `record.include`, kept for callers that only want
-   * the choice. */
-  include: Category[]
-  node: 'no-node' | 'pending' | 'unsent'
-}
-
-/**
- * Record the owner's opt-in categories and, when a node is enrolled, tell it.
- *
- * **The local write is the commit point.** It happens first and it is the only
- * step allowed to fail loudly: this device's own answers read the persisted
- * value on the next question, so a caller that rendered a switch before this
- * resolved would show a choice `ask.ts` does not honour. A rejected write
- * therefore throws, with nothing sent and nothing changed, and the caller leaves
- * the switch where it was.
- *
- * **The node half never throws.** It is remote and best-effort, so it is
- * reported (`pending`/`unsent`), not raised — a failure there does not undo a
- * local choice that is already in force here.
- *
- * The node is sent the whole set rather than the one that changed, so a retry is
- * an idempotent re-send of the desired state rather than a replayed delta.
- * Lives here rather than in `answerScope.ts` so that module stays free of the
- * relay and wasm, and `ask.ts` can import it on the answering path without
- * dragging the mailbox in.
- */
-export async function commitAnswerScope(
-  optIns: ReadonlySet<Category>,
-): Promise<AnswerScopeCommit> {
-  // THE commit point, and one transaction: the new desired scope, the
-  // invalidation of any previous command's confirmation, and a fresh generation
-  // land together or not at all. Not wrapped — a failure here must reach the
-  // caller, and means nothing changed.
-  const record = await commitScopeLocally(optIns)
-  const { include } = record
-
-  const node = await enrolledNode().catch(() => null)
-  if (!node) return { record, include, node: 'no-node' }
-
-  const id = await sendAdminCommand(
-    { ed: node.ed, x25519: node.x25519 },
-    { cmd: 'set_answer_scope', include },
-  ).catch(() => null)
-  // Nothing further to write when it never left: `unsent` is already what is on
-  // disk, which is the point of writing it before trying.
-  if (!id) return { record, include, node: 'unsent' }
-
-  // Compare-and-update against the generation this delivery acted for. Two ways
-  // it declines, and both are reported by what is actually stored rather than by
-  // what this call did:
-  //
-  //   - the write was lost, so the durable state is still `unsent`;
-  //   - a newer commit superseded this one while the deposit was in flight, and
-  //     writing would have restored a set the owner has since changed.
-  //
-  // In the second case the record handed back is the superseding one, so a caller
-  // that installs it shows the owner's current choice rather than this call's
-  // stale idea of it.
-  const tracked = await trackScopeDelivery(record.generation, id, node.ed)
-  if (tracked.applied && tracked.record) {
-    return { record: tracked.record, include: tracked.record.include, node: 'pending' }
-  }
-  const current = tracked.record ?? record
-  return { record: current, include: current.include, node: 'unsent' }
-}
-
-/**
- * Re-send the owner's current desired set — a real retry, not a new choice.
- *
- * The set comes from the record's `include`, which is what this device is
- * already answering by, so a retry brings the node to the owner's actual
- * position rather than to whatever a previous attempt happened to carry.
- *
- * The old tracking is cleared first, in the same single write that re-states the
- * desired scope, for the same reason the commit path does it: a retry that fails
- * mid-way must not leave the *previous* attempt's id eligible to be confirmed.
- *
- * Returns the fresh node status; a no-op `unsent` when nothing is outstanding.
- */
-export async function retryAnswerScope(): Promise<AnswerScopeCommit> {
-  // Resolve the node FIRST. Everything from the atomic re-stamp to the seal is
-  // then free of suspension, so the set that goes on the wire is the set that
-  // was stored when the decision to send it was made. Reading the scope first
-  // and awaiting the node lookup afterwards is what put a superseded scope on
-  // the wire: the re-stamp was atomic, but `include` had already been captured
-  // before the gap, and it was that captured value that got sent.
-  const node = await enrolledNode().catch(() => null)
-
-  // The set is taken from storage *inside* the re-stamping transaction, never
-  // read here and passed in. `loadAnswerScope` is consulted only to seed a
-  // device that has nothing under the current key yet (the legacy migration);
-  // if a record exists, `restampScopeForRetry` ignores this value entirely, so
-  // it cannot carry a stale choice over a newer one.
-  const legacy = await loadAnswerScope()
-  const record = await restampScopeForRetry(legacy?.include)
-  if (!record) {
-    // Nothing has ever been chosen, so there is nothing to re-send. Report the
-    // default rather than inventing a record.
-    const empty: AnswerScopeRecord = {
-      include: [],
-      generation: 0,
-      pending: { id: null, include: [], sentAt: new Date(0).toISOString(), nodeEd: null },
-    }
-    return { record: empty, include: [], node: 'unsent' }
-  }
-  const { include } = record
-  if (!node) return { record, include, node: 'no-node' }
-
-  const id = await sendAdminCommand(
-    { ed: node.ed, x25519: node.x25519 },
-    { cmd: 'set_answer_scope', include },
-  ).catch(() => null)
-  if (!id) return { record, include, node: 'unsent' }
-
-  const tracked = await trackScopeDelivery(record.generation, id, node.ed)
-  if (tracked.applied && tracked.record) {
-    return { record: tracked.record, include: tracked.record.include, node: 'pending' }
-  }
-  const current = tracked.record ?? record
-  return { record: current, include: current.include, node: 'unsent' }
-}
-
-/** The result of {@link commitNodeEndpoint}, mirroring {@link AnswerScopeCommit}:
- * what is now persisted here, and how far the node half got. `node` is never
- * `confirmed` — only an `admin_reply` stating the endpoint can promote it (see
- * `nodeEndpoint.ts`'s `resolveNodeEndpointState`). */
-export interface NodeEndpointCommit {
-  record: NodeEndpointRecord
-  endpoint: string
-  node: 'no-node' | 'pending' | 'unsent'
-}
-
-/**
- * Tell the node which endpoint to run this owner's work against.
- *
- * The same shape as {@link commitAnswerScope}, for the same reasons: the local
- * write is the commit point and the only step allowed to fail loudly, the node
- * half is best-effort and reported rather than raised, and the delivery is
- * tracked by a compare-and-update against the generation it acted for so a
- * stalled deposit cannot restore an endpoint the owner has since moved away
- * from.
- *
- * `apiKey` is sent and **not stored**: it goes into the sealed body, which only
- * the node can open, and this device has no further use for it. An empty one
- * means the endpoint needs none — the node reads an absent key as "no key",
- * never as "keep the last one", so an owner can take a credential away.
- */
-export async function commitNodeEndpoint(
-  endpoint: string,
-  apiKey?: string,
-): Promise<NodeEndpointCommit> {
-  const record = await commitEndpointLocally(endpoint)
-
-  const node = await enrolledNode().catch(() => null)
-  if (!node) return { record, endpoint: record.endpoint, node: 'no-node' }
-
-  const key = apiKey?.trim()
-  const id = await sendAdminCommand(
-    { ed: node.ed, x25519: node.x25519 },
-    { cmd: 'set_inference_endpoint', endpoint: record.endpoint, ...(key ? { api_key: key } : {}) },
-  ).catch(() => null)
-  if (!id) return { record, endpoint: record.endpoint, node: 'unsent' }
-
-  const tracked = await trackEndpointDelivery(record.generation, id, node.ed)
-  if (tracked.applied && tracked.record) {
-    return { record: tracked.record, endpoint: tracked.record.endpoint, node: 'pending' }
-  }
-  const current = tracked.record ?? record
-  return { record: current, endpoint: current.endpoint, node: 'unsent' }
-}
-
 // --- resolution: echo the decision back to the proposer ---
 
 /**
@@ -841,11 +421,11 @@ export async function commitNodeEndpoint(
  *
  * The reply is sealed to the proposer's **X25519** key, which the incoming
  * `proposal` envelope does not carry (it carries only the proposer's Ed25519
- * `from`). We resolve it from the `proposers` directory (node enrollment writes
- * it; see proposals.ts). If it is unknown, the local resolution still stands —
+ * `from`). We resolve it from the `proposers` directory (see proposals.ts). If
+ * it is unknown, the local resolution still stands —
  * approved events were already signed and synced — but the reply is deferred
- * and `resultSent` stays false, so a later pass (once enrollment is known) can
- * complete it. Returns whether resolution completed.
+ * and `resultSent` stays false, so a later pass can complete it once the key is
+ * known. Returns whether resolution completed.
  */
 export async function resolveProposalIfDone(proposalId: string): Promise<boolean> {
   const record = await getProposal(proposalId)

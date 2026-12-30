@@ -12,9 +12,8 @@ import {
 import {
   fakeLabReportPng,
   importFixtures,
-  registerNode,
   depositLabProposals,
-  depositAnswer,
+  stubAnswers,
 } from '../synthetic'
 
 // One rich synthetic vault for the whole sweep (onboarding through the UI is
@@ -199,34 +198,16 @@ async function seedProposal(page: Page, words: string[]): Promise<void> {
   })
 }
 
-async function seedAnswer(page: Page, words: string[]): Promise<void> {
-  const citation = await page.evaluate(async () => {
-    const { getAll } = await import('/src/lib/db.ts')
-    const events = (await getAll('events')) as { event: { id: string; code?: { display?: string } } }[]
-    return (events.find((e) => /systolic/i.test(e.event.code?.display ?? '')) ?? events[0]).event.id
-  })
-  const node = await registerNode(page)
+async function seedAnswer(page: Page): Promise<void> {
+  await stubAnswers(
+    page,
+    'Your readings this week ran 118/76 to 126/82, all within the normal range.',
+  )
   await page.evaluate(() => (window.location.hash = '#/search'))
   await page.getByTestId('search-ai-toggle').click()
   await page.getByTestId('search-input').fill('How has my blood pressure been lately?')
   await page.getByTestId('search-send').click()
-  await expect(page.getByTestId('search-waiting')).toBeVisible()
-  await depositAnswer(page, {
-    words,
-    nodeMnemonic: node.mnemonic,
-    text: 'Your readings this week ran 118/76 to 126/82, all within the normal range.',
-    citations: [citation],
-  })
-  // No pokes reach this page (see seedVault), so pull the answer explicitly.
-  await expect(async () => {
-    await syncNowAndWait(page)
-    await page.evaluate(() => (window.location.hash = '#/'))
-    await page.evaluate(() => (window.location.hash = '#/search'))
-    await page.getByTestId('search-ai-toggle').click()
-    await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible({
-      timeout: 2000,
-    })
-  }).toPass({ timeout: 30_000 })
+  await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible()
 }
 
 /** Set this identity's display name on Your people and return its exchange
@@ -325,7 +306,7 @@ export async function seedVault(page: Page, browser: Browser): Promise<Record<st
   await logEntries(page, labReport)
   await curate(page)
   await seedProposal(page, words)
-  await seedAnswer(page, words)
+  await seedAnswer(page)
   const ed = await seedPeople(page, browser)
   const frag = await seedDoctorLink(page)
   await waitForPushed(page)

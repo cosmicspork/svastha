@@ -1,6 +1,5 @@
 // This device's own inference endpoint: an OpenAI-compatible chat-completions
-// service the owner points the app at, so OCR and cited Q&A can run without a
-// processing node holding the vault key.
+// service the owner points the app at for page reading and cited Q&A.
 //
 // Three things this module is deliberate about:
 //

@@ -4,10 +4,10 @@
 // for coding, validate the reply here. The page image never leaves the device.
 //
 // **Local drafts skip the mailbox entirely.** The proposal mechanism exists
-// because a node cannot sign as the owner, so its suggestions have to travel as
+// because another identity cannot sign as the owner, so its suggestions travel as
 // sealed envelopes and be approved. This device *is* the owner: it holds the
 // seed. So a page read here writes straight into the same review queue, and the
-// existing approve/reject path signs it exactly as it signs a node's.
+// existing approve/reject path signs it exactly as it signs a mailed proposal.
 import {
   initSvastha,
   extract_system_prompt,
@@ -21,15 +21,14 @@ import { assetsEnabled, pageReadingEnabled } from './ocr-assets'
 import { numberedLines, renderColumns } from './ocr-layout'
 import { UnreadablePageError, type OcrLine } from './ocr'
 import { loadConfig, chatComplete, InferenceError } from './inference'
-import { answersHere, loadAnswerWhere } from './answerWhere'
 import { buildProposalRecord, getProposal, upsertProposal, type DraftEvent } from './proposals'
 import { session } from './session.svelte'
 import type { EventKind, EventValue } from './drafts'
 import type { Code } from './codes'
 
 /** How the extraction is recorded on every approved event's provenance. Kept as
- * `"ocr"` — the same value the node writes — so a provenance query does not have
- * to know which reader produced a fact. `model` carries the difference. */
+ * `"ocr"` — the value earlier reads were recorded with — so a provenance query
+ * does not have to know which reader produced a fact. `model` carries the difference. */
 const METHOD = 'ocr'
 
 /**
@@ -178,7 +177,7 @@ export interface ReadResult {
 /**
  * The pending group a pass files into.
  *
- * `local-` keeps it clear of the envelope message ids node proposals use, and
+ * `local-` keeps it clear of the envelope message ids mailed proposals use, and
  * hashing the source is what makes re-reading a page update its group instead
  * of stacking a second one. Chunks past the first get their own group, so
  * continuing a long document adds to the queue rather than replacing the chunk
@@ -204,14 +203,6 @@ export async function readAndPropose(
   fromPage = 1,
 ): Promise<ReadResult> {
   const config = await loadConfig()
-  // Reading a page is inference over the same record, so it follows the same
-  // choice answering does (Settings → AI): an owner who sent their AI work to
-  // the node did not exempt this one path from that.
-  if (!answersHere(await loadAnswerWhere(), !!config?.endpoint && !!config.model)) {
-    throw new InferenceError(
-      'Your Answers setting sends AI work to your node, so this page is not read here (Settings → AI).',
-    )
-  }
   if (!config?.endpoint || !config.model) {
     throw new InferenceError(
       'No inference endpoint is configured on this device (Settings → AI).',

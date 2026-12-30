@@ -59,7 +59,7 @@ vi.mock('../answerScope', async () => {
 
 import {
   askLocally,
-  canAnswerLocally,
+  localAnswerer,
   buildCandidates,
   resolveName,
   unreadableCaveat,
@@ -94,13 +94,13 @@ function ranked(items: string[], unreadable = 0): string {
 }
 const LINE = '{"event_id":"aaa","text":"line","score":1}'
 
-describe('canAnswerLocally', () => {
+describe('localAnswerer', () => {
   it('needs both an endpoint and a model', async () => {
-    expect(await canAnswerLocally()).toBe(true)
+    expect(await localAnswerer()).toEqual({ ready: true, host: 'x' })
     config.value = { endpoint: 'https://x/v1', model: '' }
-    expect(await canAnswerLocally()).toBe(false)
+    expect((await localAnswerer()).ready).toBe(false)
     config.value = null
-    expect(await canAnswerLocally()).toBe(false)
+    expect((await localAnswerer()).ready).toBe(false)
   })
 })
 
