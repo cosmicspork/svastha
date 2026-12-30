@@ -612,24 +612,46 @@ fn reads_as(printed: &Production, claimed: &Production, line: &str, unit: &str) 
 /// Whether the unit a finding claims is the one printed against its number, from
 /// `at`.
 ///
-/// Only a unit written in more than one part may take a number out from under
-/// the letters run into it — `mmol/L`, `ug/dL`, `mm[Hg]`, `10*3/uL`. A bare word
-/// never can, because nothing on the line tells a bare unit from the start of a
-/// name: `5HIAA` claiming a unit of `HIAA` is an analyte, and `24hr` claiming
-/// `hr` is a collection window. The price is a dose printed `10mg`, which is
-/// dropped rather than certified — the direction this guard errs in.
+/// Nothing on the line tells a bare unit from the start of a name: `5HIAA`
+/// claiming a unit of `HIAA` is an analyte, and `24hr` claiming `hr` is a
+/// collection window. So the letters may only be a unit when no name is spelled
+/// that way: a unit written in more than one part (`mmol/L`, `ug/dL`, `mm[Hg]`,
+/// `10*3/uL`), or one of [`ATTACHED_UNITS`]. Anything else run into an integer
+/// is dropped rather than certified, the direction this guard errs in.
 fn unit_is_printed_at(line: &str, at: usize, unit: &str) -> bool {
-    if parts(unit) < 2 {
-        return false;
-    }
     // A unit is printed against its number, not assembled across the line, so
     // the reading stops at the first space or dash.
     let printed = line[at..]
         .split(|c: char| c.is_whitespace() || c == '-')
         .next()
         .unwrap_or_default();
+    if parts(unit) < 2 {
+        let printed = printed.trim_end_matches([',', ';', '.', ')']);
+        return ATTACHED_UNITS
+            .iter()
+            .any(|(ucum, spellings)| *ucum == unit.trim() && spellings.contains(&printed));
+    }
     !printed.is_empty() && letters_and_digits(printed) == letters_and_digits(unit)
 }
+
+/// The one-part units an integer may be printed against (`10mg`), by UCUM code,
+/// with how each is printed.
+///
+/// Doses and volumes only, because those are what paper prints this way. Left
+/// out on purpose, each being how something else is printed: every unit of time
+/// (`24h` and `24hr` are collection windows, `2d` a schedule), and every single
+/// letter but `g` (`2L` and `5M` are a lead and a molarity as readily as
+/// amounts). Compared with case, unlike a compound unit: `25G` is a needle and
+/// `5MG` could be anything a scan did to it.
+const ATTACHED_UNITS: &[(&str, &[&str])] = &[
+    ("kg", &["kg"]),
+    ("g", &["g"]),
+    ("mg", &["mg"]),
+    ("ug", &["ug", "mcg", "\u{b5}g", "\u{3bc}g"]),
+    ("ng", &["ng"]),
+    ("mL", &["mL", "ml"]),
+    ("dL", &["dL", "dl"]),
+];
 
 /// How many alphanumeric parts a unit is written in: `mmol/L` is two, `HIAA` one.
 fn parts(unit: &str) -> usize {
@@ -1620,15 +1642,14 @@ mod tests {
         }
     }
 
-    /// The disclosed limit, pinned. An integer printed against a unit written in
-    /// one part is dropped rather than certified, because nothing on the line
-    /// tells `10mg` from `5HIAA`. Absorbing units to group ranges must not
-    /// quietly reopen it.
+    /// The disclosed limit, pinned. An integer printed against a one-part unit
+    /// that is not in [`ATTACHED_UNITS`] is dropped rather than certified.
+    /// Absorbing units to group ranges must not quietly reopen it.
     #[test]
-    fn an_integer_against_a_one_part_unit_is_still_dropped() {
-        let fused = vec!["Digoxin 10mg daily".to_string()];
+    fn an_integer_against_an_unlisted_one_part_unit_is_still_dropped() {
+        let fused = vec!["Digoxin 10mmol daily".to_string()];
         assert_eq!(
-            parse_lines(&measured(1, "Digoxin", "10", "mg"), &fused).dropped,
+            parse_lines(&measured(1, "Digoxin", "10", "mmol"), &fused).dropped,
             1
         );
 
@@ -1692,5 +1713,64 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    /// A dose printed the way labels print it, on a medication line.
+    fn dose(line: &str, display: &str, value: &str, unit: &str) -> Extraction {
+        let claim = format!(
+            r#"{{"findings":[{{"kind":"medication_statement","source_line":1,
+               "system":"rxnorm","code":"1","display":"{display}",
+               "value_quantity":"{value}","unit":"{unit}"}}]}}"#
+        );
+        parse_lines(&claim, &[line.to_string()])
+    }
+
+    #[test]
+    fn a_dose_printed_against_its_unit_is_a_quantity() {
+        for (line, value, unit) in [
+            ("Lisinopril 10mg daily", "10", "mg"),
+            ("Lisinopril 10mg, daily", "10", "mg"),
+            ("Lisinopril (10mg)", "10", "mg"),
+            ("Lisinopril 10mg.", "10", "mg"),
+            ("Lisinopril 1g twice daily", "1", "g"),
+            ("Lisinopril 50mcg", "50", "ug"),
+            ("Lisinopril 50\u{b5}g", "50", "ug"),
+            ("Lisinopril 50\u{3bc}g", "50", "ug"),
+            ("Lisinopril 5ml", "5", "mL"),
+        ] {
+            let extraction = dose(line, "Lisinopril", value, unit);
+            assert_eq!(extraction.drafts.len(), 1, "{line}");
+        }
+    }
+
+    /// Digits run into letters that are not a dose, with the claim reading them
+    /// as one. Every one of these is on the line it cites.
+    #[test]
+    fn letters_after_an_integer_are_not_a_unit_because_a_claim_says_so() {
+        for (line, display, value, unit) in [
+            ("Sodium 24h urine 139 mmol/L", "Sodium", "24", "h"),
+            ("Sodium 24hr urine 139 mmol/L", "Sodium", "24", "hr"),
+            ("Prednisone 5d course", "Prednisone", "5", "d"),
+            ("Insulin 25G needle", "Insulin", "25", "g"),
+            ("Insulin 25G needle", "Insulin", "25", "G"),
+            ("Serum 5HIAA raised", "Serum", "5", "HIAA"),
+            ("Serum 5HT raised", "Serum", "5", "HT"),
+            ("Vitamin 25OH total", "Vitamin", "25", "OH"),
+            // A real unit, but not the one printed there.
+            ("Lisinopril 10mg", "Lisinopril", "10", "g"),
+            ("Lisinopril 10mg", "Lisinopril", "10", "ug"),
+            ("Lisinopril 10mcg", "Lisinopril", "10", "mg"),
+            ("Lisinopril 10mg", "Lisinopril", "10", ""),
+            // A strength per volume is not the strength.
+            ("Lisinopril 10mg/mL", "Lisinopril", "10", "mg"),
+            ("Lisinopril 10mgs", "Lisinopril", "10", "mg"),
+            // Part of a longer number, or one end of a range.
+            ("Lisinopril 110mg", "Lisinopril", "10", "mg"),
+            ("Lisinopril 5-10mg", "Lisinopril", "10", "mg"),
+            ("Lisinopril 5mg-10mg", "Lisinopril", "5", "mg"),
+        ] {
+            let extraction = dose(line, display, value, unit);
+            assert_eq!(extraction.drafts.len(), 0, "{line} as {value} {unit}");
+        }
     }
 }
