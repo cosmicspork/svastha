@@ -110,6 +110,10 @@ accuracy *args:
 
 # --- aggregate ---
 
-check: fmt-check clippy web-check
+# the rule that decides which PRs skip CI's build jobs
+ci-check:
+    bash .github/scripts/has-code.test.sh
+
+check: ci-check fmt-check clippy web-check
 
 all: check build test web-build tauri-check
