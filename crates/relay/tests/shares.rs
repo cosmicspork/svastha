@@ -92,7 +92,7 @@ async fn fetch_after_expiry_is_gone_and_bytes_dropped() {
     assert_eq!(first.status(), StatusCode::GONE);
     assert!(body_bytes(first).await.is_empty());
 
-    match shares.get(TOKEN).unwrap() {
+    match shares.get(TOKEN).await.unwrap() {
         ShareState::Tombstone { .. } => {}
         _ => panic!("expired share should be tombstoned, bundle gone"),
     }
@@ -281,7 +281,7 @@ async fn expiry_is_clamped_to_thirty_days() {
         StatusCode::NO_CONTENT
     );
 
-    match shares.get(TOKEN).unwrap() {
+    match shares.get(TOKEN).await.unwrap() {
         ShareState::Live { expires_at, .. } => {
             let ceiling = now() + SHARE_MAX_TTL_SECS;
             // Within a few seconds of the ceiling (test/handler clocks differ),

@@ -1,52 +1,19 @@
-//! The relay's push channel: a payload-free "go pull" hint bus.
-//!
-//! Clients poll the pull path (blobs, mailbox) for correctness; this channel is
-//! a pure optimization on top of it. A poke carries **no payload** — never a
-//! blob id, count, owner, or any content — only which pull an interested client
-//! might run. That keeps the push channel as zero-knowledge as the rest of the
-//! relay: it reveals nothing the relay doesn't already route.
-//!
-//! It is also **lossy by design**. The pull path is the single source of truth,
-//! so a dropped poke costs nothing — the client finds out on its next pull
-//! regardless (on unlock, on a timer, on tab focus). There are no delivery
-//! guarantees and no buffering of pokes for a disconnected client: a poke is
-//! only ever delivered to a stream that is connected at the instant it fires.
-//!
-//! This is runtime state, not stored state: there is no filesystem variant,
-//! because a poke is meaningless to a connection that no longer exists.
+//! The container shell's [`PokeBus`]: one tokio broadcast channel per identity
+//! with a live SSE stream. What a poke is, and why it may be lost, is in
+//! [`crate::core::pokes`].
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use async_trait::async_trait;
 use tokio::sync::broadcast;
 
-/// A single payload-free poke. The variant only selects which pull the client
-/// runs; it names no content. The push channel may be lossy with zero
-/// correctness impact, so this is advisory.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Poke {
-    /// New or changed blobs in a vault the recipient can read — its own, or one
-    /// it holds a grant on. "Check your blobs."
-    Blobs,
-    /// A new item was deposited in the recipient's mailbox. "Check your mailbox."
-    Mailbox,
-}
-
-impl Poke {
-    /// The SSE `event:` field name for this poke. A routing hint the client uses
-    /// to pick which pull to run — deliberately not content.
-    pub fn event_name(self) -> &'static str {
-        match self {
-            Poke::Blobs => "blobs",
-            Poke::Mailbox => "mailbox",
-        }
-    }
-}
+pub use crate::core::pokes::*;
 
 /// How many pokes a slow SSE stream may fall behind before the broadcast channel
 /// starts dropping the oldest for it. A lagging receiver surfaces the lag (the
-/// stream emits a generic "pull everything" hint, see `routes::events`) rather
-/// than blocking a write path — exactly the lossy-by-design contract above.
+/// stream emits a generic "pull everything" hint, see `shell::events`) rather
+/// than blocking a write path — exactly the lossy-by-design contract.
 const POKE_BUFFER: usize = 16;
 
 /// Fan-out of pokes to an identity's currently-open SSE streams. One broadcast
@@ -75,10 +42,7 @@ impl PokeHub {
             .subscribe()
     }
 
-    /// Whether the identity currently holds at least one live SSE stream. Used by
-    /// the Web Push transport to suppress a redundant push to a foregrounded
-    /// client that already got the real-time poke here (see
-    /// [`push::PushService::notify`](crate::push::PushService::notify)). A channel
+    /// Whether the identity currently holds at least one live SSE stream. A channel
     /// with zero receivers (every stream dropped, not yet reclaimed) counts as no
     /// live stream. Best-effort, like everything on this bus.
     pub fn has_live_stream(&self, identity: &[u8; 32]) -> bool {
@@ -103,6 +67,17 @@ impl PokeHub {
                 channels.remove(identity);
             }
         }
+    }
+}
+
+#[async_trait]
+impl PokeBus for PokeHub {
+    async fn poke(&self, identity: &[u8; 32], poke: Poke) {
+        PokeHub::poke(self, identity, poke);
+    }
+
+    async fn has_live_stream(&self, identity: &[u8; 32]) -> bool {
+        PokeHub::has_live_stream(self, identity)
     }
 }
 

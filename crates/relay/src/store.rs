@@ -1,10 +1,6 @@
-//! Blob storage, scoped by owner. The relay stores opaque ciphertext keyed by
-//! `(owner public key, id)`; it never inspects a blob's contents. The trait is
-//! the seam backends plug into: an in-memory map for tests and ephemeral runs, a
-//! filesystem store for durable self-hosting.
-//!
-//! Methods return [`io::Result`] so a real backend can surface failures rather
-//! than silently dropping a write; the in-memory store never errors.
+//! The container shell's [`BlobStore`]s: an in-memory map for tests and ephemeral
+//! runs, and a filesystem store for durable self-hosting. The trait and what it
+//! promises live in [`crate::core::store`].
 
 use std::collections::HashMap;
 use std::fs;
@@ -12,39 +8,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use async_trait::async_trait;
 use tempfile::NamedTempFile;
 
-/// A store of opaque encrypted blobs, partitioned by owner so one identity can
-/// never read another's data. Implementations must be cheap to share across
-/// request handlers (`Send + Sync`, interior mutability). `id` is assumed to be a
-/// caller-validated token (see the route layer); backends use it verbatim.
-pub trait BlobStore: Send + Sync {
-    /// Store (or replace) a blob for an owner.
-    fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()>;
-    /// Fetch a blob, or `None` if this owner has no blob under `id`.
-    fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>>;
-    /// Byte length of a blob, or `None` if this owner has no blob under `id`.
-    /// A **racy preflight hint, not authoritative**: nothing pins it to a
-    /// snapshot with a subsequent `get` on the same store, so a concurrent
-    /// `put`/`delete` between the two calls can make the real bytes disagree
-    /// with what this returned — a caller budgeting against it must recheck
-    /// against `get`'s actual result before committing to anything sized by
-    /// this (see `framed_page`).
-    ///
-    /// Defaults to a full `get` (so a `BlobStore` that only implements the
-    /// other four methods still compiles — this trait is public and the crate
-    /// is semver-versioned, and a newly *required* method would break every
-    /// external backend on a non-major release). A real backend should
-    /// override this with a cheap `stat` instead of buffering (see
-    /// `FsStore`).
-    fn size(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
-        Ok(self.get(owner, id)?.map(|blob| blob.len() as u64))
-    }
-    /// List the ids this owner has stored.
-    fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>>;
-    /// Delete a blob; returns whether one existed.
-    fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool>;
-}
+pub use crate::core::store::*;
 
 /// Each owner's blobs, by id.
 type Owners = HashMap<[u8; 32], HashMap<String, Vec<u8>>>;
@@ -62,8 +29,9 @@ impl MemoryStore {
     }
 }
 
+#[async_trait]
 impl BlobStore for MemoryStore {
-    fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()> {
+    async fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()> {
         self.owners
             .lock()
             .unwrap()
@@ -73,7 +41,7 @@ impl BlobStore for MemoryStore {
         Ok(())
     }
 
-    fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
+    async fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
         Ok(self
             .owners
             .lock()
@@ -83,7 +51,7 @@ impl BlobStore for MemoryStore {
             .cloned())
     }
 
-    fn size(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
+    async fn size(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
         Ok(self
             .owners
             .lock()
@@ -93,7 +61,7 @@ impl BlobStore for MemoryStore {
             .map(|blob| blob.len() as u64))
     }
 
-    fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>> {
+    async fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>> {
         Ok(self
             .owners
             .lock()
@@ -103,7 +71,7 @@ impl BlobStore for MemoryStore {
             .unwrap_or_default())
     }
 
-    fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool> {
+    async fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool> {
         Ok(self
             .owners
             .lock()
@@ -137,8 +105,9 @@ impl FsStore {
     }
 }
 
+#[async_trait]
 impl BlobStore for FsStore {
-    fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()> {
+    async fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()> {
         let dir = self.owner_dir(owner);
         fs::create_dir_all(&dir)?;
         // Stage then rename so a reader never sees a half-written blob.
@@ -149,7 +118,7 @@ impl BlobStore for FsStore {
         Ok(())
     }
 
-    fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
+    async fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
         match fs::read(self.owner_dir(owner).join(id)) {
             Ok(blob) => Ok(Some(blob)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -157,7 +126,7 @@ impl BlobStore for FsStore {
         }
     }
 
-    fn size(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
+    async fn size(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<u64>> {
         match fs::metadata(self.owner_dir(owner).join(id)) {
             Ok(meta) => Ok(Some(meta.len())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -165,7 +134,7 @@ impl BlobStore for FsStore {
         }
     }
 
-    fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>> {
+    async fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>> {
         let entries = match fs::read_dir(self.owner_dir(owner)) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -178,7 +147,7 @@ impl BlobStore for FsStore {
         Ok(ids)
     }
 
-    fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool> {
+    async fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool> {
         match fs::remove_file(self.owner_dir(owner).join(id)) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -196,19 +165,22 @@ mod tests {
         [b; 32]
     }
 
-    #[test]
-    fn fs_round_trip() {
+    #[tokio::test]
+    async fn fs_round_trip() {
         let dir = tempdir().unwrap();
         let store = FsStore::new(dir.path()).unwrap();
         let o = owner(1);
 
-        store.put(&o, "rec1", b"hello".to_vec()).unwrap();
-        assert_eq!(store.get(&o, "rec1").unwrap(), Some(b"hello".to_vec()));
-        assert_eq!(store.list(&o).unwrap(), vec!["rec1".to_string()]);
+        store.put(&o, "rec1", b"hello".to_vec()).await.unwrap();
+        assert_eq!(
+            store.get(&o, "rec1").await.unwrap(),
+            Some(b"hello".to_vec())
+        );
+        assert_eq!(store.list(&o).await.unwrap(), vec!["rec1".to_string()]);
 
-        assert!(store.delete(&o, "rec1").unwrap());
-        assert_eq!(store.get(&o, "rec1").unwrap(), None);
-        assert!(!store.delete(&o, "rec1").unwrap());
+        assert!(store.delete(&o, "rec1").await.unwrap());
+        assert_eq!(store.get(&o, "rec1").await.unwrap(), None);
+        assert!(!store.delete(&o, "rec1").await.unwrap());
     }
 
     /// A `BlobStore` that only implements the four pre-existing methods —
@@ -218,70 +190,74 @@ mod tests {
     /// just an aspiration.
     struct MinimalStore(MemoryStore);
 
+    #[async_trait]
     impl BlobStore for MinimalStore {
-        fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()> {
-            self.0.put(owner, id, blob)
+        async fn put(&self, owner: &[u8; 32], id: &str, blob: Vec<u8>) -> io::Result<()> {
+            self.0.put(owner, id, blob).await
         }
-        fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
-            self.0.get(owner, id)
+        async fn get(&self, owner: &[u8; 32], id: &str) -> io::Result<Option<Vec<u8>>> {
+            self.0.get(owner, id).await
         }
-        fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>> {
-            self.0.list(owner)
+        async fn list(&self, owner: &[u8; 32]) -> io::Result<Vec<String>> {
+            self.0.list(owner).await
         }
-        fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool> {
-            self.0.delete(owner, id)
+        async fn delete(&self, owner: &[u8; 32], id: &str) -> io::Result<bool> {
+            self.0.delete(owner, id).await
         }
         // No `size` override: the default below is exercised.
     }
 
-    #[test]
-    fn size_defaults_correctly_for_a_store_that_predates_it() {
+    #[tokio::test]
+    async fn size_defaults_correctly_for_a_store_that_predates_it() {
         let store = MinimalStore(MemoryStore::new());
         let o = owner(1);
-        store.put(&o, "rec1", b"hello".to_vec()).unwrap();
+        store.put(&o, "rec1", b"hello".to_vec()).await.unwrap();
 
-        assert_eq!(store.size(&o, "rec1").unwrap(), Some(5));
-        assert_eq!(store.size(&o, "missing").unwrap(), None);
+        assert_eq!(store.size(&o, "rec1").await.unwrap(), Some(5));
+        assert_eq!(store.size(&o, "missing").await.unwrap(), None);
     }
 
-    #[test]
-    fn fs_missing_owner_is_empty() {
+    #[tokio::test]
+    async fn fs_missing_owner_is_empty() {
         let dir = tempdir().unwrap();
         let store = FsStore::new(dir.path()).unwrap();
-        assert_eq!(store.get(&owner(9), "x").unwrap(), None);
-        assert!(store.list(&owner(9)).unwrap().is_empty());
+        assert_eq!(store.get(&owner(9), "x").await.unwrap(), None);
+        assert!(store.list(&owner(9)).await.unwrap().is_empty());
     }
 
-    #[test]
-    fn fs_owners_are_isolated() {
+    #[tokio::test]
+    async fn fs_owners_are_isolated() {
         let dir = tempdir().unwrap();
         let store = FsStore::new(dir.path()).unwrap();
-        store.put(&owner(1), "secret", b"a".to_vec()).unwrap();
-        assert_eq!(store.get(&owner(2), "secret").unwrap(), None);
-        assert!(store.list(&owner(2)).unwrap().is_empty());
+        store.put(&owner(1), "secret", b"a".to_vec()).await.unwrap();
+        assert_eq!(store.get(&owner(2), "secret").await.unwrap(), None);
+        assert!(store.list(&owner(2)).await.unwrap().is_empty());
     }
 
-    #[test]
-    fn fs_list_excludes_temp_artifacts() {
+    #[tokio::test]
+    async fn fs_list_excludes_temp_artifacts() {
         let dir = tempdir().unwrap();
         let store = FsStore::new(dir.path()).unwrap();
-        store.put(&owner(1), "a", b"x".to_vec()).unwrap();
-        store.put(&owner(1), "b", b"y".to_vec()).unwrap();
-        let mut ids = store.list(&owner(1)).unwrap();
+        store.put(&owner(1), "a", b"x".to_vec()).await.unwrap();
+        store.put(&owner(1), "b", b"y".to_vec()).await.unwrap();
+        let mut ids = store.list(&owner(1)).await.unwrap();
         ids.sort();
         assert_eq!(ids, vec!["a".to_string(), "b".to_string()]);
     }
 
-    #[test]
-    fn fs_survives_reopen() {
+    #[tokio::test]
+    async fn fs_survives_reopen() {
         let dir = tempdir().unwrap();
         {
             let store = FsStore::new(dir.path()).unwrap();
-            store.put(&owner(1), "rec", b"durable".to_vec()).unwrap();
+            store
+                .put(&owner(1), "rec", b"durable".to_vec())
+                .await
+                .unwrap();
         }
         let reopened = FsStore::new(dir.path()).unwrap();
         assert_eq!(
-            reopened.get(&owner(1), "rec").unwrap(),
+            reopened.get(&owner(1), "rec").await.unwrap(),
             Some(b"durable".to_vec())
         );
     }
