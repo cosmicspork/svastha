@@ -16,6 +16,7 @@ import {
   BP_SYSTOLIC,
   BP_DIASTOLIC,
   VITAL_LOINC_CODES,
+  vitalCodes,
   LOINC,
   OCCUPATION,
   OCCUPATIONAL_HAZARD,
@@ -714,7 +715,7 @@ function medicationDose(group: Ev[]): string {
   return latest ? quantityString(latest) : ''
 }
 
-/** One row per vital code, each showing that vital's single most-recent
+/** One row per vital, each showing that vital's single most-recent
  * reading. BP folds its systolic/diastolic pair (paired by shared
  * effective_at, as the spine does) into one "120/80" row. Rows stay in the
  * VITALS declaration order for stability. */
@@ -762,13 +763,13 @@ function buildVitals(observations: Ev[]): SummaryRow[] {
         pinned: false,
       })
     } else {
-      const evs = byCode.get(def.loinc.code) ?? []
+      const evs = vitalCodes(def).flatMap((code) => byCode.get(code) ?? [])
       if (evs.length === 0) continue
       const latest = mostRecent(evs)!
       rows.push({
         key: `observation|${def.loinc.system}|${def.loinc.code}`,
         label: def.label,
-        coding: { system: shortenSystem(def.loinc.system), code: def.loinc.code },
+        coding: { system: shortenSystem(def.loinc.system), code: latest.code!.code },
         nameResolved: true,
         detail: quantityString(latest),
         date: latest.effective_at,
