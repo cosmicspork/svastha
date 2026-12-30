@@ -17,6 +17,16 @@ jobs:
   release-please:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Two merges seconds apart would otherwise each find no open release PR,
+    # each open one, and race to push the lockfile commit. On this job rather
+    # than the workflow: GitHub keeps one pending run per group, so a
+    # workflow-level group would let a later merge drop a queued release's
+    # publish jobs. A dropped pending run of this job loses nothing, because the
+    # run that replaced it reads the same history. A manual dispatch has a group
+    # of its own so a merge cannot drop it.
+    concurrency:
+      group: release-please-${{ github.event_name }}
+      cancel-in-progress: false
     outputs:
       release_created: ${{ steps.rp.outputs.release_created }}
       version: ${{ steps.rp.outputs.version }}
