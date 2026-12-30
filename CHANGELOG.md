@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.18.0](https://github.com/cosmicspork/svastha/compare/v0.17.0...v0.18.0) (2026-12-30)
+
+
+### Features
+
+* **mobile:** add a Tauri 2 shell for iOS and Android alongside the PWA ([#236](https://github.com/cosmicspork/svastha/issues/236)) ([f57b22c](https://github.com/cosmicspork/svastha/commit/f57b22cb828b76966e712936785be5597c49a347))
+* **reading:** drop a finding whose unit UCUM does not know ([#283](https://github.com/cosmicspork/svastha/issues/283)) ([6981dc1](https://github.com/cosmicspork/svastha/commit/6981dc118461ae84a0721fafc349c3faba0e6c50))
+* **reading:** keep the page reader's files for offline use ([#285](https://github.com/cosmicspork/svastha/issues/285)) ([28b220a](https://github.com/cosmicspork/svastha/commit/28b220adcec1e98fa0da18c7793a3267cbea2cd7))
+* **reading:** read a dose printed against its unit ([#284](https://github.com/cosmicspork/svastha/issues/284)) ([690630c](https://github.com/cosmicspork/svastha/commit/690630c5f7d37b5be158c60dfd110eafc6568059))
+* **web:** retire the processing node (revoke its grant, then stop it) ([#288](https://github.com/cosmicspork/svastha/issues/288)) ([03d66f2](https://github.com/cosmicspork/svastha/commit/03d66f2a26fb27f5cd43e77391c5b16241e98ace))
+
+
+### Bug Fixes
+
+* **vitals:** record mg/dL glucose under the mass LOINC code ([#278](https://github.com/cosmicspork/svastha/issues/278)) ([cae53e8](https://github.com/cosmicspork/svastha/commit/cae53e88f6a5f03b9ac3bfbb5486d0ef354f03b8))
+
 ## [0.17.0](https://github.com/cosmicspork/svastha/compare/v0.16.0...v0.17.0) (2026-10-24)
 
 
