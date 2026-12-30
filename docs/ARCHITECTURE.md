@@ -1,15 +1,24 @@
 # Architecture
 
-Svastha is a self-custodial, end-to-end-encrypted, local-first personal medical
-records system. Your records live encrypted on your devices, sync through a relay
-that cannot read them, and are decrypted only by keys derived from a seed phrase
-you alone hold.
+Svastha is personal health management for yourself and the people you care for,
+which also holds structured and unstructured medical records safely. It is
+self-custodial, end-to-end encrypted and local-first: everything lives encrypted
+on your devices, syncs through a relay that cannot read it, and is decrypted only
+by keys derived from a seed phrase you alone hold.
 
 This document is the source of truth for the design. Read it before changing the
 trust contract: the crypto envelope, the event schema, or the relay protocol.
 
 ## Principles
 
+- **Lived data.** What you record yourself comes first: vitals, symptoms,
+  medications, food, and exercise, in one log, so reactions can be traced back to
+  their inputs. The binding UX constraint is entry friction: logging must be fast
+  enough to happen every day, or the record never contains the data that makes
+  patterns findable. The matching constraint on reading is an appointment with
+  only a phone in hand. A coded clinical fact from an imported export is one
+  input among several, beside documents and results typed in by hand, and no
+  screen should need one to be useful.
 - **Self-custody.** Keys are derived from a user-held BIP39 seed. No operator,
   including a hosted Svastha, holds keys or can read records.
 - **Zero-knowledge infrastructure.** The relay sees ciphertext and routing
@@ -18,11 +27,33 @@ trust contract: the crypto envelope, the event schema, or the relay protocol.
   relay that cannot read anything, which is fine and useful).
 - **Local-first.** The app works offline against on-device storage. The network
   is for backup, sync, and sharing.
-- **Lived data.** The record is not just imported clinical history: self-tracked
-  vitals, symptoms, medications, food, and exercise are first-class events in the
-  same log, so reactions can be traced back to their inputs. The binding UX
-  constraint is entry friction — logging must be fast enough to happen every
-  day, or the record never contains the data that makes patterns findable.
+
+## Decisions
+
+What Svastha deliberately does not do, and why:
+
+- **No import of ordered prescriptions.** Ordered is not taken, and importing
+  orders would fabricate a medication history. A test locks the C-CDA exclusion
+  (section 66149-6); FHIR `MedicationRequest` is the same claim and is skipped.
+- **No CPT names in the offline dictionary.** The AMA licenses codes and
+  descriptors for royalties, with no equivalent of SNOMED's Global Patient Set. A
+  CPT code falls through to the earlier display layers.
+- **No code-less negative statements** ("No known drug allergies"). The app says
+  "None recorded", never a clinical negative the vault cannot back.
+- **No cycle predictions.** Cycle tracking records and never predicts.
+- **Seeds are never co-held between capable adults.** Whoever holds a seed can
+  never be revoked, so shared management is a grant, not a second seed holder.
+
+Reversed on 30 December 2026. None of these is built yet, and until each lands
+the sections below describe what the code does today:
+
+- **One writer per vault.** A co-manager, set up deliberately by the owner, will
+  write into the owner's vault under their own key
+  ([#256](https://github.com/cosmicspork/svastha/issues/256)).
+- **No handwriting.** Handwritten pages will be readable by a vision model the
+  owner chooses ([#261](https://github.com/cosmicspork/svastha/issues/261)).
+- **No search by meaning.** It will sit alongside keyword search, on the device
+  ([#260](https://github.com/cosmicspork/svastha/issues/260)).
 
 ## The trust contract (`crates/core`)
 
@@ -63,8 +94,8 @@ unrecoverable loss is a problem.
   (envelope encryption). The relay never sees an unwrapped key.
 - A **grant** generalizes sharing: a filter over events, a recipient, a mode
   (point-in-time snapshot, ongoing feed, or both), and terms (duration,
-  revocability, purpose). Family and caregiver access and the future research
-  marketplace are the same primitive at different settings. An ongoing grant is a
+  revocability, purpose). Family and caregiver access are the
+  same primitive at different settings. An ongoing grant is a
   subscription to the filtered tail of the append-only log.
 - **Revocation** is key rotation, done through **key epochs** rather than bulk
   re-encryption. The vault key is a *keyring*: the original key is epoch 0, and a
@@ -81,11 +112,11 @@ unrecoverable loss is a problem.
 
 The first shipped slice of this model is deliberately narrow: **whole-vault,
 ongoing, read-only sharing between two people.** Each vault
-keeps a single writer — the owner logs, the other person reads — so no
-multi-writer merge machinery is needed yet. The relay learns only the grant edge
+has a single writer today: the owner logs, the other person reads. (A co-manager
+role will change that; see "Decisions".) The relay learns only the grant edge
 (routing metadata, consistent with zero-knowledge); the wrapped vault key travels
-through a store-and-forward mailbox. Richer grant terms and the research
-marketplace remain later work, and revocation is still key rotation with the same
+through a store-and-forward mailbox. Richer grant terms remain later work, and
+revocation is still key rotation with the same
 caveat: it cannot retract already-decrypted data, and the UI must say so. (The
 relay's grant and mailbox endpoints are specified in the Relay section below;
 the wire contract is in `spec/README.md`.)
@@ -296,7 +327,7 @@ per-concept status and name overrides (see the doctor-share paragraph above),
 and the recipient — who holds the per-share key but is not the author — must be
 able to reject a record the bundle-builder tampered with. The AEAD seal that authenticated a `cur-*` blob inside the owner's
 own vault says nothing to a recipient outside it; only a signature does.
-Second, **multi-writer vaults** are on the roadmap, where two writers sharing one
+Second, **multi-writer vaults** are planned (see "Decisions"), where two writers sharing one
 vault key can no longer be told apart by `author` alone — the exact assumption
 the old "deliberately unsigned" design flagged to revisit. This wave is that
 revisit: signing by the same owner identity that signs events settles both,
@@ -466,9 +497,9 @@ stays under its own license instead of being embedded in signed events.
   The browser was always inside the trust boundary — it holds the seed and the
   decrypted vault — so reading locally rather than on a server is the stronger
   posture: the page image never leaves the device, and only the transcribed
-  text goes out for coding. Handwriting is the one thing no reader will do,
-  on-device or on a node — a handwritten page answers "couldn't read this"
-  rather than being guessed at, and entering it by hand is the remaining route.
+  text goes out for coding. No reader handles handwriting yet (see "Decisions"):
+  a handwritten page answers "couldn't read this" rather than being guessed at,
+  and entering it by hand is the remaining route.
 - **India (later).** ABDM is consent-federated rather than self-custodial; it is
   a future boundary adapter, and its consent-artifact schema is prior art for
   the grant model.
@@ -542,6 +573,11 @@ leaks the sharing graph. See `spec/README.md`'s "Mailbox message envelope",
 "Grants", and "Mailbox" sections for the contract.
 
 ## Node (`crates/node`)
+
+The node is being retired
+([#262](https://github.com/cosmicspork/svastha/issues/262)): the app now reads
+pages and answers questions by itself. This section describes it until it is
+removed.
 
 A trusted processing client — software in the key circle, never a service with
 its own authority. The node is a **keyed grantee**: it generates its own
