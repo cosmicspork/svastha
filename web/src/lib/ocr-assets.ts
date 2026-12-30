@@ -10,15 +10,17 @@
 //
 // Unlike the dictionary, the bytes are not copied into IndexedDB. tesseract
 // fetches its worker, core, and language data *by URL*, so they have to be
-// reachable as ordinary same-origin requests; the verification pass warms the
-// HTTP cache as a side effect. Reliable offline use after enabling would need a
-// runtime-caching rule in the service worker — see the roadmap.
+// reachable as ordinary same-origin requests. The verified bytes go into Cache
+// Storage instead, where the service worker answers those requests from
+// (ocr-cache.ts), so a device that switched reading on can read offline.
 import { get, put } from './db'
+import { nativeShell } from './native'
+import { FROM_NETWORK, OCR_MANIFEST_PATH, dropCached, hasCached, storeVerified } from './ocr-cache'
 
 /** Where the committed assets are served from. Same-origin, always. */
 export const ASSET_BASE = '/ocr'
 
-const MANIFEST_URL = `${ASSET_BASE}/manifest.json`
+const MANIFEST_URL = OCR_MANIFEST_PATH
 const ENABLED_PREF = 'ocr-enabled'
 const MANIFEST_PREF = 'ocr-manifest'
 
@@ -80,7 +82,8 @@ export function downloadBytes(manifest: OcrManifest): number {
 }
 
 /**
- * Fetch and verify every runtime asset, reporting progress by completed bytes.
+ * Fetch and verify every runtime asset, reporting progress by completed bytes,
+ * and return the verified files.
  *
  * Licence texts are shipped for attribution and skipped here — they are not
  * loaded at runtime, so making a user wait on them would be theatre.
@@ -88,7 +91,8 @@ export function downloadBytes(manifest: OcrManifest): number {
 export async function verifyAssets(
   manifest: OcrManifest,
   onProgress?: (done: number, total: number) => void,
-): Promise<void> {
+): Promise<{ path: string; bytes: Uint8Array }[]> {
+  const verified: { path: string; bytes: Uint8Array }[] = []
   const runtime = manifest.files.filter((f) => f.role !== 'notice')
   const total = runtime.reduce((n, f) => n + f.bytes, 0)
   let done = 0
@@ -96,7 +100,7 @@ export async function verifyAssets(
   for (const file of runtime) {
     let response: Response
     try {
-      response = await fetch(`${ASSET_BASE}/${file.path}`)
+      response = await fetch(`${ASSET_BASE}/${file.path}`, FROM_NETWORK)
     } catch {
       throw new OcrFetchError(file, 'could not be downloaded.')
     }
@@ -104,10 +108,47 @@ export async function verifyAssets(
 
     const bytes = new Uint8Array(await response.arrayBuffer())
     if ((await sha256Hex(bytes)) !== file.sha256) throw new OcrVerificationError(file)
+    verified.push({ path: file.path, bytes })
 
     done += file.bytes
     onProgress?.(done, total)
   }
+  return verified
+}
+
+/** Where verified files are kept, or null where there is no service worker to
+ * serve them: the native shell bundles its own copy, and an insecure origin has
+ * neither API. */
+function offlineStore(): CacheStorage | null {
+  if (nativeShell || !('serviceWorker' in navigator)) return null
+  return globalThis.caches ?? null
+}
+
+/** Keep verified files for offline use. Best-effort: a full disk costs reading
+ * offline, never reading. */
+async function keepOffline(manifest: OcrManifest, files: { path: string; bytes: Uint8Array }[]): Promise<void> {
+  const store = offlineStore()
+  if (!store) return
+  try {
+    await storeVerified(store, manifest.revision, files, JSON.stringify(manifest))
+  } catch {
+    await dropCached(store).catch(() => {})
+  }
+}
+
+/** The revision {@link fillOfflineCopy} last tried. */
+let attempted: string | null = null
+
+/** Give a device that switched reading on before the files were kept offline
+ * its copy, in the background. Each file is verified again on the way in. Tried
+ * once per app load: on a full disk it would otherwise download them all again
+ * for every page read. */
+async function fillOfflineCopy(manifest: OcrManifest): Promise<void> {
+  const store = offlineStore()
+  if (!store || attempted === manifest.revision) return
+  attempted = manifest.revision
+  if (await hasCached(store, manifest.revision)) return
+  await keepOffline(manifest, await verifyAssets(manifest))
 }
 
 /** Page reading is available by default; only an explicit device-local opt-out
@@ -134,7 +175,9 @@ export async function assetsEnabled(): Promise<boolean> {
   if (!(await pageReadingEnabled())) return false
   try {
     const manifest = await loadManifest()
-    return (await verifiedRevision()) === manifest.revision
+    if ((await verifiedRevision()) !== manifest.revision) return false
+    void fillOfflineCopy(manifest).catch(() => {})
+    return true
   } catch {
     return false
   }
@@ -152,14 +195,17 @@ export async function verifiedRevision(): Promise<string | null> {
  */
 export async function enableAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   const manifest = await loadManifest()
-  await verifyAssets(manifest, onProgress)
+  const files = await verifyAssets(manifest, onProgress)
+  await keepOffline(manifest, files)
   await put('prefs', manifest.revision, MANIFEST_PREF)
   await put('prefs', true, ENABLED_PREF)
 }
 
-/** Switch it off. The committed assets stay where they are — they are part of
- * the deployed app, not a download this can delete — so this only stops the
- * reader being used. */
+/** Switch it off, and give back the space the offline copy took. The files stay
+ * part of the deployed app, so switching on again verifies them afresh. */
 export async function disableAssets(): Promise<void> {
   await put('prefs', false, ENABLED_PREF)
+  attempted = null
+  const store = offlineStore()
+  if (store) await dropCached(store).catch(() => {})
 }

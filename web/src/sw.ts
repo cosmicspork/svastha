@@ -18,10 +18,18 @@
 import { precacheAndRoute } from 'workbox-precaching'
 import type { PrecacheEntry } from 'workbox-precaching/_types'
 import { NOTIFICATION_TITLE, NOTIFICATION_BODY, NOTIFICATION_TAG, focusOrOpen } from './lib/push-sw'
+import { isOcrRequest, respondOcr } from './lib/ocr-cache'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<PrecacheEntry | string> }
 
 precacheAndRoute(self.__WB_MANIFEST)
+
+// The page recognizer's files, from the copy the page stored when it verified
+// them. See ocr-cache.ts for why this worker never fills that cache itself.
+self.addEventListener('fetch', (event) => {
+  if (!isOcrRequest(event.request, self.location.origin)) return
+  event.respondWith(respondOcr(event.request, self.caches, (request) => fetch(request)))
+})
 
 self.addEventListener('message', (event) => {
   if ((event.data as { type?: string } | undefined)?.type === 'SKIP_WAITING') self.skipWaiting()
