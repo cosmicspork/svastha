@@ -2,8 +2,7 @@
 // unit-tests without a browser, and it reuses the same label resolution the
 // timeline/summary use (a med matches and shows by its resolved name, not a raw
 // code). This is the always-available half of the Search screen; the AI half
-// (routing a question to a processing node) lives in routes/Search.svelte and
-// the node mailbox — deliberately not here.
+// lives in routes/Search.svelte and ask.ts — deliberately not here.
 import type { StoredEvent } from './events'
 import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import { shortenSystem, type Code } from './codes'

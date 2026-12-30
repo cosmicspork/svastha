@@ -8,7 +8,7 @@
 //! - `SVASTHA_APP_URL` — the paired web app's own origin (e.g.
 //!   `https://app.example.com`), unset by default. When set, the landing
 //!   page's (`GET /`) QR encodes a device-link onboarding URL instead of just
-//!   the relay's own address; see [`svastha_relay::AppState::app_url`].
+//!   the relay's own address; see [`svastha_relay::core::Relay::app_url`].
 //! - `SVASTHA_RELAY_VAPID_PRIVATE`, `SVASTHA_RELAY_VAPID_PUBLIC`,
 //!   `SVASTHA_RELAY_VAPID_SUBJECT` — the VAPID keypair (base64url) and `sub`
 //!   claim (a `mailto:`/`https:` operator contact) that enable Web Push. All
@@ -56,7 +56,7 @@ async fn main() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(300);
-    // Trimmed once here so `routes::landing` never has to re-trim it per request.
+    // Trimmed once here so the landing page never has to re-trim it per request.
     let app_url = std::env::var("SVASTHA_APP_URL")
         .ok()
         .map(|s| s.trim_end_matches('/').to_string())
@@ -113,7 +113,7 @@ async fn main() {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    if let Err(e) = shares.sweep(now, SHARE_TOMBSTONE_MAX_AGE_SECS) {
+    if let Err(e) = shares.sweep(now, SHARE_TOMBSTONE_MAX_AGE_SECS).await {
         tracing::warn!(error = %e, "share sweep on startup failed");
     }
 

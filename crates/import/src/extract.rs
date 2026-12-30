@@ -649,9 +649,12 @@ fn letters_and_digits(s: &str) -> Vec<char> {
 
 /// Validate one finding into a schema-valid, meaningful [`EventDraft`], or `None`
 /// to drop it. "Meaningful" = a known `kind` plus at least a code or a value; an
-/// empty shell is never proposed.
+/// empty shell is never proposed. Neither is a quantity whose unit is not UCUM.
 fn to_draft(f: Finding) -> Option<EventDraft> {
     let kind = parse_kind(&f.kind)?;
+    if !unit_is_ucum(&f) {
+        return None;
+    }
     let code = parse_code(&f.system, &f.code, &f.display);
     let value = parse_value(&f);
 
@@ -722,6 +725,28 @@ fn parse_value(f: &Finding) -> Option<EventValue> {
         });
     }
     non_empty(&f.value_text).map(EventValue::Text)
+}
+
+/// Longer than any unit a page prints. The expression comes from a model, and
+/// this bounds what its parser is given.
+const MAX_UNIT_LEN: usize = 64;
+
+/// Whether the unit a quantity claims is one UCUM knows, or absent.
+///
+/// The unit is stored as a UCUM code, so one that is not would be signed into
+/// the record as something no reader can interpret. The whole finding is
+/// dropped rather than its unit, because a bare `105` reads as whatever unit the
+/// next person assumes. It is not repaired either: `mmHg` and `bpm` have obvious
+/// UCUM spellings, but `K/uL` (thousands, as printed) is valid UCUM for kelvin
+/// per microlitre, and a spelling table cannot tell which it is looking at.
+///
+/// That last one is the limit of this check: it knows spelling, not sense.
+fn unit_is_ucum(f: &Finding) -> bool {
+    let unit = f.unit.trim();
+    // A unit with no quantity to belong to is never stored.
+    f.value_quantity.trim().is_empty()
+        || unit.is_empty()
+        || (unit.len() <= MAX_UNIT_LEN && ucum::validate(unit).is_ok())
 }
 
 /// Map a friendly system token to the canonical URI `crates/import` uses; pass a
@@ -1692,5 +1717,74 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn a_quantity_in_a_ucum_unit_is_proposed_with_it() {
+        for unit in [
+            "mg/dL", "mmol/L", "mm[Hg]", "10*3/uL", "/min", "%", "[degF]", "[lb_av]", "[IU]/L",
+            "{puff}", "",
+        ] {
+            let t = vec![format!("Glucose 105 {unit}")];
+            let extraction = parse_lines(&measured(1, "Glucose", "105", unit), &t);
+            assert_eq!(extraction.drafts.len(), 1, "{unit:?}");
+            let Some(EventValue::Quantity { unit: stored, .. }) = &extraction.drafts[0].value
+            else {
+                panic!("{unit:?} lost its quantity");
+            };
+            assert_eq!(stored.as_ref().map_or("", |u| u.code.as_str()), unit);
+        }
+    }
+
+    /// Each is on the line exactly as claimed, so only the unit is at fault:
+    /// spellings close to a real one, words, case slips, and broken expressions.
+    #[test]
+    fn a_quantity_in_a_unit_ucum_does_not_know_is_dropped() {
+        for unit in [
+            "mmHg",
+            "bpm",
+            "lbs",
+            "IU/L",
+            "MG/DL",
+            "x10^3/uL",
+            "HIAA",
+            "units",
+            "mg per dL",
+            "mg//dL",
+            "mg/",
+            "(mg",
+            "mg/dL H",
+            "µg/dL",
+        ] {
+            let t = vec![format!("Glucose 105 {unit}")];
+            let extraction = parse_lines(&measured(1, "Glucose", "105", unit), &t);
+            assert_eq!(extraction.drafts.len(), 0, "{unit:?}");
+            assert_eq!(extraction.dropped, 1, "{unit:?}");
+        }
+    }
+
+    /// A model can send anything; an absurd unit costs its finding, not a hang
+    /// or a stack.
+    #[test]
+    fn an_oversized_unit_is_dropped() {
+        let t = vec!["Glucose 105 mg/dL".to_string()];
+        for unit in [
+            "(".repeat(200_000),
+            format!("{}m{}", "(".repeat(100_000), ")".repeat(100_000)),
+            vec!["mg"; 50_000].join("/"),
+        ] {
+            assert_eq!(
+                parse_lines(&measured(1, "Glucose", "105", &unit), &t).dropped,
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_unit_on_a_finding_with_no_quantity_costs_nothing() {
+        let t = vec!["Urine colour yellow".to_string()];
+        let claim = r#"{"findings":[{"kind":"observation","source_line":1,
+            "display":"Urine colour","value_text":"yellow","unit":"n/a"}]}"#;
+        assert_eq!(parse_lines(claim, &t).drafts.len(), 1);
     }
 }

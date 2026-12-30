@@ -1,20 +1,14 @@
-// The ask screen's conversation state: retrieval-augmented Q&A turns, ridden
-// over the mailbox as `chat_msg` envelopes (design §9; body schema
-// `{ role, text, citations }` in `spec/README.md`).
-//
-// Kept to IndexedDB and a plain `svelte/store` — no wasm and no relay — so it
-// unit-tests under node vitest. The crypto (seal a question to the node, open an
-// incoming answer) lives in mailbox.ts, which owns the configured client and
-// identity.
+// The ask screen's conversation state: questions and the answers this device
+// produced, kept in IndexedDB. No wasm and no relay, so it unit-tests under node
+// vitest.
 import { writable } from 'svelte/store'
 import { getAll, get, put, del, clear } from './db'
 
 const STORE = 'chat'
 
-/** One conversation turn. `user` turns are the owner's questions (stored the
- * moment they are sealed to the node); `node` turns are answers routed in from
- * the mailbox. Keyed by the mailbox envelope message id so a re-pulled answer
- * (or a re-sent question) never doubles — the spec's dedupe identity. */
+/** One conversation turn. `user` turns are the owner's questions; `node` turns
+ * are answers. The name dates from when a processing node wrote them, and is kept
+ * because stored transcripts carry it. */
 export interface ChatTurn {
   id: string
   role: 'user' | 'node'
@@ -28,10 +22,20 @@ export interface ChatTurn {
   createdAt: string
 }
 
+/** Every turn recorded on this device has this prefix. A turn without it was
+ * exchanged with a processing node, before those were retired. */
+const LOCAL_PREFIX = 'local-'
+
 /** Where the conversation stands. Purely a function of the turns, so a pending
  * state always reflects a question that is genuinely unanswered rather than a
- * spinner the UI resolves on its own. */
-export type ConversationState = 'empty' | 'waiting' | 'answered'
+ * spinner the UI resolves on its own. `unanswered` is a last question that was
+ * sent to a processing node: no reply is coming, so it must not read as
+ * `waiting`. */
+export type ConversationState = 'empty' | 'waiting' | 'unanswered' | 'answered'
+
+export function isLocalTurn(turn: ChatTurn): boolean {
+  return turn.id.startsWith(LOCAL_PREFIX)
+}
 
 /** Oldest-first, the order a transcript reads. Ties (same millisecond) break by
  * id so the order is stable across reloads. */
@@ -44,7 +48,8 @@ export function sortChronological(turns: ChatTurn[]): ChatTurn[] {
 export function conversationState(turns: ChatTurn[]): ConversationState {
   if (turns.length === 0) return 'empty'
   const newest = sortChronological(turns).at(-1)!
-  return newest.role === 'user' ? 'waiting' : 'answered'
+  if (newest.role !== 'user') return 'answered'
+  return isLocalTurn(newest) ? 'waiting' : 'unanswered'
 }
 
 /** The whole conversation, chronological. A plain `writable` (not a rune
@@ -62,8 +67,7 @@ export async function refreshChat(): Promise<void> {
 
 /**
  * Persist a turn, deduped by id: a turn already stored under this id is left
- * untouched (returns `false`), so a re-pulled answer never re-appends. A new
- * turn is written and returns `true`.
+ * untouched (returns `false`). A new turn is written and returns `true`.
  */
 export async function appendTurn(turn: ChatTurn): Promise<boolean> {
   if ((await get<ChatTurn>(STORE, turn.id)) !== undefined) return false
@@ -72,14 +76,7 @@ export async function appendTurn(turn: ChatTurn): Promise<boolean> {
   return true
 }
 
-/**
- * Record a turn produced on this device rather than routed from the mailbox.
- *
- * Node turns key on the mailbox envelope's message id, which is the dedupe
- * identity for something that can be re-pulled. A local turn is never re-pulled,
- * so it just needs an id that cannot collide with an envelope id or with another
- * local turn — hence the `local-` prefix.
- */
+/** Record a turn produced on this device. */
 export async function appendLocalTurn(
   role: ChatTurn['role'],
   text: string,
@@ -87,7 +84,7 @@ export async function appendLocalTurn(
   sourceHost?: string,
 ): Promise<ChatTurn> {
   const turn: ChatTurn = {
-    id: `local-${crypto.randomUUID()}`,
+    id: `${LOCAL_PREFIX}${crypto.randomUUID()}`,
     role,
     text,
     citations,

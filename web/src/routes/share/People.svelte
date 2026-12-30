@@ -22,7 +22,6 @@
     removeGrantMeta,
     buildOutgoing,
     granteesToReKey,
-    type GrantKind,
     type OutgoingGrant,
   } from '../../lib/grants'
   import { revokeAndRotate } from '../../lib/keyring'
@@ -35,8 +34,6 @@
   // --- the grant graph, both directions (single source of truth: grantMeta) ---
   let outgoing = $state<OutgoingGrant[]>([])
   let incoming = $state<Share[]>([])
-  const nodes = $derived(outgoing.filter((g) => g.kind === 'node'))
-  const people = $derived(outgoing.filter((g) => g.kind !== 'node'))
 
   async function refresh(): Promise<void> {
     if (!relay) return
@@ -80,7 +77,6 @@
     history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/share/people`)
   }
   let pasteInput = $state(incomingCode ?? '')
-  let kind = $state<GrantKind>('household')
   let label = $state('')
   let expiry = $state('') // yyyy-mm-dd, empty = no expiry
   let enrollBusy = $state(false)
@@ -121,12 +117,9 @@
         identity: session.identity,
         keyring: session.keyring,
         ownerLabel: displayName,
-        grantee: { ed: code.ed25519Hex, x25519: code.x25519Hex, label: label || code.label, kind, expiresAt },
+        grantee: { ed: code.ed25519Hex, x25519: code.x25519Hex, label: label || code.label, expiresAt },
       })
-      enrollDone =
-        kind === 'node'
-          ? 'Node enrolled. It will pull your vault and begin proposing.'
-          : "Shared. They'll see an invite next time they sync."
+      enrollDone = "Shared. They'll see an invite next time they sync."
       pasteInput = ''
       label = ''
       expiry = ''
@@ -191,13 +184,13 @@
 
 <h1>Your people</h1>
 <p class="lede muted">
-  Everyone your vault reaches, both ways — people you trust with read access, the processing node
-  that answers your questions, and revoke-and-rotate when a key must be pulled back.
+  Everyone your vault reaches, both ways — people you trust with read access,
+  and revoke-and-rotate when a key must be pulled back.
 </p>
 
 {#if !relayUrl}
   <p class="muted" data-testid="share-needs-relay">
-    Sharing and node enrollment route through a relay. <button
+    Sharing routes through a relay. <button
       class="link"
       onclick={() => navigate('#/settings/sync')}
       data-testid="go-connect-relay">Connect one in Settings</button
@@ -224,7 +217,7 @@
   </section>
 
   <section class="stack">
-    <h2>Add someone or a node</h2>
+    <h2>Add someone</h2>
     <button class="primary" onclick={() => (showScanner = true)} data-testid="enroll-scan">
       Scan their code
     </button>
@@ -241,17 +234,6 @@
         <p class="data" data-testid="enroll-fingerprint">{fingerprint(parsed.code.ed25519Hex)}</p>
         <p class="muted small">Confirm these 16 characters match on their screen.</p>
 
-        <fieldset class="kinds">
-          <label class="radio">
-            <input type="radio" bind:group={kind} value="household" data-testid="enroll-kind-household" />
-            <span>Person <span class="muted">— record + captured documents</span></span>
-          </label>
-          <label class="radio">
-            <input type="radio" bind:group={kind} value="node" data-testid="enroll-kind-node" />
-            <span>Processing node <span class="muted">— full read for OCR &amp; answers</span></span>
-          </label>
-        </fieldset>
-
         <label class="field">
           A name for them (optional)
           <input bind:value={label} data-testid="enroll-name" />
@@ -262,7 +244,7 @@
         </label>
 
         <button class="primary" disabled={enrollBusy} onclick={enroll} data-testid="enroll-submit">
-          {kind === 'node' ? 'Enroll node' : 'Confirm and share'}
+          Confirm and share
         </button>
       </div>
     {/if}
@@ -274,32 +256,13 @@
     {/if}
   </section>
 
-  {#if nodes.length > 0}
-    <section class="stack">
-      <h2>Your node{nodes.length === 1 ? '' : 's'}</h2>
-      <ul class="list">
-        {#each nodes as g (g.ed)}
-          <li data-testid="node-{g.ed}">
-            <span class="row-main">
-              <span class="data">{g.label || fingerprint(g.ed)}</span>
-              <span class="sub muted">{scopeText(g)}</span>
-            </span>
-            <button onclick={() => (confirming = { revoke: g })} data-testid="grant-revoke-{g.ed}">
-              Revoke
-            </button>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
-
   <section class="stack">
     <h2>You share with</h2>
-    {#if people.length === 0}
+    {#if outgoing.length === 0}
       <p class="muted" data-testid="no-outgoing">You haven't shared with anyone yet.</p>
     {:else}
       <ul class="list">
-        {#each people as g (g.ed)}
+        {#each outgoing as g (g.ed)}
           <li data-testid="grant-{g.ed}">
             <span class="row-main">
               <span class="data">{g.label || fingerprint(g.ed)}</span>
@@ -468,36 +431,6 @@
   .confirm-name {
     margin: 0 0 var(--space-1);
     font-weight: 600;
-  }
-
-  /* Radios styled to the system: native control tinted to the accent, laid out
-     as an aligned row. Replaces the old unstyled radios (and a stale `--ink`
-     token reference). */
-  .kinds {
-    border: none;
-    padding: 0;
-    margin: var(--space-3) 0 var(--space-1);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-
-  .radio {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-2);
-    color: var(--text);
-    font-size: var(--text-sm);
-    margin: 0;
-  }
-
-  .radio input[type='radio'] {
-    accent-color: var(--action);
-    width: 20px;
-    height: 20px;
-    min-height: 0;
-    margin: 0;
-    flex: none;
   }
 
   .link {

@@ -1,28 +1,23 @@
 // The grant graph as this device sees it: who I've granted (with scope), and the
 // enrollment flow that issues a grant. The relay is the source of truth for the
 // *edges* (`GET /v0/grants` returns the grantee list), but it returns only public
-// keys — the label, the grant kind (household vs node), and the scope I chose are
+// keys — the label, the grant kind, and the scope I chose are
 // local display state, kept here so the devices-and-grants screen can render them.
 //
-// Pure + IndexedDB only (prefs + the proposers directory), no wasm and no relay
+// Pure + IndexedDB only, no wasm and no relay
 // client, so the graph assembly and enrollment persistence unit-test under node
 // vitest; the crypto/relay steps of enrollment ride injected boundaries.
 import { get, put } from './db'
-import { putProposer } from './proposals'
 import { sealKeyHandoff, keyHandoffItemId, type SealingIdentity, type WrappableKeyring } from './keyring'
 
+/** `node` is a processing node's grant. The app no longer issues one, but one
+ * issued earlier is still a live edge that must be listed, re-keyed on a
+ * rotation, and revocable like any other. */
 export type GrantKind = 'household' | 'node'
 
-/** Default blob-id prefix scopes per grant kind (design §4). A household member
- * reads the record and its captured documents; a processing node additionally
- * reads imported source documents and curation, so OCR/RAG summaries respect the
- * owner's status/name overrides. */
+/** Default blob-id prefix scopes for a grant (design §4): a household member
+ * reads the record and its captured documents. */
 export const HOUSEHOLD_PREFIXES = ['ev-', 'att-']
-export const NODE_PREFIXES = ['ev-', 'att-', 'doc-', 'cur-']
-
-export function defaultPrefixes(kind: GrantKind): string[] {
-  return kind === 'node' ? [...NODE_PREFIXES] : [...HOUSEHOLD_PREFIXES]
-}
 
 /** Local record of a grant this device issued — the relay returns only the ed
  * list, so the label, kind, scope, and the grantee's X25519 key (needed to
@@ -131,7 +126,6 @@ export interface EnrollParams {
     x25519: string
     /** Local label the owner assigns this grantee. */
     label: string
-    kind: GrantKind
     /** Optional expiry in Unix seconds (per-grant opt-in). */
     expiresAt?: number
   }
@@ -140,17 +134,12 @@ export interface EnrollParams {
 
 /**
  * Enroll a grantee (design §4/§7): PUT a scoped grant, deposit the vault keyring
- * re-wrapped to them in a signed `key_handoff`, record the grant locally, and —
- * for a node — record its identity in C2's proposer directory so proposal replies
- * can be sealed back to it (the incoming `proposal` envelope carries only the
- * proposer's Ed25519; the reply needs its X25519, which only this out-of-band
- * enrollment knows). Node enrollment is the same primitive with node-default
- * scopes and the directory write.
+ * re-wrapped to them in a signed `key_handoff`, and record the grant locally.
  */
 export async function enrollGrantee(params: EnrollParams): Promise<void> {
   const { relay, identity, keyring, grantee } = params
   const now = params.now ?? Date.now()
-  const prefixes = defaultPrefixes(grantee.kind)
+  const prefixes = [...HOUSEHOLD_PREFIXES]
 
   await relay.putGrant(grantee.ed, { prefixes, expires_at: grantee.expiresAt })
 
@@ -161,18 +150,9 @@ export async function enrollGrantee(params: EnrollParams): Promise<void> {
     ed: grantee.ed,
     x25519: grantee.x25519,
     label: grantee.label,
-    kind: grantee.kind,
+    kind: 'household',
     prefixes,
     expiresAt: grantee.expiresAt,
     issuedAt: new Date(now).toISOString(),
   })
-
-  if (grantee.kind === 'node') {
-    // Stamp `kind: 'node'` so the proposer directory can tell the node apart
-    // from caregiver proposers. `nodeProposers` (nodeadmin.ts) filters on this,
-    // and it gates both the Ask surface (`enrolledNode`) and the inbound sender
-    // gate (`isEnrolledNode`) that accepts the node's answers — omitting it left
-    // the node invisible and its replies rejected.
-    await putProposer({ ed: grantee.ed, x25519: grantee.x25519, label: grantee.label, kind: 'node' })
-  }
 }

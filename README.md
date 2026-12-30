@@ -2,15 +2,15 @@
 
 [![ci](https://github.com/cosmicspork/svastha/actions/workflows/ci.yml/badge.svg)](https://github.com/cosmicspork/svastha/actions/workflows/ci.yml)
 
-Self-custodial, end-to-end-encrypted, local-first personal medical records.
-Your health history lives encrypted on your devices, syncs through a relay that
-cannot read it, and is yours to keep, carry, and share on your terms.
+Look after your own health, and the health of the people you care for, from your
+phone. Svastha keeps your medications, symptoms, readings, and results in one
+place you can read from at an appointment, and holds the records behind them
+safely. Everything is encrypted on your devices with keys only you hold, and the
+relay that syncs them cannot read any of it.
 
-Patients are often the only ones holding a complete picture of their own care —
+Patients are often the only ones holding a complete picture of their own care:
 records get handed over on paper, or scattered across portals that each see one
-slice. Svastha is a place to gather that picture and own it outright: encrypted
-with keys derived from a seed phrase only you hold, so whoever runs the sync
-infrastructure holds nothing readable.
+slice. Svastha is where you keep that picture up to date and own it outright.
 
 <p align="center">
   <img src="docs/screenshots/spine.png" width="19%" alt="Timeline: imported clinical history and self-logged vitals on one spine">
@@ -24,33 +24,31 @@ infrastructure holds nothing readable.
 
 ## What it does
 
-- **Import your records.** Client-side C-CDA and FHIR import (the formats US
-  patient-access exports actually produce) maps documents into typed, coded
-  events — allergies, medications, labs, immunizations, problems, procedures,
-  narrative notes — deduplicated by content, with the source document kept.
-- **Capture paper.** Photograph or attach paper records (including PDFs); pages
-  are encrypted as attachment blobs with an in-app viewer.
-- **One timeline.** Imported facts and self-tracked data (symptoms, vitals,
-  meds, food, exercise, cycle tracking that records and never predicts) live on
-  a single chronological spine, with curation — current-vs-past status, display
-  names, tags — layered on without ever rewriting history. Sensitive categories
-  are sensitive by default, everywhere they surface.
-- **Share with a doctor.** A scoped share (date range, categories; sensitive
-  categories stay out unless named) travels as a link + QR the clinician opens
-  cold in any browser, or as an encrypted file handed over with no relay
-  involved (optional passphrase). Shares are revocable where that's honest and
-  labeled unrevocable where it isn't.
-- **Share with someone you trust.** Grant another person ongoing read access
-  to your record, scoped to the categories they actually need; revoking a
-  grant really rotates keys.
-- **Multi-device.** Restore any device from your seed phrase; devices converge
-  through the relay. A devices & grants screen shows both directions of the
-  sharing graph, with revoke-and-rotate as one action.
-- **Ask your record.** Reading captured pages and answering cited questions run
-  in the app itself, against an inference endpoint you choose; an optional
-  self-hosted processing node does the same unattended for a backlog or a
-  household — see [AI on your terms](#ai-on-your-terms-the-processing-node)
-  below for what each is trusted with.
+- **Know your current medications.** One list, by how each is taken, with
+  schedule, directions and who prescribed it. Mark one as stopped, log a dose as
+  you take it, or show a pharmacist a page made for reading at the counter.
+- **Read back your symptoms.** Log a symptom with its severity in a few taps,
+  then find it again on the timeline beside the food, medications, mood and
+  exercise around it. Cycle tracking records and never predicts.
+- **See your latest results.** Vitals show your recent average and which way it
+  is moving; the summary puts the last year's lab results on one page
+  with your problems and allergies.
+- **Find an answer.** Search the whole record, or ask it a question: every
+  answer links to the entries it came from, and one it cannot ground comes back
+  as "couldn't answer". This runs in the app, against an inference endpoint you
+  choose. It is retrieval, not medical advice.
+- **Share with the people who help you.** Give someone you trust ongoing read
+  access to the categories they need; taking it back rotates your keys. Give a
+  doctor a link and QR they open in any browser, or an encrypted file that needs
+  no relay. Sensitive categories stay out of both unless you name them, and a
+  share that cannot be revoked says so.
+- **Keep the records behind it.** Import the C-CDA and FHIR exports US patient
+  portals produce, or photograph paper and attach PDFs. The app reads captured
+  pages on the device and proposes entries for you to approve. Source documents
+  are kept, and nothing is entered in your name without you.
+- **Use it on every device.** Restore any device from your seed phrase and they
+  converge through the relay. One screen shows who can read your record and
+  whose you can read.
 - **Know when something's waiting.** Real-time sync pokes over SSE, plus Web
   Push to a locked phone — notifications are deliberately generic, because
   medical content never belongs on a lock screen.
@@ -78,6 +76,11 @@ timing and blob-id prefixes. `docs/ARCHITECTURE.md` states each caveat next to
 the mechanism it belongs to.
 
 ## AI on your terms: the processing node
+
+> The processing node is being retired
+> ([#262](https://github.com/cosmicspork/svastha/issues/262)): the app now reads
+> pages and answers questions by itself. It still works in this release, but do
+> not set up a new one.
 
 AI features and end-to-end encryption are usually a contradiction — someone's
 server has to read your data. Svastha resolves it by making the AI a **grantee
@@ -173,7 +176,7 @@ and it gives no medical advice.
 
 **Svastha** comes from the Sanskrit स्वस्थ (*sva-stha*): *sva*, "self," and
 *stha*, "abiding." Being established in oneself — Ayurveda's word for health.
-Self plus health is the whole idea: your records, held by you.
+Self plus health is the whole idea: your health, looked after by you.
 
 ---
 

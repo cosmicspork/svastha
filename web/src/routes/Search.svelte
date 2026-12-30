@@ -8,13 +8,10 @@
   import { CATEGORY_META } from '../lib/category'
   import { categorize } from '../lib/category'
   import { focusedEventId } from '../lib/spine-focus'
-  import { pullMailbox, sendChatMessage } from '../lib/mailbox'
-  import { chatTurns, refreshChat, conversationState } from '../lib/chat'
+  import { chatTurns, refreshChat, conversationState, isLocalTurn } from '../lib/chat'
   import { askAndRecord, localAnswerer } from '../lib/ask'
   import { InferenceError } from '../lib/inference'
-  import { enrolledNode, getNodeLastSeen } from '../lib/nodeadmin'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
-  import type { ProposerRecord } from '../lib/proposals'
   import CitationList from '../components/CitationList.svelte'
   import EventDetail from '../components/EventDetail.svelte'
   import { describeEvent } from '../lib/timeline'
@@ -28,43 +25,21 @@
   // jump) restores the search rather than a blank box.
   const initialQuery = params.get('q') ?? ''
 
-  // A node counts as reachable for AI answers only if it has been heard from
-  // recently — enrolled-but-silent shows the toggle disabled rather than sending
-  // into the void.
-  const NODE_FRESH_MS = 10 * 60 * 1000
-
   let events = $state<StoredEvent[]>([])
   let scopeLabel = $state<string | null>(null)
   let query = $state(initialQuery)
   // The hit whose detail is expanded in place (null = all collapsed).
   let expandedId = $state<string | null>(null)
-  let node = $state<ProposerRecord | null>(null)
-  let nodeSeenAt = $state<string | null>(null)
   let aiOn = $state(false)
   let sending = $state(false)
   let ready = $state(false)
-  // The owner's Answers preference decides whether the next question stays
-  // here. Keep endpoint capability separately: "Device" deliberately routes
-  // here without one so the attempt fails honestly instead of using the node.
+  // Whether this device has an endpoint to answer with.
   let localReady = $state(false)
-  let localConfigured = $state(false)
   // The current endpoint host. It labels the mode pill; each completed local
   // answer keeps its own host in the transcript so Settings changes do not
   // rewrite where an earlier answer came from.
   let localHost = $state('')
   let askError = $state('')
-  // Who the outstanding question went to. A one-off fallback to the node does
-  // not change the mode, so `localReady` cannot answer this. Null before the
-  // first send of the session, including a mount that restores an unanswered
-  // question — there the configured mode is the only evidence available.
-  let answering = $state<'local' | 'node' | null>(null)
-
-  // A node is "asleep" only once it has been heard from and then gone quiet — a
-  // freshly enrolled node (never seen) is still askable, so it gets the benefit
-  // of the doubt.
-  const nodeStale = $derived(!!nodeSeenAt && Date.now() - Date.parse(nodeSeenAt) >= NODE_FRESH_MS)
-  const nodeAvailable = $derived(!!node && !nodeStale)
-  const aiAvailable = $derived(localReady || nodeAvailable)
   // The offline code dictionary, hydrated the same way Spine/ClinicianSummary do
   // it — a code with no display of its own is searchable only through this.
   let dictionary = $state<Map<string, string>>(new Map())
@@ -78,13 +53,11 @@
     aiOn ? { hits: [] as SearchHit[], truncated: false } : searchEvents(events, query, dictionary),
   )
   const convoState = $derived(conversationState($chatTurns))
-  const nodeLabel = $derived(node?.label || 'Node')
   // "On-device" is true only with AI off, where nothing leaves at all. With AI
   // on, the label is the place the question goes.
   const modeLabel = $derived(
-    !aiOn ? 'On-device' : localReady ? localHost || 'This device' : `${nodeLabel} Node`,
+    !aiOn ? 'On-device' : localHost || 'This device',
   )
-  const waitingOnNode = $derived(answering ? answering === 'node' : !localReady)
 
   onMount(async () => {
     if (person) {
@@ -94,50 +67,29 @@
     } else {
       events = await getAll<StoredEvent>('events')
     }
-    // AI answers only ever run against your own record (the node is granted your
-    // vault, not someone else's), so the toggle is offered only there.
+    // AI answers only ever run against your own record, so the toggle is offered
+    // only there.
     if (!person) {
-      await pullMailbox().catch(() => {})
       await refreshChat()
-      node = await enrolledNode()
-      nodeSeenAt = (await getNodeLastSeen()) ?? null
       const local = await localAnswerer()
-      localReady = local.answerHere
-      localConfigured = local.ready
+      localReady = local.ready
       localHost = local.host
     }
     ready = true
   })
 
   function toggleAi(): void {
-    if (!aiAvailable) return
+    if (!localReady) return
     aiOn = !aiOn
   }
 
   async function ask(): Promise<void> {
     const text = query.trim()
-    if (!text || sending || !aiAvailable) return
-    await send(text, localReady ? 'local' : 'node')
-  }
-
-  /** Send this question to the node once, after the local endpoint failed. Not
-   * a mode change: the next question goes wherever the mode says again. */
-  async function askNodeInstead(): Promise<void> {
-    const text = query.trim()
-    if (!text || sending || !nodeAvailable) return
-    await send(text, 'node')
-  }
-
-  async function send(text: string, via: 'local' | 'node'): Promise<void> {
+    if (!text || sending || !localReady) return
     sending = true
     askError = ''
-    answering = via
     try {
-      if (via === 'local') {
-        await askAndRecord(text)
-      } else if (node) {
-        await sendChatMessage({ ed: node.ed, x25519: node.x25519 }, text)
-      }
+      await askAndRecord(text)
       query = ''
     } catch (err) {
       // Only an unusable endpoint lands here — a question the record cannot
@@ -152,7 +104,6 @@
       // again" has something to re-send and the failed attempt leaves no trace
       // that reads as still-pending.
       query = text
-      answering = null
     } finally {
       sending = false
     }
@@ -219,9 +170,9 @@
             <span class="who muted"
               >{turn.role === 'user'
                 ? 'You'
-                : turn.id.startsWith('local-')
+                : isLocalTurn(turn)
                   ? turn.sourceHost || localHost
-                  : nodeLabel}</span
+                  : 'Node'}</span
             >
             <p class="text">{turn.text}</p>
             {#if turn.role === 'node'}
@@ -244,22 +195,11 @@
           >
             Try again
           </button>
-          {#if localReady && nodeAvailable}
-            <button
-              type="button"
-              class="tonal"
-              onclick={() => void askNodeInstead()}
-              disabled={sending}
-              data-testid="search-ask-node-instead"
-            >
-              Ask {nodeLabel} instead
-            </button>
-          {/if}
         </div>
       </div>
     {:else if convoState === 'waiting'}
       <p class="muted waiting" data-testid="search-waiting">
-        {waitingOnNode ? 'Waiting for your node to answer…' : 'Reading your record…'}
+        Reading your record…
       </p>
     {/if}
   {:else if query.trim() === ''}
@@ -316,16 +256,14 @@
     {/if}
   {/if}
 
-  <!-- Keep the setup card tied to actual capability, not routing preference:
-       "Device" may expose the Ask flow without an endpoint so it can fail
-       honestly, but the owner still needs a visible route to configure one.
-       Never show it while searching someone else's record. -->
-  {#if ready && !person && !node && !localConfigured}
+  <!-- With no endpoint there is no Ask toggle to notice, so this card is the
+       only route to setting one up. Never shown on someone else's record. -->
+  {#if ready && !person && !localReady}
     <div class="hintcard" data-testid="search-ai-hint">
       <h2>Ask AI</h2>
       <p class="muted">
         Ask a question and get an answer that cites your own entries. Answers come from an endpoint
-        you choose — this device or a node can do the reading.
+        you choose.
       </p>
       <button
         type="button"
@@ -377,21 +315,16 @@
   </div>
 
   <div class="modebar">
-    {#if ready && (node || localReady)}
+    {#if ready && localReady}
       <button
         type="button"
         class="aiswitch"
-        class:disabled={!aiAvailable}
         aria-pressed={aiOn}
-        disabled={!aiAvailable}
         onclick={toggleAi}
         data-testid="search-ai-toggle"
       >
         <span class="track" class:on={aiOn}><span class="knob"></span></span>
-        <span class="ai-label">
-          Ask AI
-          {#if nodeStale && !localReady}<small>{node?.label || 'Your node'} is asleep</small>{/if}
-        </span>
+        <span>Ask AI</span>
       </button>
     {:else}
       <span></span>
@@ -651,11 +584,6 @@
     font-size: var(--text-sm);
   }
 
-  .aiswitch.disabled {
-    color: var(--muted);
-    cursor: not-allowed;
-  }
-
   .track {
     width: 38px;
     height: 22px;
@@ -681,17 +609,6 @@
 
   .track.on .knob {
     transform: translateX(16px);
-  }
-
-  .ai-label {
-    display: flex;
-    flex-direction: column;
-    line-height: 1.2;
-  }
-
-  .ai-label small {
-    font-size: var(--text-xs);
-    color: var(--muted);
   }
 
   .mode-pill {

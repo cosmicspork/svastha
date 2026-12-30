@@ -3,9 +3,8 @@ import { onboardViaUI, connectRelayViaUI, openLog, syncUntil } from './helpers'
 import {
   fakeLabReportPng,
   importFixtures,
-  registerNode,
   depositLabProposals,
-  depositAnswer,
+  stubAnswers,
 } from './synthetic'
 
 // On-demand README screenshot capture (docs/screenshots/), not a CI test:
@@ -123,40 +122,17 @@ test('proposal inbox: an OCR draft beside its source page', async ({ page }) => 
 })
 
 test('ask: a cited answer from your own record', async ({ page }) => {
-  const words = await onboardViaUI(page)
-  await connectRelayViaUI(page)
+  await onboardViaUI(page)
   await openLog(page, 'vitals')
   await page.getByTestId('bp-systolic').fill('118')
   await page.getByTestId('bp-diastolic').fill('76')
   await page.getByTestId('save').click()
-  const eventId = await page.evaluate(async () => {
-    const { getAll } = await import('/src/lib/db.ts')
-    const events = (await getAll('events')) as { event: { id: string } }[]
-    return events[0].event.id
-  })
-
-  const node = await registerNode(page)
+  await stubAnswers(page, 'Your one recent reading, 118/76 on 24 Jul, is in the normal range.')
 
   await page.getByTestId('nav-search').click()
   await page.getByTestId('search-ai-toggle').click()
   await page.getByTestId('search-input').fill('How has my blood pressure been lately?')
   await page.getByTestId('search-send').click()
-  await expect(page.getByTestId('search-waiting')).toBeVisible()
-
-  await depositAnswer(page, {
-    words,
-    nodeMnemonic: node.mnemonic,
-    text: 'Your one recent reading, 118/76 on 24 Jul, is in the normal range.',
-    citations: [eventId],
-  })
-
-  await expect(async () => {
-    await page.evaluate(() => (window.location.hash = '#/'))
-    await page.evaluate(() => (window.location.hash = '#/search'))
-    await page.getByTestId('search-ai-toggle').click()
-    await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible({
-      timeout: 2000,
-    })
-  }).toPass({ timeout: 20_000 })
+  await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible()
   await page.screenshot({ path: `${OUT}/ask.png` })
 })
