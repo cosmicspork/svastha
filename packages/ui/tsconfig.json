@@ -13,6 +13,6 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["*.ts", "svelte/**/*.ts", "svelte/**/*.svelte"],
+  "include": ["*.ts", "svelte/**/*.ts", "svelte/**/*.svelte", "dev/**/*.ts", "dev/**/*.svelte"],
   "exclude": ["node_modules"]
 }

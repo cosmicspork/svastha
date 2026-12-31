@@ -7,7 +7,8 @@
 // from Playwright (or helpers.ts) at runtime: acts wait with locator.waitFor
 // rather than Playwright's expect.
 
-import type { Locator, Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
+import type { Cleanup } from './stage'
 
 export type Size = 'phone' | 'desktop'
 export type Scheme = 'light' | 'dark'
@@ -36,8 +37,15 @@ export interface SweepState {
   note?: string
   /** `vault` (default) shoots the one seeded, unlocked vault. `cold` shoots a
    * brand-new browser context with no vault, the way a first visit or a
-   * doctor opening a link sees the app. */
-  context?: 'vault' | 'cold'
+   * doctor opening a link sees the app. `empty` shoots one onboarded, unlocked
+   * vault with no relay and no entries; a state must leave it that way. */
+  context?: 'vault' | 'cold' | 'empty'
+  /** Stages what the state needs before its route loads, and returns how to
+   * undo it. The undo always runs after the shot, even one that failed. */
+  arrange?: (page: Page, ctx: SweepContext) => Promise<Cleanup | void>
+  /** Console errors and failed requests this state causes on purpose. Anything
+   * that matches none of these still flags the state. */
+  expected?: RegExp[]
   /** Runs after the route has loaded, before the shot: open a sheet, fill a
    * field. It runs once per size and scheme, so it must not depend on the
    * previous run. */
@@ -89,6 +97,88 @@ async function seedWords(page: Page): Promise<string[]> {
   return words
 }
 
+/** Without these headers the app sees a CORS failure, not the staged status. */
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' }
+
+/** Answer matching requests with `handler` until the cleanup runs. Everything
+ * else still reaches the real relay. */
+async function intercept(
+  page: Page,
+  matches: (url: URL) => boolean,
+  handler: (route: Route) => Promise<void>,
+): Promise<Cleanup> {
+  await page.route(matches, handler)
+  return () => page.unroute(matches, handler)
+}
+
+const abort = (route: Route) => route.abort()
+const answer = (status: number) => (route: Route) => route.fulfill({ status, headers: CORS, body: '' })
+
+/** Leave matching requests unanswered, for the screens that wait on them. */
+async function hold(page: Page, matches: (url: URL) => boolean): Promise<Cleanup> {
+  const held: Route[] = []
+  const undo = await intercept(page, matches, async (route) => void held.push(route))
+  return async () => {
+    await undo()
+    // Until the page has seen each one fail, so that the failure is counted
+    // against this state and not the next. It may have given up already.
+    await Promise.all(
+      held.map(async (route) => {
+        const request = route.request()
+        if (request.failure()) return
+        const failed = page
+          .waitForEvent('requestfailed', { predicate: (r) => r === request, timeout: 5_000 })
+          .catch(() => undefined)
+        await route.abort().catch(() => undefined)
+        await failed
+      }),
+    )
+  }
+}
+
+const isRelayApi = (url: URL) => url.pathname.startsWith('/v0/')
+const isShare = (url: URL) => url.pathname.startsWith('/v0/share/')
+const isCompletion = (url: URL) => url.pathname.endsWith('/chat/completions')
+
+/** Sync once more after the relay is back: the engine keeps its last error until
+ * a pull succeeds, and the next state would show it. */
+async function resync(page: Page): Promise<void> {
+  // A path argument for the same reason as in `home-install-sheet`.
+  await page.evaluate(async (module) => {
+    const { pullAll } = await import(module)
+    await pullAll()
+  }, '/src/lib/sync.ts')
+}
+
+async function breakRelay(page: Page, handler: (route: Route) => Promise<void>): Promise<Cleanup> {
+  const undo = await intercept(page, isRelayApi, handler)
+  return async () => {
+    await undo()
+    await resync(page)
+  }
+}
+
+async function syncNow(page: Page): Promise<void> {
+  await byId(page, 'sync-now').click()
+  await shown(page, 'sync-last-error')
+}
+
+const readsStatus = (page: Page, text: string) =>
+  page.getByTestId('sync-online').filter({ hasText: text }).waitFor()
+
+async function askAQuestion(page: Page): Promise<void> {
+  await byId(page, 'search-ai-toggle').click()
+  await byId(page, 'search-input').fill('When was my last check-up?')
+  await byId(page, 'search-send').click()
+}
+
+/** A well-formed link to a relay that does not exist, for states whose share
+ * request is always intercepted. Its key is 32 zero bytes. */
+const FAKE_LINK = `/s/${'0'.repeat(26)}.${'A'.repeat(43)}.${btoa('https://relay.example.com').replace(/=+$/, '')}`
+
+/** A real file that is neither an export nor a share file. */
+const NOT_A_RECORD = '../fixtures/README.md'
+
 const logState = (kind: string, title: string, note?: string): SweepState => ({
   id: `log-${kind}`,
   area: 'log',
@@ -119,6 +209,20 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'onboard-restore-invalid',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Onboarding: restore, invalid seed phrase',
+    context: 'cold',
+    act: async (page) => {
+      await byId(page, 'tab-restore').click()
+      await byId(page, 'restore-mnemonic').fill('these words are not a seed phrase')
+      await byId(page, 'restore-passphrase').fill('a synthetic passphrase')
+      await byId(page, 'restore-submit').click()
+      await shown(page, 'restore-error')
+    },
+  },
+  {
     id: 'onboard-seed',
     area: 'onboarding',
     route: '/onboard',
@@ -141,6 +245,23 @@ export const STATES: SweepState[] = [
       await shown(page, 'mnemonic-word-24')
       await byId(page, 'wrote-it-down').click()
       await shown(page, 'confirm-words-submit')
+    },
+  },
+  {
+    id: 'onboard-confirm-wrong',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Onboarding: confirm words, wrong words',
+    context: 'cold',
+    act: async (page) => {
+      await byId(page, 'generate-mnemonic').click()
+      await shown(page, 'mnemonic-word-24')
+      await byId(page, 'wrote-it-down').click()
+      const inputs = page.locator('[data-testid^="confirm-word-"]')
+      await inputs.first().waitFor()
+      for (const input of await inputs.all()) await input.fill('wrong')
+      await byId(page, 'confirm-words-submit').click()
+      await shown(page, 'confirm-error')
     },
   },
   {
@@ -175,9 +296,30 @@ export const STATES: SweepState[] = [
       await shown(page, 'unlock-passphrase')
     },
   },
+  {
+    id: 'unlock-wrong',
+    area: 'onboarding',
+    route: '/unlock',
+    title: 'Unlock: wrong passphrase',
+    context: 'empty',
+    act: async (page) => {
+      await page.reload()
+      await byId(page, 'unlock-passphrase').fill('not the passphrase')
+      await byId(page, 'unlock-submit').click()
+      await shown(page, 'unlock-error')
+    },
+  },
 
   // --- home ---
   { id: 'home', area: 'home', route: '/', title: 'Home dashboard', note: 'With a pending invite banner (Casey).' },
+  {
+    id: 'home-empty',
+    area: 'home',
+    route: '/',
+    title: 'Home, no entries',
+    context: 'empty',
+    act: (page) => shown(page, 'home-records'),
+  },
   {
     id: 'home-install-sheet',
     area: 'home',
@@ -229,10 +371,38 @@ export const STATES: SweepState[] = [
       await page.getByTestId('notifications-list').or(page.getByTestId('notifications-empty')).waitFor()
     },
   },
+  {
+    id: 'notifications-empty',
+    area: 'home',
+    route: '/',
+    title: 'Notifications sheet, nothing waiting',
+    context: 'empty',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'nav-notifications').click()
+      await shown(page, 'notifications-empty')
+    },
+  },
 
   // --- the record ---
   { id: 'timeline', area: 'record', route: '/timeline', title: 'Timeline' },
+  {
+    id: 'timeline-empty',
+    area: 'record',
+    route: '/timeline',
+    title: 'Timeline, no entries',
+    context: 'empty',
+    act: (page) => shown(page, 'empty-state'),
+  },
   { id: 'summary', area: 'record', route: '/summary', title: 'Summary' },
+  {
+    id: 'summary-empty',
+    area: 'record',
+    route: '/summary',
+    title: 'Summary, no entries',
+    context: 'empty',
+    act: (page) => shown(page, 'summary-empty'),
+  },
   {
     id: 'summary-past',
     area: 'record',
@@ -255,6 +425,14 @@ export const STATES: SweepState[] = [
   // --- medications ---
   { id: 'medications', area: 'medications', route: '/medications', title: 'Medications by route' },
   {
+    id: 'medications-empty',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, none on record',
+    context: 'empty',
+    act: (page) => shown(page, 'medications-empty'),
+  },
+  {
     id: 'medications-past',
     area: 'medications',
     route: '/medications',
@@ -269,6 +447,14 @@ export const STATES: SweepState[] = [
     area: 'medications',
     route: '/medications/pharmacy',
     title: 'Pharmacy list',
+  },
+  {
+    id: 'medications-pharmacy-empty',
+    area: 'medications',
+    route: '/medications/pharmacy',
+    title: 'Pharmacy list, none on record',
+    context: 'empty',
+    act: (page) => shown(page, 'pharmacy-empty'),
   },
 
   // --- logging: one per bloom kind (the coverage test checks LOG_KINDS) ---
@@ -306,9 +492,59 @@ export const STATES: SweepState[] = [
       await shown(page, 'search-turn')
     },
   },
+  {
+    id: 'search-no-ai',
+    area: 'search',
+    route: '/search',
+    title: 'Search with no AI endpoint',
+    context: 'empty',
+    act: (page) => shown(page, 'search-ai-hint'),
+  },
+  {
+    id: 'search-no-matches',
+    area: 'search',
+    route: '/search',
+    title: 'Search: no matches',
+    act: async (page) => {
+      await byId(page, 'search-input').fill('zzyzx')
+      await shown(page, 'search-empty')
+    },
+  },
+  {
+    id: 'search-ask-failed',
+    area: 'search',
+    route: '/search',
+    title: 'Ask: the endpoint fails',
+    arrange: (page) => intercept(page, isCompletion, answer(503)),
+    expected: [/^503 POST \S+\/chat\/completions$/],
+    act: async (page) => {
+      await askAQuestion(page)
+      await shown(page, 'search-ask-error')
+    },
+  },
+  {
+    id: 'search-ask-waiting',
+    area: 'search',
+    route: '/search',
+    title: 'Ask: waiting for the endpoint',
+    arrange: (page) => hold(page, isCompletion),
+    expected: [/^POST \S+\/chat\/completions \(/],
+    act: async (page) => {
+      await askAQuestion(page)
+      await shown(page, 'search-waiting')
+    },
+  },
 
   // --- patterns ---
   { id: 'correlate', area: 'patterns', route: '/correlate', title: 'Patterns' },
+  {
+    id: 'correlate-empty',
+    area: 'patterns',
+    route: '/correlate',
+    title: 'Patterns, not enough data',
+    context: 'empty',
+    act: (page) => shown(page, 'correlate-empty'),
+  },
   {
     id: 'correlate-flare',
     area: 'patterns',
@@ -323,6 +559,14 @@ export const STATES: SweepState[] = [
 
   // --- inbox and import ---
   { id: 'proposals', area: 'proposals', route: '/proposals', title: 'Proposal inbox' },
+  {
+    id: 'proposals-empty',
+    area: 'proposals',
+    route: '/proposals',
+    title: 'Proposal inbox, nothing waiting',
+    context: 'empty',
+    act: (page) => shown(page, 'proposals-empty'),
+  },
   { id: 'import', area: 'import', route: '/import', title: 'Import' },
   {
     id: 'import-review',
@@ -338,12 +582,81 @@ export const STATES: SweepState[] = [
       await shown(page, 'import-totals')
     },
   },
+  {
+    id: 'import-unreadable',
+    area: 'import',
+    route: '/import',
+    title: 'Import: a file that cannot be read',
+    act: async (page) => {
+      await byId(page, 'import-file-input').setInputFiles(NOT_A_RECORD)
+      await shown(page, 'import-error')
+    },
+  },
 
   // --- settings ---
   { id: 'settings', area: 'settings', route: '/settings', title: 'Settings' },
   { id: 'settings-appearance', area: 'settings', route: '/settings/appearance', title: 'Appearance' },
   { id: 'settings-security', area: 'settings', route: '/settings/security', title: 'Security' },
   { id: 'settings-sync', area: 'settings', route: '/settings/sync', title: 'Sync & devices' },
+  {
+    id: 'settings-sync-connect',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Sync & devices, no relay',
+    context: 'empty',
+    act: (page) => shown(page, 'relay-connect'),
+  },
+  {
+    id: 'settings-sync-connect-failed',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Sync & devices: the relay cannot be reached to connect',
+    context: 'empty',
+    arrange: (page) => intercept(page, (url) => url.pathname === '/v0/info', abort),
+    expected: [/^GET \S+\/v0\/info \(/],
+    act: async (page) => {
+      await byId(page, 'relay-url').fill('https://relay.example.com')
+      await byId(page, 'relay-connect').click()
+      await shown(page, 'relay-error')
+    },
+  },
+  {
+    id: 'settings-sync-unreachable',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Sync & devices: relay unreachable',
+    arrange: (page) => breakRelay(page, abort),
+    expected: [/^[A-Z]+ \S+\/v0\/\S+ \(/],
+    act: async (page) => {
+      await syncNow(page)
+      await readsStatus(page, 'Unreachable')
+    },
+  },
+  {
+    id: 'settings-sync-error',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Sync & devices: relay answers with an error',
+    arrange: (page) => breakRelay(page, answer(500)),
+    expected: [/^500 [A-Z]+ \S+\/v0\//],
+    act: syncNow,
+  },
+  {
+    id: 'settings-sync-offline',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Sync & devices: this device is offline',
+    arrange: async (page) => async () => {
+      await page.context().setOffline(false)
+      await resync(page)
+    },
+    expected: [/^[A-Z]+ \S+\/v0\/\S+ \(net::ERR_(INTERNET_DISCONNECTED|NETWORK_CHANGED)\)$/],
+    act: async (page) => {
+      // Here rather than in arrange: the dev server is unreachable too.
+      await page.context().setOffline(true)
+      await readsStatus(page, 'Offline')
+    },
+  },
   { id: 'settings-notifications', area: 'settings', route: '/settings/notifications', title: 'Notifications' },
   { id: 'settings-ai', area: 'settings', route: '/settings/ai', title: 'AI' },
   { id: 'settings-data', area: 'settings', route: '/settings/data', title: 'Data' },
@@ -352,7 +665,45 @@ export const STATES: SweepState[] = [
   // --- sharing ---
   { id: 'share', area: 'share', route: '/share', title: 'Sharing hub', note: 'With a pending invite (Casey).' },
   { id: 'share-people', area: 'share', route: '/share/people', title: 'Your people' },
+  {
+    id: 'share-people-no-relay',
+    area: 'share',
+    route: '/share/people',
+    title: 'Your people, no relay',
+    context: 'empty',
+    act: (page) => shown(page, 'share-needs-relay'),
+  },
+  {
+    id: 'share-people-bad-code',
+    area: 'share',
+    route: '/share/people',
+    title: 'Your people: a malformed code',
+    act: async (page) => {
+      await byId(page, 'enroll-paste').fill('svastha1:not-a-real-code')
+      await shown(page, 'enroll-parse-error')
+    },
+  },
   { id: 'share-doctor', area: 'share', route: '/share/doctor', title: 'Doctor links' },
+  {
+    id: 'share-doctor-empty',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'Doctor links, none and no relay',
+    context: 'empty',
+    act: async (page) => {
+      await shown(page, 'doctor-empty')
+      await shown(page, 'share-needs-relay')
+    },
+  },
+  {
+    id: 'share-doctor-unchecked',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'Doctor links: other devices could not be checked',
+    arrange: (page) => intercept(page, (url) => url.pathname === '/v0/shares', abort),
+    expected: [/^GET \S+\/v0\/shares \(/],
+    act: (page) => shown(page, 'cross-device-unavailable'),
+  },
   {
     id: 'doctor-share-preview',
     area: 'share',
@@ -395,12 +746,70 @@ export const STATES: SweepState[] = [
     act: (page) => shown(page, 'clinician-summary'),
   },
   {
+    id: 'share-recipient-expired',
+    area: 'recipient',
+    route: FAKE_LINK,
+    title: 'Doctor link: expired',
+    context: 'cold',
+    arrange: (page) => intercept(page, isShare, answer(410)),
+    expected: [/^410 GET \S+\/v0\/share\//],
+    act: async (page) => {
+      await page.locator('[data-testid="share-error"][data-error="expired"]').waitFor()
+    },
+  },
+  {
+    id: 'share-recipient-invalid',
+    area: 'recipient',
+    route: FAKE_LINK,
+    title: 'Doctor link: unknown to the relay',
+    context: 'cold',
+    arrange: (page) => intercept(page, isShare, answer(404)),
+    expected: [/^404 GET \S+\/v0\/share\//],
+    act: async (page) => {
+      await page.locator('[data-testid="share-error"][data-error="invalid"]').waitFor()
+    },
+  },
+  {
+    id: 'share-recipient-unreachable',
+    area: 'recipient',
+    route: FAKE_LINK,
+    title: 'Doctor link: relay unreachable',
+    context: 'cold',
+    arrange: (page) => intercept(page, isShare, abort),
+    expected: [/^GET \S+\/v0\/share\/\S+ \(/],
+    act: async (page) => {
+      await page.locator('[data-testid="share-error"][data-error="network"]').waitFor()
+      await shown(page, 'share-retry')
+    },
+  },
+  {
+    id: 'share-recipient-loading',
+    area: 'recipient',
+    route: FAKE_LINK,
+    title: 'Doctor link: opening',
+    context: 'cold',
+    arrange: (page) => hold(page, isShare),
+    expected: [/^GET \S+\/v0\/share\/\S+ \(/],
+    act: (page) => shown(page, 'share-loading'),
+  },
+  {
     id: 'share-file-open',
     area: 'recipient',
     route: '/s',
     title: 'Open a share file',
     context: 'cold',
     act: (page) => shown(page, 'file-share-dropzone'),
+  },
+  {
+    id: 'share-file-damaged',
+    area: 'recipient',
+    route: '/s',
+    title: 'Open a share file: damaged',
+    context: 'cold',
+    act: async (page) => {
+      await byId(page, 'file-share-input').setInputFiles(NOT_A_RECORD)
+      await shown(page, 'file-share-damaged')
+    },
   },
 ]
 
