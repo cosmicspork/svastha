@@ -59,7 +59,6 @@ async function logEntries(page: Page, labReport: Buffer): Promise<void> {
 
   await openLog(page, 'med')
   await page.getByTestId('med-name').fill('Vitamin D3')
-  await page.getByTestId('med-dose').fill('1000')
   await save(page, 8)
 
   await openLog(page, 'food')
@@ -295,6 +294,12 @@ async function seedDoctorLink(page: Page): Promise<string> {
   const frag = link.split('#/s/')[1]
   if (!frag) throw new Error(`unexpected doctor link shape: ${link}`)
   return frag
+}
+
+/** A vault as a new user first sees it: onboarded and unlocked, with no relay,
+ * no endpoint and nothing logged. */
+export async function seedEmpty(page: Page): Promise<void> {
+  await onboardViaUI(page)
 }
 
 /** Build the vault on `page` and return the route vars the manifest needs. */

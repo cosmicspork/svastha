@@ -51,6 +51,19 @@ reviewer cannot infer from the code. No restating the change.
 Comment the non-obvious why: a constraint, a trade-off, a gotcha. Skip comments
 that restate the code.
 
+### Screen sweep
+
+`just sweep` shoots every screen, including its empty, failed, offline and
+waiting states, into `web/sweep-out/`. CI does not run it.
+
+A pull request that adds or changes a screen or a visible state:
+
+- updates `web/e2e/sweep/manifest.ts` in the same pull request;
+- runs `just sweep --state <id>` for each state it touched, and looks at the
+  shots;
+- leaves no touched state flagged. An error a state causes on purpose goes in
+  its `expected` list.
+
 ### Guarantees, tests, and scope
 
 - A comment that states a guarantee ("X cannot happen") must have a test
