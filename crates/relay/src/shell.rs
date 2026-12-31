@@ -16,7 +16,7 @@ use axum::{
 use tokio_stream::{wrappers::BroadcastStream, Stream, StreamExt};
 use tower_http::cors::CorsLayer;
 
-use crate::core::{auth::MAX_BODY, push::Push, BodyError, Outcome, Relay};
+use crate::core::{auth::MAX_BODY, pokes::PokeTransport, push::Push, BodyError, Outcome, Relay};
 use crate::grants::GrantStore;
 use crate::mailbox::MailboxStore;
 use crate::nonce::MemoryNonceStore;
@@ -63,6 +63,7 @@ pub fn app(
         shares,
         nonces: Arc::new(MemoryNonceStore::new()),
         pokes: hub.clone(),
+        poke_transport: PokeTransport::EventStream,
         push: push.map(|service| Push {
             store: service.store().clone(),
             sender: service,

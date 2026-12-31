@@ -71,6 +71,59 @@ export class SseParser {
   }
 }
 
+/** The subprotocol a poke socket speaks (`spec/README.md`, "Push channel"). */
+export const SOCKET_PROTOCOL = 'svastha.v0'
+
+/** How often to ask an open socket whether it is still there. Inside the ~60s
+ * after which intermediaries drop a quiet connection. */
+export const SOCKET_PING_MS = 30_000
+
+/**
+ * Read pokes off a WebSocket until it closes. Each message is a bare poke name.
+ * The client does the asking here (`ping`, answered `pong`) because the relay may
+ * be asleep, and a ping with no answer by the next one means the connection died
+ * without saying so. Resolves to whether the socket ever opened.
+ */
+export function readSocket(
+  socket: WebSocket,
+  opts: Pick<EventStreamOptions, 'onPoke' | 'onConnected' | 'signal'>,
+  pingMs = SOCKET_PING_MS,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let opened = false
+    let answered = true
+    let timer: ReturnType<typeof setInterval> | undefined
+
+    // Settles at once rather than on `close`: a dead connection can take minutes
+    // to finish closing.
+    const finish = () => {
+      clearInterval(timer)
+      opts.signal.removeEventListener('abort', finish)
+      socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null
+      socket.close()
+      if (opened) opts.onConnected?.(false)
+      resolve(opened)
+    }
+    socket.onopen = () => {
+      opened = true
+      opts.onConnected?.(true)
+      timer = setInterval(() => {
+        if (!answered) return finish()
+        answered = false
+        socket.send('ping')
+      }, pingMs)
+    }
+    socket.onmessage = (message: MessageEvent) => {
+      answered = true
+      const poke = asPoke(String(message.data))
+      if (poke) opts.onPoke(poke)
+    }
+    socket.onclose = socket.onerror = finish
+    opts.signal.addEventListener('abort', finish, { once: true })
+    if (opts.signal.aborted) finish()
+  })
+}
+
 /** Capped exponential reconnect backoff: 1s, 5s, 30s, then hold at 30s. A
  * dropped stream is expected (idle-timeout intermediaries, network blips), and
  * the poll timer covers the gap, so there is no need to reconnect aggressively. */
@@ -80,6 +133,9 @@ export interface EventStreamOptions {
   /** Open a fresh authed streaming `GET /v0/events`. Called once per connection
    * attempt; must honor `signal` (abort tears the fetch down). */
   openStream: (signal: AbortSignal) => Promise<Response>
+  /** Open the same channel as a WebSocket. Used once the relay has answered
+   * `openStream` with `426`, which says that sockets are all it offers. */
+  openSocket?: () => WebSocket
   /** Run the pull a poke names. Invoked per completed event. */
   onPoke: (poke: Poke) => void
   /** Optional connection-state hook (true on a live stream, false once it drops
@@ -115,27 +171,40 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
  * stream that occasionally drops always retries fast.
  */
 export async function runEventStream(opts: EventStreamOptions): Promise<void> {
-  const { openStream, onPoke, onConnected, signal } = opts
+  const { openStream, openSocket, onPoke, onConnected, signal } = opts
   const backoff = opts.backoffMs ?? RECONNECT_BACKOFF_MS
   const sleep = opts.sleep ?? ((ms: number) => defaultSleep(ms, signal))
 
   let attempt = 0
+  let useSocket = false
   while (!signal.aborted) {
     let connected = false
     try {
-      const res = await openStream(signal)
-      if (!res.ok || !res.body) throw new Error(`event stream: ${res.status}`)
-      attempt = 0
-      connected = true
-      onConnected?.(true)
+      if (useSocket && openSocket) {
+        // A socket that never opens leaves this false, so the next attempt asks
+        // again: the address may now belong to a relay that streams.
+        useSocket = false
+        useSocket = await readSocket(openSocket(), opts)
+        if (useSocket) attempt = 0
+      } else {
+        const res = await openStream(signal)
+        if (res.status === 426 && openSocket && !signal.aborted) {
+          useSocket = true
+          continue
+        }
+        if (!res.ok || !res.body) throw new Error(`event stream: ${res.status}`)
+        attempt = 0
+        connected = true
+        onConnected?.(true)
 
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      const parser = new SseParser()
-      for (;;) {
-        const { value, done } = await reader.read()
-        if (done) break
-        for (const poke of parser.push(decoder.decode(value, { stream: true }))) onPoke(poke)
+        const reader = res.body.getReader()
+        const decoder = new TextDecoder()
+        const parser = new SseParser()
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          for (const poke of parser.push(decoder.decode(value, { stream: true }))) onPoke(poke)
+        }
       }
     } catch {
       // Swallow: aborted (intended stop) or a transport failure (reconnect).

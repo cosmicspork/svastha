@@ -40,6 +40,26 @@ impl Poke {
     }
 }
 
+/// The subprotocol a poke socket speaks, and the one the host selects when it
+/// accepts the handshake.
+pub const SOCKET_PROTOCOL: &str = "svastha.v0";
+/// A client's keepalive on a poke socket, and the host's answer to it. The client
+/// asks, so that a host can answer without waking whatever holds the socket.
+pub const SOCKET_PING: &str = "ping";
+pub const SOCKET_PONG: &str = "pong";
+
+/// How this host carries pokes. The routes, the authentication and the pokes are
+/// the same either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PokeTransport {
+    /// `GET /v0/events` answers with a server-sent event stream.
+    EventStream,
+    /// `GET /v0/events` must be a WebSocket handshake, and anything else is told
+    /// so with a `426`. For a host where an open response is billed for as long as
+    /// it lasts, and only a socket can sleep.
+    WebSocket,
+}
+
 /// Fan-out of pokes to an identity's currently-open event streams.
 #[async_trait]
 pub trait PokeBus: Send + Sync {

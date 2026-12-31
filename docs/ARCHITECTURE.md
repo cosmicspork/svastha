@@ -518,7 +518,10 @@ connected client to pull sooner. Pokes are payload-free — an event naming whic
 pull to run (`blobs`/`mailbox`), never a blob id, count, owner, or content — so
 the channel stays zero-knowledge, and it is lossy by design: a missed poke costs
 nothing because the next pull reconciles anyway. The relay pokes a mailbox
-recipient on deposit, and a vault's owner and grantees on a blob write. The
+recipient on deposit, and a vault's owner and grantees on a blob write. A host
+where an open response is billed time offers the same pokes over a WebSocket
+instead, which can sleep while idle; a client learns this from a `426` and needs
+no setting (`spec/README.md`, "Poke socket"). The
 **same poke bus has a second transport, Web Push**, so a poke reaches a locked
 phone whose PWA is closed: for an identity that has registered a subscription
 (authed `PUT`/`DELETE /v0/push`, the standard Web Push subscription object,

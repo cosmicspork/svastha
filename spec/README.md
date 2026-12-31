@@ -1051,7 +1051,7 @@ poll timer:
 
 | Method & path | Auth | Body | Success | Notes |
 |---|---|---|---|---|
-| `GET /v0/events` | yes | — | `200` `text/event-stream` | long-lived stream of payload-free pokes for the authed caller |
+| `GET /v0/events` | yes | — | `200` `text/event-stream` / `426` | long-lived stream of payload-free pokes for the authed caller; `426` where the relay offers only the WebSocket form below |
 
 The stream carries **payload-free pokes only** — Server-Sent Events whose
 `event:` field names *which* pull to run (`blobs` or `mailbox`), with a single
@@ -1082,6 +1082,40 @@ connection alive across intermediaries that close a quiet stream (commonly after
 terminating TLS or load-balancing in front of the relay must set the proxy
 read/idle timeout above the heartbeat interval so the stream is not severed
 mid-life.
+
+#### Poke socket
+
+An open event stream keeps its host awake for as long as it lasts. On a
+serverless host that is billed time, while an idle WebSocket can sleep. Such a
+relay carries the same pokes over a **WebSocket instead of the event stream**. A
+relay offers one or the other, never both, and which one is not a contract
+version: the pokes, their triggers and their lossy contract are identical.
+
+**Discovery.** A client asks for the event stream as above. A relay that offers
+only sockets authenticates the request and answers **`426 Upgrade Required`**
+with `Upgrade: websocket`. A client that predates sockets treats that as any
+failed stream and relies on its poll timer.
+
+**Handshake.** The client then opens a WebSocket to the same path,
+`GET /v0/events`. A browser lets a page set no header on a handshake except the
+subprotocol list, so the client offers two subprotocols:
+
+- `svastha.v0`, which the relay selects in its answer;
+- `svastha-auth.{public key}.{timestamp}.{signature}`, the three values of the
+  auth handshake in their usual hex and decimal forms. They sign the same
+  descriptor as every request: method `GET`, path `/v0/events`, empty body.
+
+The relay **never echoes the second one**, and answers `401` unless it holds
+exactly one well-formed, fresh, valid set of credentials beside `svastha.v0`. The
+credentials are not in the URL because URLs end up in access logs. As with every
+other `GET`, the handshake is not replay-guarded: someone who captured one could,
+within the freshness window, learn poke timing and nothing else.
+
+**Messages.** Each text message from the relay is a bare poke name: `blobs`,
+`mailbox` or `sync`. A client ignores any other. The client keeps the connection
+alive by sending `ping` about every 30 seconds, which the relay answers with
+`pong`; the client asks, rather than the relay, so that the relay can sleep. A
+relay ignores anything else a client sends.
 
 #### Web Push
 
@@ -1134,7 +1168,7 @@ produces:
   change wakes the phone once. The **SSE** stream is unaffected — it stays
   real-time; only Web Push, which costs a lock-screen interruption, is debounced.
 - **Foregrounded suppression.** An identity that currently holds a live SSE
-  stream is already poked in real time there, so the relay **skips** the
+  stream or poke socket is already poked in real time there, so the relay **skips** the
   redundant Web Push to it. Best-effort — a stream dropping in the same instant
   just means a missed push, which the next pull corrects.
 - **Pruning.** A subscription the push service reports permanently gone (`404`)
