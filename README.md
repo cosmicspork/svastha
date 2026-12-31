@@ -15,7 +15,7 @@ slice. Svastha is where you keep that picture up to date and own it outright.
 <p align="center">
   <img src="docs/screenshots/spine.png" width="19%" alt="Timeline: imported clinical history and self-logged vitals on one spine">
   <img src="docs/screenshots/proposal-inbox.png" width="19%" alt="Proposal inbox: OCR drafts awaiting the owner's approval, with provenance">
-  <img src="docs/screenshots/ask.png" width="19%" alt="Ask: a cited answer drawn from the owner's own record, with node admin below">
+  <img src="docs/screenshots/ask.png" width="19%" alt="Ask: a cited answer drawn from the owner's own record">
   <img src="docs/screenshots/doctor-share.png" width="19%" alt="Doctor share: the clinician summary a recipient sees in a plain browser">
   <img src="docs/screenshots/medications.png" width="19%" alt="Medications: the whole list shelved by route, with as-needed chips">
 </p>
@@ -67,7 +67,7 @@ slice. Svastha is where you keep that picture up to date and own it outright.
 | The relay | Ciphertext and routing metadata only. It stores sealed blobs it cannot open — zero-knowledge by construction, verified by a written contract and test vectors. |
 | Someone you granted ongoing access | The namespaces you granted (relay-enforced), until you revoke — and revoking rotates keys, so it means something. |
 | A doctor with a share link | Only the sealed bundle behind that link's key, scoped to what you selected. |
-| Your processing node (optional) | Plaintext of vaults that enrolled it — it's *trusted* infrastructure you run, inside your boundary. It holds no seed and cannot forge history: its writes are proposals you sign. |
+| The AI endpoint you choose (optional) | The text of a page you ask it to code, and the entries a question needs. Nothing until you set one up. |
 
 The design is honest about limits rather than quiet about them: a revoked
 reader keeps what it already decrypted (rotation protects everything after), a
@@ -75,57 +75,36 @@ handed-over file is a copy like paper, and the relay necessarily sees traffic
 timing and blob-id prefixes. `docs/ARCHITECTURE.md` states each caveat next to
 the mechanism it belongs to.
 
-## AI on your terms: the processing node
-
-> The processing node is being retired
-> ([#262](https://github.com/cosmicspork/svastha/issues/262)): the app now reads
-> pages and answers questions by itself. It still works in this release, but do
-> not set up a new one.
+## AI on your terms
 
 AI features and end-to-end encryption are usually a contradiction — someone's
-server has to read your data. Svastha resolves it by making the AI a **grantee
-you enroll, not a service you're opted into**. The processing node is an
-optional container you run; nothing about the app requires it.
+server has to read your data. Svastha resolves it by running them in the app,
+which already holds your decrypted record, against an **inference endpoint you
+choose**. Everything else works without one.
 
 What it adds:
 
-- **OCR → proposals.** Captured paper pages become *draft* coded events in an
-  approval inbox — the source page shown beside each extracted fact — and you
-  approve, edit, or reject. Nothing enters your record unsigned; every
+- **Page reading → proposals.** Captured paper pages become *draft* coded events
+  in an approval inbox — the source page shown beside each extracted fact — and
+  you approve, edit, or reject. Nothing enters your record unsigned; every
   approved event permanently attests what proposed it, from which page, with
-  which model. Reading runs on the app itself (a PDF's text layer exactly, a
-  photograph through an opt-in on-device recognizer), so the page never leaves
-  your device — only the text it contains is sent for coding, and each coded
-  fact must quote back the line it came from or it is dropped.
-- **Cited Q&A.** Ask questions of your own record; every answer cites the
-  events it drew from, and the citations link straight to them. An answer that
-  can't be grounded in your record comes back as an honest "couldn't answer",
-  never uncited prose. Clearly labeled retrieval, not medical advice. Runs
-  either on the app itself — point it at an inference endpoint under Settings →
-  AI, no node required — or on a node, sharing one ranker and one citation
-  contract through WASM.
+  which model. The page is read on your device (a PDF's text layer exactly, a
+  photograph through an opt-in recognizer) and never leaves it — only the text
+  it contains is sent for coding, and each coded fact must quote back the line
+  it came from or it is dropped.
+- **Cited Q&A.** Ask questions of your own record; every answer cites the events
+  it drew from, and the citations link straight to them. An answer that can't be
+  grounded in your record comes back as an honest "couldn't answer", never
+  uncited prose. Clearly labeled retrieval, not medical advice.
 
-What it's trusted with, exactly:
-
-- The node earns access the way a person does: it has its own identity, you
-  grant it read access from your app after verifying its fingerprint, and
-  **revoke-and-rotate cuts it off** the same as any other grantee. It holds no
-  seed and cannot sign as you — a compromised node can leak what it has read,
-  but can never forge your history.
-- Plaintext reaches two places you chose by name: the node's host, and the
-  OpenAI-compatible inference endpoint you configure. Point it at local
-  Ollama/vLLM and plaintext never leaves your machines; point it at a cloud
-  endpoint and that's your explicit, revocable decision — the relay stays
-  zero-knowledge either way, and the node ships no *language* models of its
-  own — only the small page-reading models it needs to transcribe a photo.
-- Its design assumes it will be discarded: durable state is one disposable
-  identity keypair, decrypted data lives in an ephemeral cache that re-syncs
-  on restart, and it makes no inbound connections at all.
+Plaintext goes to one place you chose by name: the OpenAI-compatible endpoint
+you set under Settings → AI. Point it at local Ollama/vLLM and plaintext never
+leaves your machines; point it at a cloud endpoint and that's your explicit,
+revocable decision. The relay stays zero-knowledge either way.
 
 ## Run it yourself
 
-Everything self-hosts from this repo: a static PWA, a relay image, and an
-optional node image.
+Everything self-hosts from this repo: a static PWA and a relay image.
 
 **Relay** — keyless; anyone can run it:
 
@@ -141,22 +120,6 @@ preflight lets connect succeed and sync fail (the PWA reports the relay
 belongs in front of it. And Web Push stays off until you supply a VAPID keypair
 (`SVASTHA_RELAY_VAPID_PRIVATE`/`_PUBLIC`/`_SUBJECT`); without one `/v0/push/key`
 answers `503` and the PWA says the relay doesn't offer push notifications.
-
-**Processing node** — trusted; opt in deliberately:
-
-```bash
-docker compose --profile node up -d
-```
-
-The node wires itself to the compose relay by service name. Enroll it by
-reading its `svastha1:` identity code from `docker compose logs node` and
-granting it from the PWA's devices & grants screen; set
-`SVASTHA_NODE_INFERENCE_ENDPOINT`/`_MODEL`/`_API_KEY` to your own
-OpenAI-compatible endpoint to turn on OCR and Q&A. Its mounts tell the trust
-story: `/data` holds only a disposable identity keypair, `/cache` is tmpfs —
-decrypted plaintext lives there and nowhere else, resynced from the relay on
-every restart. No inbound ports; the node only dials out. Running a node means
-running trusted infrastructure — see `docs/ARCHITECTURE.md`'s "Self-hosting".
 
 **PWA** — any static host:
 
@@ -191,7 +154,7 @@ can grow additively while proving — via byte-identical vectors — that no key
 ever rotates by accident.
 
 **One Rust core, everywhere.** `crates/core` implements the contract once and
-compiles to native (relay, node, CLI) and WASM (`@svastha/core` on npm), so the
+compiles to native (relay, CLI) and WASM (`@svastha/core` on npm), so the
 browser runs the exact same envelope code as the servers. No SSR anywhere — a
 server that can't read the data can't render it.
 
@@ -211,23 +174,21 @@ payload-free push (SSE + VAPID Web Push — the push services learn timing,
 never content); cursor pagination and curation etags. No inter-relay protocol,
 no manifests, no server-side smarts that would need to see anything.
 
-**Trusted compute is modeled as a grantee, not a backdoor.** The processing
-node earns plaintext access the same way a human does — an owner grants it —
-and loses it the same way — revoke-and-rotate. Its writes ride a
-proposer-agnostic approval loop, so a future human caregiver reuses the same
-mechanism, envelope, and inbox. Key rotation is epoch-based (append-only key
-history, mergeable keyrings, epoch marker sealed into the AAD) — never bulk
+**Nobody writes to your record but you.** Anything another identity adds rides a
+proposer-agnostic approval loop — today the app's own page reader, later a
+caregiver — through one mechanism, envelope, and inbox. Access ends by
+revoke-and-rotate. Key rotation is epoch-based (append-only key history,
+mergeable keyrings, epoch marker sealed into the AAD) — never bulk
 re-encryption.
 
 **Tested at the layer that matters.** Contract test vectors; Rust unit and
-integration tests that boot the real relay in-process (the node's enrollment,
-sync, tampering, and rotation tests run against the actual server code);
-Playwright end-to-end suites driving multi-device flows — two browser
-contexts converging through a real relay, cold-recipient share opens,
-revocation actually locking a stale grantee out.
+integration tests that boot the real relay in-process; Playwright end-to-end
+suites driving multi-device flows — two browser contexts converging through a
+real relay, cold-recipient share opens, revocation actually locking a stale
+grantee out.
 
-**Boring, automated releases.** Conventional commits; release-please cuts
-tags, a changelog, six crates.io crates, the npm SDK, and two GHCR images from
+**Boring, automated releases.** Conventional commits; release-please cuts tags,
+a changelog, six crates.io crates, the npm SDK, and the relay's GHCR image from
 one workflow. CI gates every PR with fmt/clippy, the full Rust workspace,
 svelte-check + vitest, and the browser e2e suite.
 
@@ -237,8 +198,8 @@ svelte-check + vitest, and the browser e2e suite.
 |---|---|
 | `crates/core` | Trust contract: envelope, event schema, mailbox messages, keyrings. Native + WASM. |
 | `crates/import` | Client-side C-CDA/FHIR mapping into the event model. |
+| `crates/retrieval` | Ranking and citation checks behind Ask. |
 | `crates/relay` | Zero-knowledge store-and-forward server. |
-| `crates/node` | Optional trusted processing client: reads pages in-process, proposes coded events, answers cited questions. |
 | `crates/wasm` | WASM bindings (`@svastha/core` on npm). |
 | `crates/svastha` | Umbrella crate re-exporting `core`. |
 | `web` | Svelte 5 PWA (bun + Vite), local-first. |
@@ -269,14 +230,14 @@ conventional commits on `main` into a release PR; merging it tags the version,
 cuts the GitHub release, and publishes the crates
 ([`svastha-core`](https://crates.io/crates/svastha-core),
 [`svastha-import`](https://crates.io/crates/svastha-import),
+[`svastha-retrieval`](https://crates.io/crates/svastha-retrieval),
 [`svastha`](https://crates.io/crates/svastha),
 [`svastha-wasm`](https://crates.io/crates/svastha-wasm),
-[`svastha-relay`](https://crates.io/crates/svastha-relay),
-[`svastha-node`](https://crates.io/crates/svastha-node)), the npm SDK
+[`svastha-relay`](https://crates.io/crates/svastha-relay)), the npm SDK
 ([`@svastha/core`](https://www.npmjs.com/package/@svastha/core)), and the
-container images (`ghcr.io/cosmicspork/svastha-relay`,
-`ghcr.io/cosmicspork/svastha-node`). Pre-1.0, `feat` bumps the minor and `fix`
-the patch. Each publish job is safe to re-dispatch by hand if one fails.
+relay's container image (`ghcr.io/cosmicspork/svastha-relay`). Pre-1.0, `feat`
+bumps the minor and `fix` the patch. Each publish job is safe to re-dispatch by
+hand if one fails.
 
 ## Reporting a security issue
 

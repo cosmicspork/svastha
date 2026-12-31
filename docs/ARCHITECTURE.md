@@ -58,7 +58,7 @@ the sections below describe what the code does today:
 ## The trust contract (`crates/core`)
 
 `core` is the single source of truth for the security-critical code: the
-encryption envelope and the event schema. It compiles to native (relay, node)
+encryption envelope and the event schema. It compiles to native (the relay)
 and to WASM (web), so this code exists in exactly one place and cannot drift
 between a TypeScript client and a Rust server.
 
@@ -212,12 +212,13 @@ typed, signed, stably-identified events, plus a thin mutable curation overlay
 - Only the small curation overlay needs conflict resolution (last-writer-wins or
   similar).
 - An event may optionally attest that it began as an approved **proposal**: an
-  owner-signed `proposed` field records who proposed it (a processing node, or a
-  future human caregiver) and from what source blob, method, and model. It is
-  absent on ordinary self-authored events and excluded from the content id — so an
-  approved proposal keeps the same id as the same fact logged directly — while the
-  owner's signature still covers it. This is what lets a granted identity *suggest*
-  events the owner reviews and signs, without ever forging history (see "Node").
+  owner-signed `proposed` field records who proposed it (the app's own page
+  reader, or a future human caregiver) and from what source blob, method, and
+  model. It is absent on ordinary self-authored events and excluded from the
+  content id — so an approved proposal keeps the same id as the same fact logged
+  directly — while the owner's signature still covers it. This is what lets a
+  granted identity *suggest* events the owner reviews and signs, without ever
+  forging history.
 
 This keeps conflict handling light even with multiple concurrent writers (for
 example a caregiver and the patient), so a heavyweight CRDT framework is not
@@ -354,20 +355,18 @@ per-merge, so it can also merge a still-unsigned record during the transition,
 which the signature-requiring binding cannot).
 
 **Sync.** Curation records use the `cur-{sha256_hex(key)}` blob id (see the
-namespace table below) and, unlike `ev-`/`doc-` blobs, are **mutable**: a
-write `PUT`s over the existing blob rather than minting a new id. Pull fetches
-every `cur-*` id and LWW-merges each into the local `curation` store; if the
-remote record loses the merge, the local (winning) record is re-enqueued for
-push so the relay converges on the true winner instead of serving a stale
-value forever. Curation is scoped at hundreds of records even for a
-years-long, heavily-tagged log, so a full-listing pull is adequate for v1 (a
-paginated walk buys nothing at this scale). Re-fetching every `cur-*` id's
-*body* on every pull is the real cost at continuous-sync scale, though — the
-node re-lists and reconsiders a granted owner's whole curation set on every
-sync loop — so the relay now serves a strong `ETag` on a `cur-` `GET` and
-answers a matching `If-None-Match` with a bodyless `304`; the web client's own
-pull and the node's shared-vault pull both send back the etag from their last
-fetch, so unchanged curation costs a round trip, not a re-open-and-merge (see
+namespace table below) and, unlike `ev-`/`doc-` blobs, are **mutable**: a write
+`PUT`s over the existing blob rather than minting a new id. Pull fetches every
+`cur-*` id and LWW-merges each into the local `curation` store; if the remote
+record loses the merge, the local (winning) record is re-enqueued for push so
+the relay converges on the true winner instead of serving a stale value forever.
+Curation is scoped at hundreds of records even for a years-long, heavily-tagged
+log, so a full-listing pull is adequate for v1 (a paginated walk buys nothing at
+this scale). Re-fetching every `cur-*` id's *body* on every pull is the real
+cost at continuous-sync scale, though, so the relay now serves a strong `ETag`
+on a `cur-` `GET` and answers a matching `If-None-Match` with a bodyless `304`;
+the web client's own pull sends back the etag from its last fetch, so unchanged
+curation costs a round trip, not a re-open-and-merge (see
 `spec/README.md`, "Curation etags").
 
 **Owner-only in v1.** Shared read-only pulls fetch only `ev-*` and
@@ -491,8 +490,8 @@ stays under its own license instead of being embedded in signed events.
   exported, viewable in-app (PDFs render via a lazy-loaded pdf.js), and
   includable in doctor shares. **The app reads pages itself** — a PDF's embedded
   text layer exactly, a photograph through an opt-in on-device recognizer — and
-  proposes coded events from what it read, into the same approval queue a node's
-  proposals land in.
+  proposes coded events from what it read, into an approval queue where the
+  owner reviews and signs them.
 
   The browser was always inside the trust boundary — it holds the seed and the
   decrypted vault — so reading locally rather than on a server is the stronger
@@ -546,24 +545,23 @@ handshake" subsections.
 
 **Grants and mailbox.** Household sharing adds two more stores alongside blobs,
 both still pure routing metadata: a grant store (owner authorizes grantee to
-read, queried in both directions so a device can list who it shares with and
-who shares with it) and a mailbox store (a store-and-forward drop box any
-authed identity may deposit into). A grant may carry two **optional,
-relay-enforced** constraints — a blob-id **prefix allowlist** (the shared
-listing and shared fetches return only ids matching an allowed prefix, so tags
-and captured documents can be shared without curation, or vice versa) and an
-**expiry** (past it the grant behaves exactly as if absent, so the two-404
-non-leak rule still holds). Both are evaluated against metadata the relay
-already routes on — prefixes are the client's blob-id partition, an expiry is a
-plain timestamp — so enforcing them leaks nothing new; absent, they mean today's
-full-read, no-expiry grant, and legacy grants keep working unmigrated. The relay
-cannot scope *within* the `cur-` namespace (a `cur-` id is a hash of its curation
-key, so `status:` and `tag:` are indistinguishable by prefix), so a grantee
-allowed `cur-` receives all curation; true within-namespace scoping needs
-per-scope data keys and is later work. The mailbox began as the way to hand a
-grantee the wrapped vault key a grant alone doesn't carry; it now carries a
-**typed, versioned, end-to-end-encrypted message envelope** for everything the
-node/protocol wave adds — proposals, node administration, cited Q&A — with the
+read, queried in both directions so a device can list who it shares with and who
+shares with it) and a mailbox store (a store-and-forward drop box any authed
+identity may deposit into). A grant may carry two **optional, relay-enforced**
+constraints — a blob-id **prefix allowlist** (the shared listing and shared
+fetches return only ids matching an allowed prefix, so tags and captured
+documents can be shared without curation, or vice versa) and an **expiry** (past
+it the grant behaves exactly as if absent, so the two-404 non-leak rule still
+holds). Both are evaluated against metadata the relay already routes on —
+prefixes are the client's blob-id partition, an expiry is a plain timestamp — so
+enforcing them leaks nothing new; absent, they mean today's full-read, no-expiry
+grant, and legacy grants keep working unmigrated. The relay cannot scope
+*within* the `cur-` namespace (a `cur-` id is a hash of its curation key, so
+`status:` and `tag:` are indistinguishable by prefix), so a grantee allowed
+`cur-` receives all curation; true within-namespace scoping needs per-scope data
+keys and is later work. The mailbox began as the way to hand a grantee the
+wrapped vault key a grant alone doesn't carry; it now carries a **typed,
+versioned, end-to-end-encrypted message envelope** for proposals, with the
 wrapped-key handoff folded in as one `key_handoff` kind (a bare pre-envelope
 deposit is still grandfathered). The envelope is sealed to the recipient and
 signed by the sender, so a recipient verifies-or-drops before decrypting; the
@@ -572,53 +570,38 @@ answers `404` identically for "no such blob" and "no grant," so probing never
 leaks the sharing graph. See `spec/README.md`'s "Mailbox message envelope",
 "Grants", and "Mailbox" sections for the contract.
 
-## Node (`crates/node`)
+## Reading and answering (`crates/retrieval`)
 
-The node is being retired
-([#262](https://github.com/cosmicspork/svastha/issues/262)): the app now reads
-pages and answers questions by itself. This section describes it until it is
-removed.
+AI features run in the app, which already holds the decrypted vault. There is no
+server component in the key circle: the optional processing node that used to do
+this was retired in [#262](https://github.com/cosmicspork/svastha/issues/262).
 
-A trusted processing client — software in the key circle, never a service with
-its own authority. The node is a **keyed grantee**: it generates its own
-`svastha1:` identity, each owner grants it whole-vault read from their app
-(the person-share primitive, with software as the grantee), and the keyring reaches it
-as a `key_handoff` through the mailbox. It holds no seed and cannot sign as any
-owner: a compromised node can leak plaintext (bounded by key epochs, revocable
-by rotation) but can never forge history. Its writes are **proposals** the owner
-reviews and signs in the app; its administration is owner-signed `admin_cmd`
-messages over the same mailbox. One node serves several owners — each grant
-enrolls another vault, and tenants are structurally isolated.
+- **Page reading.** The app reads a page on the device and sends only its text
+  for coding. The findings become **proposals**: draft events carrying
+  source-blob, method, and model provenance, which enter the record only when
+  the owner signs them. Every finding must quote back the numbered line it was
+  read from or it is dropped.
+- **Cited Q&A.** The app retrieves, prompts, and grounds an answer over the
+  owner's own record through `crates/retrieval`, compiled to WASM. Every answer
+  cites the event ids it drew from, and an answer that cannot be grounded is an
+  honest "couldn't answer".
 
-What it runs: page reading into draft coded events (each proposal carrying
-source-blob, method, and model provenance) — transcribed **in-process**, so the
-page image never leaves the node and every finding must quote back the numbered
-line it was read from or be dropped — and cited Q&A over the owner's own record
-(every answer cites the event ids it drew from; an answer that cannot be
-grounded is an honest "couldn't answer").
-
-**Cited Q&A runs on the app too, without a node.** The app holds the decrypted
-vault already, so it can retrieve, prompt, and ground on its own once the owner
-points it at an inference endpoint (Settings → AI); `crates/retrieval` is shared
-with the node through WASM, so both run one ranker and one citation contract
-rather than two that could drift. A node is still what you want for work the
-browser cannot do: a large backlog it can chew through while nothing is open (a
-phone gets no reliable background execution), several household vaults served
-from one place, and one machine holding an inference credential instead of
-every device.
-
-It ships no *language* models — inference delegates to a user-supplied
+The app ships no language models. Coding and answering go to a user-supplied
 OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, or a cloud endpoint the
 user explicitly chooses), which is how AI features stay compatible with a
-zero-knowledge relay: the trust decision about who sees plaintext belongs to
-the owner, explicitly, in one place. It does carry the small page-reading
-models (~15 MiB) baked into its image, so transcription works without a
-network call.
+zero-knowledge relay: the trust decision about who sees plaintext belongs to the
+owner, explicitly, in one place (Settings → AI).
 
-Its state mirrors its trust position: the only durable state is a disposable
-identity keypair (lose it, re-enroll via a fresh grant); decrypted plaintext
-lives in an ephemeral cache and re-syncs from the relay on restart. It makes no
-inbound connections — see "Self-hosting".
+What this gives up: nothing is read or answered while the app is closed, each
+device needs its own endpoint credential, and a household has no shared
+answerer.
+
+The proposal path does not depend on who proposes. A granted identity can
+deposit proposals through the mailbox, and the owner reviews them in the same
+inbox; the contributor role
+([#255](https://github.com/cosmicspork/svastha/issues/255)) builds on that. The
+mailbox kinds only the node used still decode and are ignored, so an old message
+cannot wedge a client.
 
 ## Web (`web`)
 
@@ -710,9 +693,9 @@ opening, and the event signature must verify — a malicious relay cannot inject
 substitute events.
 
 **Contract skew.** An event this build's core cannot decode — a kind or value
-shape from a newer contract version — fails `verify_event` as a decode error, not
-a false. Readers differ in what that costs, which is what orders a rollout (core,
-then node, then the web build that writes the new shape):
+shape from a newer contract version — fails `verify_event` as a decode error,
+not a false. Readers differ in what that costs, which is what orders a rollout
+(core, then the readers, then the web build that writes the new shape):
 
 - The **own-vault pull** catches it per blob (`sync.ts`, both the batched walk
   and the per-id loop): the rest of the pass applies, the blob stays un-`done`
@@ -725,8 +708,6 @@ then node, then the web build that writes the new shape):
   household readers have had time to update past it.
 - A **doctor-share recipient** drops and counts it (`verifyBundleEvents`), and the
   on-device answer path counts it as unreadable (`rank_context`).
-- The **node** drops it at sync (`crates/node/src/sync.rs`, `dispatch`) and
-  continues; the event is absent from its index, so its answers omit it.
 
 **Self-wrapped keyring.** `vault.key` is the vault keyring — each epoch key
 wrapped to the owner's own X25519 public key with the envelope's standard
@@ -741,7 +722,7 @@ keyring.
 `GET /v0/blobs` plus a local diff converges on its own: anything remote and
 unknown locally is pulled; any local event absent from the remote list is
 pushed. A manifest would add nothing except a mutable thing to keep consistent
-— the node/protocol wave's relay hardening reconsidered pagination and etags as
+— the relay hardening reconsidered pagination and etags as
 alternatives and dropped the manifest idea again for the same reason. The web
 client still pulls each listing whole (its vault fits comfortably in one
 response); the relay's listing endpoints additionally accept optional
@@ -804,25 +785,18 @@ covers the WebView origins, storage separation from the PWA, and passkeys.
 
 ## Self-hosting
 
-Two roles with different trust properties, and a third place plaintext goes
-even where nobody is hosting anything:
+One thing to host, and one place plaintext goes even where nobody is hosting
+anything:
 
 - **Relay.** Keyless and dumb. Anyone can run the binary and point a client at it.
   A compromised relay leaks nothing but ciphertext and metadata.
-- **Processing node.** A trusted client in the key circle (it holds keys and
-  sees plaintext), running the processing pipeline on infrastructure you trust.
-  Wherever it runs — a machine at home, a VPS, a cluster — its host sits inside
-  the trust boundary: a compromised node leaks plaintext, so the host must be
-  secured accordingly. The node needs no inbound connections (it reaches the
-  relay outbound), so a deployment stays secure regardless of network topology.
 - **Inference endpoint.** Not infrastructure you run — the OpenAI-compatible
-  endpoint the owner points AI features at (Settings → AI), needed whether or
-  not a node is enrolled: the app reads a page on-device, but coding what it
-  read and answering cited questions both delegate to this endpoint, sending
-  the transcribed text and decrypted record excerpts straight from the browser.
-  Point it at local Ollama/vLLM and plaintext never leaves your machines; point
-  it at a cloud endpoint and that is the owner's explicit, revocable choice,
-  made per device. The relay never sees any of it.
+  endpoint the owner points AI features at (Settings → AI): the app reads a page
+  on-device, but coding what it read and answering cited questions both delegate
+  to this endpoint, sending the transcribed text and decrypted record excerpts
+  straight from the browser. Point it at local Ollama/vLLM and plaintext never
+  leaves your machines; point it at a cloud endpoint and that is the owner's
+  explicit, revocable choice, made per device. The relay never sees any of it.
 
 Keep these separate so the hosted relay stays truthfully zero-knowledge while
 power users can run everything — including inference — locally, from the same

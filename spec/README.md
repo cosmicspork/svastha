@@ -349,11 +349,9 @@ id, and signature unchanged.
 
 **Rollout.** A reader on a build older than `3` cannot decode an event of either
 shape, so no writer should emit one until the readers that matter run the new
-build: core first, then the node (an older node drops the event from its index,
-so its answers silently omit it), then the web build that writes doses or
-imports dosages. How each older reader skips such an event, and what that costs
-it, is a property of that reader; `docs/ARCHITECTURE.md` records the current
-ones.
+build: core first, then the web build that writes doses or imports dosages. How
+each older reader skips such an event, and what that costs it, is a property of
+that reader; `docs/ARCHITECTURE.md` records the current ones.
 
 **Interop (informative).** On FHIR export, a `medication_dose` is a
 MedicationStatement with `effectiveDateTime` (not a MedicationAdministration,
@@ -365,12 +363,12 @@ which is for clinician-administered doses), and a `dosage` maps to `dosage[0]`:
 
 An event carries an **optional** `proposed` object attesting it began as a
 proposal — a draft an owner reviewed and signed (see the typed mailbox envelope
-below and `docs/ARCHITECTURE.md`, "Node"):
+below and `docs/ARCHITECTURE.md`, "Reading and answering"):
 
-- `by` — the proposer's Ed25519 identity (hex), e.g. the processing node. It
-  **may be the owner's own identity**: a page read by the owner's own app is
-  proposed and approved by the same key. Like the rest of `proposed`, this is
-  data the owner vouches for by signing, not a key verified here.
+- `by` — the proposer's Ed25519 identity (hex), e.g. a contributor's. It **may
+  be the owner's own identity**: a page read by the owner's own app is proposed
+  and approved by the same key. Like the rest of `proposed`, this is data the
+  owner vouches for by signing, not a key verified here.
 - `source_blob` — the `att-`/`doc-` blob the extraction drew from (optional).
 - `method` — the extraction method, e.g. `"ocr"` (optional).
 - `model` — the inference model id (optional).
@@ -496,12 +494,11 @@ produce. Regenerate with `cargo run -p svastha-core --example curation_vectors`
 
 ## Mailbox message envelope
 
-Everything new on the store-and-forward mailbox — proposals, node administration,
-cited Q&A, and the vault-key handoff that used to be the mailbox's only, implicit
-payload — rides one typed, versioned, end-to-end-encrypted **message envelope**.
-It is the wave's principal contract addition. The relay is blind to it: the body
-is sealed, and the envelope is opaque bytes the relay stores and forwards like any
-other mailbox item.
+Everything new on the store-and-forward mailbox — proposals and the vault-key
+handoff that used to be the mailbox's only, implicit payload — rides one typed,
+versioned, end-to-end-encrypted **message envelope**. The relay is blind to it: the body is sealed, and the
+envelope is opaque bytes the relay stores and forwards like any other mailbox
+item.
 
 A `MailboxMessage` is a flat JSON object, all byte fields lowercase hex:
 
@@ -581,11 +578,11 @@ wrong `from` is the wrong verification key.
 
 ### Body schemas
 
-The sealed plaintext each `kind` carries is defined in `crates/core` (so the node
-and the web client share one shape) but is **minimal and additively extensible**:
-optional fields default, unknown fields are ignored, so a newer sender can add
-fields without breaking an older reader. None of it is signed or hashed by the
-envelope — it is opaque sealed bytes to the crypto above.
+The sealed plaintext each `kind` carries is defined in `crates/core` (so every
+client shares one shape) but is **minimal and additively extensible**: optional
+fields default, unknown fields are ignored, so a newer sender can add fields
+without breaking an older reader. None of it is signed or hashed by the envelope
+— it is opaque sealed bytes to the crypto above.
 
 - `key_handoff` — `{ from_ed, from_x25519, label, wrapped_hex }`. `wrapped_hex` is
   a **wrapped keyring** (the keyring container bytes from "Key epochs" above,
@@ -598,88 +595,13 @@ envelope — it is opaque sealed bytes to the crypto above.
   envelope `from`, not repeated per draft.
 - `proposal_result` — `{ proposal_id, accepted: [id…], rejected: [id…] }`: the
   owner's decision echoed to the proposer (event content ids).
-- `admin_cmd` — `{ command }`, a tagged owner→node command
-  (`set_inference_endpoint`, `job_status`, `log_tail`, `pause_ocr`, `resume_ocr`,
-  `set_answer_scope`).
-  The node accepts commands only from an identity holding a live grant *it itself*
-  issued. **Scope differs per command, and the difference is not cosmetic:**
-  `pause_ocr`/`resume_ocr` act on the **sender's own vault only** — they stop and
-  start the node's reading of that owner's pages, never another owner's, and the
-  choice is persisted per owner; `set_answer_scope` narrows that owner's answers
-  alone, likewise persisted per owner; and `set_inference_endpoint` sets the
-  endpoint the node runs **that owner's** pages and questions against, persisted
-  per owner, so it can never repoint anyone else's. An owner who has set none
-  uses the operator's env-configured default; an owner with neither has their
-  inference skipped and `job_status` says so, rather than borrowing another
-  owner's endpoint. `log_tail` returns the node's own (content-free) log, and
-  `job_status` mixes the sender's own index sizes, reading state, and effective
-  endpoint with node-wide OCR counters. Node-*process* administration — restart,
-  upgrade, whether the node runs at all — is the host operator's and has
-  deliberately no command here. The set is additive: a reader that does not know
-  a command parses it into a catch-all and answers `ok: false` rather than
-  acting on a guess. It **answers** rather than dropping the envelope
-  deliberately — a sender cannot otherwise tell a node that refuses from a node
-  that never received anything, and for a command that governs disclosure that
-  difference is the whole point. (A *known* command with a malformed payload is
-  still a parse failure, and is dropped: the catch-all is for commands a build
-  does not know, not a way to swallow a corrupt one.)
-  `set_answer_scope { include: [category…] }` carries the **whole** set of opt-in
-  categories the owner wants (switch positions, not a delta), so `[]` is the
-  meaningful "none" — and it is where a node starts, for every owner, until one
-  says otherwise. The categories are the ones a doctor share also treats as
-  opt-in (`cycle`, `mind`); entries in a category that is off are excluded from
-  the node's retrieval candidates **before ranking**, so they never reach an
-  inference endpoint. Names ride as strings, not a closed enum, so a category a
-  node's build does not know reaches it and is answered `ok: false` with nothing
-  changed, rather than failing to parse and leaving the owner with no reply.
-  A client must treat the command as applied **only** on a matching `admin_reply`
-  with `ok: true`: a deposit is not an application, and an older node, an offline
-  node, and a node that could not persist the change are all cases where the
-  owner's switch and the node's behaviour disagree until a reply says otherwise.
-  A mailbox is a set, not a queue, so two of these from one owner can be handed
-  over in either order. Within a pass a node therefore applies only the **latest**
-  of an owner's `set_answer_scope` commands — and, independently, only the latest
-  of their `set_inference_endpoint` commands — ordered by the signed `sent_at` and
-  tie-broken on the envelope id. The two are ordered separately: an endpoint
-  command is not a later instruction about a scope. This is a within-pass rule
-  only — it is not a
-  general ordering guarantee for the mailbox, and no ordering token exists.
-
-  A superseded command is answered **`ok: false`**: on this wire `ok` means
-  *this command was applied*, and a command the node declined to act on has not
-  been. (Answering `true` is what let a second device read its own reply as "the
-  node is doing what I asked" while the node enforced another device's choice.)
-
-  Every `admin_reply` to a `set_answer_scope` — applied or not — ends its
-  `detail` with the scope now in force, in a fixed form a client can parse:
-  `[scope: cycle,mind]`, with category wire names comma-separated in the
-  canonical order, or `[scope: none]` for nothing opted in. A client treats the
-  command as applied **only** when `ok` is true *and* the stated scope equals the
-  set it asked for; a reply stating a different scope means another device won,
-  and a reply stating none at all cannot be checked and must not be read as
-  agreement. `ok` alone is not sufficient, by design — with several devices the
-  question "was my command applied" and the question "what is in force now" have
-  different answers, and only the second one is worth acting on.
-
-  `set_inference_endpoint { endpoint, api_key? }` follows every one of those
-  rules — per-owner persistence, within-pass ordering, `ok: false` for a
-  superseded command — with its own marker: every reply ends its `detail` with
-  `[endpoint: host]` (the host only) or `[endpoint: none]`, and a client
-  confirms on the stated host rather than on `ok`. **`api_key` is a secret on
-  the wire, and that is sound only because of where this wire runs:** the body is
-  sealed to the node's X25519 key before the envelope is signed, so the relay
-  stores ciphertext it cannot open and only the node the owner enrolled can read
-  it. It is not a new disclosure — that node already reads the owner's whole
-  decrypted vault — and it is stored on the node beside its identity seed, the
-  same trust position the operator's env-configured key already occupies. Absent
-  means **no key**, never "unchanged", so an owner can take a credential away.
-  A node never sends one owner's key to another owner's endpoint, and never
-  substitutes the operator's key for an owner-chosen endpoint: an endpoint an
-  owner set carries that owner's key or none. No reply ever echoes a key, and no
-  reply names an endpoint but the asker's own.
-- `admin_reply` — `{ in_reply_to, ok, detail? }`.
-- `chat_msg` — `{ role, text, citations: [event_id…] }`: a retrieval-augmented Q&A
-  turn; an answer carries the event ids it cited.
+- `admin_cmd` — `{ command }`, `admin_reply` — `{ in_reply_to, ok, detail? }`,
+  and `chat_msg` — `{ role, text, citations: [event_id…] }`: **retired.** They
+  carried administration and questions for the processing node, which no longer exists
+  ([#262](https://github.com/cosmicspork/svastha/issues/262)). Nothing sends them.
+  The kinds and body shapes stay in `crates/core`, because an envelope left in a
+  mailbox must still decode: a client recognizes one, does nothing with it, and
+  moves on. Do not reuse these names for something else.
 
 ### Grandfathering the bare wrapped-key deposit
 
@@ -991,10 +913,9 @@ current etag, exactly as an unconditional `GET` would.
 
 **Scoped to `cur-`.** Every other namespace (`ev-`, `att-`, `doc-`) is
 content-addressed and immutable, so a client that already has an id never
-re-fetches it — there is no re-fetch for an etag to make cheaper there, only
-the cost of computing and transmitting one on every response. `cur-` is where
-the cost is real (the node, in particular, is a continuous grantee of `cur-`
-that re-lists and re-considers every curation record on every sync) and the
+re-fetches it — there is no re-fetch for an etag to make cheaper there, only the
+cost of computing and transmitting one on every response. `cur-` is where the
+cost is real (a client re-lists every curation record on every pull) and the
 namespace this hardening targets.
 
 **Not surfaced in the listing.** The listing response (`{"ids":[...]}` or, with
@@ -1091,10 +1012,10 @@ signed bytes.
 
 ### Mailbox
 
-A store-and-forward drop box. Deposits are opaque to the relay: a depositor seals
-the payload to the recipient's X25519 key before depositing, so the relay only
-ever sees ciphertext. Every new deposit is a typed **mailbox message envelope**
-(see "Mailbox message envelope" above) — proposals, node admin, chat, and the
+A store-and-forward drop box. Deposits are opaque to the relay: a depositor
+seals the payload to the recipient's X25519 key before depositing, so the relay
+only ever sees ciphertext. Every new deposit is a typed **mailbox message
+envelope** (see "Mailbox message envelope" above) — proposals and the
 `key_handoff` that carries a wrapped vault key; a bare wrapped-key deposit
 (today's pre-envelope format) is still accepted and grandfathered client-side. The
 relay treats all of these identically: opaque bytes it routes by recipient. Any
