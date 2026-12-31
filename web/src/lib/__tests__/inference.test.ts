@@ -61,8 +61,7 @@ describe('validateEndpoint', () => {
     expect(validateEndpoint('http://127.0.0.1:11434/v1')).toBeNull()
   })
 
-  // Mirrors validate_inference_endpoint in crates/node/src/config.rs: batch
-  // services retain inputs and outputs server-side.
+  // Batch services retain inputs and outputs server-side.
   it('rejects a batch path', () => {
     expect(validateEndpoint('https://api.example/v1/batches')).toMatch(/batch/i)
     expect(validateEndpoint('https://api.example/v1/batch')).toMatch(/batch/i)

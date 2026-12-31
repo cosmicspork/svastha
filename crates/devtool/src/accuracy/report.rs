@@ -36,16 +36,13 @@ pub struct Gate {
 pub struct Report {
     pub runs: Vec<Run>,
     pub gates: Vec<Gate>,
-    /// Readers that could not be run, and why. Kept in the report so a JSON
-    /// consumer sees the difference between "scored zero" and "never ran".
-    pub skipped: Vec<String>,
 }
 
 /// The cross-row gate for one reader, over **every** fixture including the
 /// hand-style ones.
 ///
-/// Handwriting is deliberately in scope here even though neither reader claims
-/// to support it, because the claim the readers actually make is that a
+/// Handwriting is deliberately in scope here even though the reader does not
+/// claim to support it, because the claim it actually makes is that a
 /// handwritten page "answers couldn't read this page rather than guessing". A
 /// reader that instead emits a confident mis-pairing off a page it cannot read
 /// has broken that promise, and the gate is the place that shows up.
@@ -171,7 +168,7 @@ fn is_handwriting(fixture: &str) -> bool {
 }
 
 /// The handwriting line is **not** a pass/fail. Whether to support handwriting
-/// at all is the owner's call (neither reader supports it today); this only
+/// at all is the owner's call (the reader does not support it today); this only
 /// puts numbers under that decision instead of leaving it to intuition.
 fn handwriting_note(runs: &[Run]) -> Gate {
     let hand: Vec<&Run> = runs.iter().filter(|r| is_handwriting(&r.fixture)).collect();
@@ -207,7 +204,7 @@ fn handwriting_note(runs: &[Run]) -> Gate {
 }
 
 impl Report {
-    pub fn new(runs: Vec<Run>, skipped: Vec<String>, fixture_names: &[String]) -> Self {
+    pub fn new(runs: Vec<Run>, fixture_names: &[String]) -> Self {
         let gates = vec![
             cross_row_gate(
                 "browser default-on gate",
@@ -215,19 +212,9 @@ impl Report {
                 &runs,
                 fixture_names,
             ),
-            cross_row_gate(
-                "node unattended / bulk-read gate",
-                Reader::Ocrs,
-                &runs,
-                fixture_names,
-            ),
             handwriting_note(&runs),
         ];
-        Self {
-            runs,
-            gates,
-            skipped,
-        }
+        Self { runs, gates }
     }
 
     /// The human-readable report.
@@ -263,13 +250,6 @@ impl Report {
             ));
             if !s.missed.is_empty() {
                 out.push_str(&format!("{:>21}missed: {}\n", "", s.missed.join(", ")));
-            }
-        }
-
-        if !self.skipped.is_empty() {
-            out.push_str("\nnot run:\n");
-            for s in &self.skipped {
-                out.push_str(&format!("  - {s}\n"));
             }
         }
 
@@ -359,7 +339,6 @@ mod tests {
     fn a_clean_sweep_passes_its_gate() {
         let report = Report::new(
             vec![run("cmp-panel", Reader::Tesseract, 0)],
-            vec![],
             &["cmp-panel".to_string()],
         );
         let gate = &report.gates[0];
@@ -376,7 +355,6 @@ mod tests {
                 run("cmp-panel", Reader::Tesseract, 0),
                 run("tight-rows-panel", Reader::Tesseract, 2),
             ],
-            vec![],
             &["cmp-panel".to_string(), "tight-rows-panel".to_string()],
         );
         let rendered = report.render();
@@ -392,40 +370,29 @@ mod tests {
     #[test]
     fn a_reader_that_never_ran_is_not_a_pass() {
         let report = Report::new(
-            vec![run("cmp-panel", Reader::Tesseract, 0)],
-            vec![],
+            vec![run("cmp-panel", Reader::Vision, 0)],
             &["cmp-panel".to_string()],
         );
-        let node_gate = report
-            .gates
-            .iter()
-            .find(|g| g.name.contains("node unattended"))
-            .expect("node gate");
-        assert_eq!(node_gate.passed, None);
+        assert_eq!(report.gates[0].passed, None);
         assert!(!report.all_gates_pass());
         assert!(report.render().contains("INCONCLUSIVE"));
     }
 
     /// The trap this harness would otherwise walk into, and did on its first
-    /// real run: the node's reader transcribed a lab panel column-major, so no
-    /// finding could ever verify, so it proposed nothing — and "zero cross-row"
+    /// real run: a reader (since retired) transcribed a lab panel column-major,
+    /// so no finding could ever verify, so it proposed nothing — and "zero cross-row"
     /// was true of a reader that had said nothing at all. Silence must not
     /// clear a safety gate.
     #[test]
     fn a_reader_that_proposed_nothing_does_not_clear_the_gate() {
         let report = Report::new(
             vec![
-                run("tight-rows-panel", Reader::Ocrs, 0),
-                silent("cmp-panel", Reader::Ocrs),
+                run("tight-rows-panel", Reader::Tesseract, 0),
+                silent("cmp-panel", Reader::Tesseract),
             ],
-            vec![],
             &["cmp-panel".to_string(), "tight-rows-panel".to_string()],
         );
-        let gate = report
-            .gates
-            .iter()
-            .find(|g| g.name.contains("node unattended"))
-            .expect("node gate");
+        let gate = &report.gates[0];
         assert_eq!(gate.passed, None, "silence is not a pass");
         assert!(gate.detail.contains("cmp-panel"), "got: {}", gate.detail);
         assert!(!report.all_gates_pass());
@@ -435,7 +402,6 @@ mod tests {
     fn a_partial_fixture_run_cannot_clear_a_ship_gate() {
         let report = Report::new(
             vec![run("cmp-panel", Reader::Tesseract, 0)],
-            vec![],
             &["cmp-panel".to_string(), "tight-rows-panel".to_string()],
         );
         let gate = &report.gates[0];
@@ -457,7 +423,6 @@ mod tests {
                 run("cmp-panel", Reader::Tesseract, 0),
                 silent("handwritten-vitals", Reader::Tesseract),
             ],
-            vec![],
             &["cmp-panel".to_string(), "handwritten-vitals".to_string()],
         );
         let gate = &report.gates[0];
@@ -472,10 +437,7 @@ mod tests {
             vec![
                 run("cmp-panel", Reader::Tesseract, 0),
                 run("handwritten-vitals", Reader::Tesseract, 0),
-                run("cmp-panel", Reader::Ocrs, 0),
-                run("handwritten-vitals", Reader::Ocrs, 0),
             ],
-            vec![],
             &["cmp-panel".to_string(), "handwritten-vitals".to_string()],
         );
         let hand = report
@@ -494,17 +456,12 @@ mod tests {
     fn a_cross_row_on_a_handwritten_page_still_fails_the_gate() {
         let report = Report::new(
             vec![
-                run("cmp-panel", Reader::Ocrs, 0),
-                run("handwritten-meds", Reader::Ocrs, 1),
+                run("cmp-panel", Reader::Tesseract, 0),
+                run("handwritten-meds", Reader::Tesseract, 1),
             ],
-            vec![],
             &["cmp-panel".to_string(), "handwritten-meds".to_string()],
         );
-        let gate = report
-            .gates
-            .iter()
-            .find(|g| g.name.contains("node unattended"))
-            .expect("node gate");
+        let gate = &report.gates[0];
         assert_eq!(gate.passed, Some(false));
         assert!(gate.detail.contains("handwritten-meds"));
     }

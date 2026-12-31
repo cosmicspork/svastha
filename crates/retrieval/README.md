@@ -1,8 +1,8 @@
 # svastha-retrieval
 
 Lexical ranking, context rendering, and citation grounding for cited Q&A over a
-Svastha vault. Compiles to native and WASM, so the processing node and the PWA
-run the same ranker and — more importantly — the same **citation contract**.
+Svastha vault. Compiles to native and WASM, so every client runs the
+same ranker and — more importantly — the same **citation contract**.
 
 Matching is over unicode alphanumeric words, lowercased, with CJK runs segmented
 into character bigrams because those scripts do not space their words. A term
