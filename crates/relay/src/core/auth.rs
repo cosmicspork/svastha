@@ -8,10 +8,10 @@
 use std::future::Future;
 
 use bytes::Bytes;
-use http::{request::Parts, HeaderMap, Method, StatusCode};
+use http::{header, request::Parts, HeaderMap, Method, StatusCode};
 use svastha_core::relay::{verify_request, AuthRequest};
 
-use super::{BodyError, Relay};
+use super::{pokes::SOCKET_PROTOCOL, BodyError, Relay};
 
 /// Maximum accepted request-body size (16 MiB). A blob larger than this is
 /// rejected before signature verification.
@@ -34,6 +34,56 @@ impl Owner {
     }
 }
 
+/// What a signed request presents: who it is from, when, and the signature.
+struct Credentials {
+    public_key: [u8; 32],
+    timestamp: u64,
+    signature: [u8; 64],
+}
+
+impl Credentials {
+    fn from_headers(headers: &HeaderMap) -> Option<Self> {
+        let get = |name| headers.get(name).and_then(|v| v.to_str().ok());
+        Self::parse(
+            get("svastha-public-key")?,
+            get("svastha-timestamp")?,
+            get("svastha-signature")?,
+        )
+    }
+
+    /// The same three values from a WebSocket handshake, where a browser lets a
+    /// page set no header but the subprotocol list. The client offers
+    /// [`SOCKET_PROTOCOL`], which the host selects, and
+    /// `svastha-auth.<public key>.<timestamp>.<signature>`, which it must never
+    /// echo. Not in the URL, because URLs end up in access logs.
+    fn from_subprotocols(headers: &HeaderMap) -> Option<Self> {
+        let offered: Vec<&str> = headers
+            .get_all(header::SEC_WEBSOCKET_PROTOCOL)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .flat_map(|v| v.split(','))
+            .map(str::trim)
+            .collect();
+        if !offered.contains(&SOCKET_PROTOCOL) {
+            return None;
+        }
+        let mut auth = offered
+            .iter()
+            .filter_map(|p| p.strip_prefix("svastha-auth."));
+        let mut parts = auth.next()?.split('.');
+        let credentials = Self::parse(parts.next()?, parts.next()?, parts.next()?)?;
+        (parts.next().is_none() && auth.next().is_none()).then_some(credentials)
+    }
+
+    fn parse(public_key: &str, timestamp: &str, signature: &str) -> Option<Self> {
+        Some(Self {
+            public_key: hex::decode(public_key).ok()?.try_into().ok()?,
+            timestamp: timestamp.parse().ok()?,
+            signature: hex::decode(signature).ok()?.try_into().ok()?,
+        })
+    }
+}
+
 /// Verify the signed-request headers against the actual request, and return its
 /// [`Owner`] and body. The body is read only once the headers have passed the
 /// checks that do not need it.
@@ -42,14 +92,30 @@ pub(super) async fn authenticate(
     parts: &Parts,
     body: impl Future<Output = Result<Bytes, BodyError>>,
 ) -> Result<(Owner, Bytes), StatusCode> {
-    let public_key = hex_header::<32>(&parts.headers, "svastha-public-key")?;
-    let signature = hex_header::<64>(&parts.headers, "svastha-signature")?;
-    let timestamp: u64 = parts
-        .headers
-        .get("svastha-timestamp")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.parse().ok())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let credentials = Credentials::from_headers(&parts.headers);
+    verify(relay, parts, body, credentials).await
+}
+
+/// [`authenticate`] for a WebSocket handshake. It signs the same descriptor, a
+/// `GET` of this path with an empty body, and presents it as a subprotocol.
+pub(super) async fn authenticate_socket(relay: &Relay, parts: &Parts) -> Result<Owner, StatusCode> {
+    let credentials = Credentials::from_subprotocols(&parts.headers);
+    let body = async { Ok(Bytes::new()) };
+    let (owner, _) = verify(relay, parts, body, credentials).await?;
+    Ok(owner)
+}
+
+async fn verify(
+    relay: &Relay,
+    parts: &Parts,
+    body: impl Future<Output = Result<Bytes, BodyError>>,
+    credentials: Option<Credentials>,
+) -> Result<(Owner, Bytes), StatusCode> {
+    let Credentials {
+        public_key,
+        timestamp,
+        signature,
+    } = credentials.ok_or(StatusCode::UNAUTHORIZED)?;
 
     // Replay window: the signed timestamp must be close to the relay's clock.
     if (relay.now)().abs_diff(timestamp) > relay.max_skew_secs {
@@ -102,14 +168,4 @@ pub(super) async fn authenticate(
     }
 
     Ok((Owner(public_key), bytes))
-}
-
-/// Decode a fixed-length hex header, or `401` if it is missing or malformed.
-fn hex_header<const N: usize>(headers: &HeaderMap, name: &str) -> Result<[u8; N], StatusCode> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| hex::decode(s).ok())
-        .and_then(|bytes| bytes.try_into().ok())
-        .ok_or(StatusCode::UNAUTHORIZED)
 }

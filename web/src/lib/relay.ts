@@ -6,6 +6,7 @@
 import type { WasmIdentity } from './svastha'
 import { contract_version } from './svastha'
 import { toHex } from './hex'
+import { SOCKET_PROTOCOL } from './events-stream'
 import { pageFromResponse, type BlobBodyPage } from './blob-batch'
 
 /** Strip a trailing slash so `${url}/v0/...` never double-slashes. */
@@ -318,6 +319,18 @@ export class RelayClient {
     return this.fetch('GET', '/v0/events', undefined, undefined, signal)
   }
 
+  /** The same channel as a WebSocket, for a relay that answers
+   * {@link openEventStream} with `426`. A browser lets a page set no header on a
+   * handshake but the subprotocol list, so the signature travels there. */
+  openEventSocket(): WebSocket {
+    const path = '/v0/events'
+    const { publicKey, timestamp, signature } = this.sign('GET', path, new Uint8Array())
+    return new WebSocket(this.baseUrl.replace(/^http/, 'ws') + path, [
+      SOCKET_PROTOCOL,
+      `svastha-auth.${publicKey}.${timestamp}.${signature}`,
+    ])
+  }
+
   // --- push: Web Push subscription registration (optional relay behavior —
   // see `spec/README.md`'s "Web Push") ---
 
@@ -358,6 +371,15 @@ export class RelayClient {
     return 'ok'
   }
 
+  private sign(method: string, path: string, body: Uint8Array) {
+    const timestamp = Math.floor(Date.now() / 1000)
+    return {
+      publicKey: this.identity.ed25519_public_hex,
+      timestamp: String(timestamp),
+      signature: toHex(this.identity.sign_request(method, path, body, BigInt(timestamp))),
+    }
+  }
+
   private fetch(
     method: string,
     path: string,
@@ -366,14 +388,13 @@ export class RelayClient {
     signal?: AbortSignal,
   ): Promise<Response> {
     const payload = body ?? new Uint8Array()
-    const timestamp = Math.floor(Date.now() / 1000)
-    const signature = this.identity.sign_request(method, path, payload, BigInt(timestamp))
+    const { publicKey, timestamp, signature } = this.sign(method, path, payload)
     const init: RequestInit = {
       method,
       headers: {
-        'svastha-public-key': this.identity.ed25519_public_hex,
-        'svastha-timestamp': String(timestamp),
-        'svastha-signature': toHex(signature),
+        'svastha-public-key': publicKey,
+        'svastha-timestamp': timestamp,
+        'svastha-signature': signature,
         ...extraHeaders,
       },
       signal,

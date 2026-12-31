@@ -30,7 +30,7 @@ use percent_encoding::percent_decode_str;
 use grants::GrantStore;
 use mailbox::MailboxStore;
 use nonce::NonceStore;
-use pokes::PokeBus;
+use pokes::{PokeBus, PokeTransport};
 use push::Push;
 use share::ShareStore;
 use store::BlobStore;
@@ -47,9 +47,9 @@ pub struct BodyError;
 pub enum Outcome {
     /// Send this.
     Respond(Response),
-    /// Hold open an event stream of pokes for this authenticated identity.
-    /// Subscribe before sending the response head, so that a poke racing the
-    /// handshake is delivered.
+    /// Hold open a channel of pokes for this authenticated identity, over the
+    /// host's [`PokeTransport`]. Subscribe before sending the response head, so
+    /// that a poke racing the handshake is delivered.
     Events([u8; 32]),
 }
 
@@ -66,6 +66,8 @@ pub struct Relay {
     /// Push-channel fan-out: payload-free pokes to an identity's open event
     /// streams. Lossy by design (see [`pokes`]).
     pub pokes: Arc<dyn PokeBus>,
+    /// Whether those streams are server-sent events or WebSockets here.
+    pub poke_transport: PokeTransport,
     /// Web Push, the second leg of the poke bus, reaching a phone whose app is
     /// closed. `None` when the operator supplied no VAPID key: push is optional,
     /// and its absence leaves every other endpoint untouched (the `/v0/push*`
@@ -145,9 +147,18 @@ impl Relay {
             return resp.map(Outcome::Respond);
         }
 
+        let sockets = self.poke_transport == PokeTransport::WebSocket;
+        if matches!(route, Route::Events) && sockets && is_socket_handshake(parts) {
+            let owner = auth::authenticate_socket(self, parts).await?;
+            return Ok(Outcome::Events(*owner.key()));
+        }
+
         let (owner, body) = auth::authenticate(self, parts, body).await?;
         if let Route::Events = route {
-            return Ok(Outcome::Events(*owner.key()));
+            return Ok(match self.poke_transport {
+                PokeTransport::EventStream => Outcome::Events(*owner.key()),
+                PokeTransport::WebSocket => Outcome::Respond(upgrade_required()),
+            });
         }
         // Decoded only now, so a malformed path from a stranger is a `401` like
         // everything else they send.
@@ -308,6 +319,22 @@ fn decode(key: &str, segment: &str) -> Result<String, String> {
         .map_err(|_| format!("Invalid URL: Invalid UTF-8 in `{key}`"))
 }
 
+fn is_socket_handshake(parts: &Parts) -> bool {
+    parts.method == Method::GET
+        && parts
+            .headers
+            .get(header::UPGRADE)
+            .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
+}
+
+/// Tell a client that asked for an event stream to open a WebSocket instead.
+fn upgrade_required() -> Response {
+    let mut resp = routes::empty(StatusCode::UPGRADE_REQUIRED);
+    resp.headers_mut()
+        .insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    resp
+}
+
 /// Refuse a method the path does not answer, naming the ones it does.
 fn wrong_method(route: &Route, status: StatusCode) -> Response {
     let allow: Vec<&str> = route
@@ -433,6 +460,102 @@ mod tests {
         }
     }
 
+    const NOW: u64 = 1_800_000_000;
+
+    /// What `GET /v0/events` presents, signed by `seed` at `timestamp`.
+    fn events_auth(method: &str, timestamp: u64) -> [String; 3] {
+        use svastha_core::{keys::Identity, relay as wire};
+        let id = Identity::from_seed(b"alice");
+        let auth = wire::AuthRequest::new(method, "/v0/events", b"", timestamp);
+        [
+            hex::encode(id.verifying_key().to_bytes()),
+            timestamp.to_string(),
+            hex::encode(wire::sign_request(&id, &auth)),
+        ]
+    }
+
+    async fn events(transport: PokeTransport, headers: &[(&str, &str)]) -> Outcome {
+        let relay = Relay {
+            poke_transport: transport,
+            ..test_relay()
+        };
+        let mut request = http::Request::builder().uri("/v0/events");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let (parts, ()) = request.body(()).unwrap().into_parts();
+        relay.handle(&parts, async { Ok(Bytes::new()) }).await
+    }
+
+    fn status(outcome: Outcome) -> Option<StatusCode> {
+        match outcome {
+            Outcome::Respond(resp) => Some(resp.status()),
+            Outcome::Events(_) => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_socket_host_opens_a_signed_handshake() {
+        let [key, at, sig] = events_auth("GET", NOW);
+        let offer = format!("svastha.v0, svastha-auth.{key}.{at}.{sig}");
+        let headers = [("upgrade", "WebSocket"), ("sec-websocket-protocol", &offer)];
+        match events(PokeTransport::WebSocket, &headers).await {
+            Outcome::Events(identity) => assert_eq!(hex::encode(identity), key),
+            Outcome::Respond(resp) => panic!("refused with {}", resp.status()),
+        }
+        // The other transport does not take the credentials this way.
+        let refused = status(events(PokeTransport::EventStream, &headers).await);
+        assert_eq!(refused, Some(StatusCode::UNAUTHORIZED));
+    }
+
+    #[tokio::test]
+    async fn a_socket_host_refuses_every_other_handshake() {
+        let [key, at, sig] = events_auth("GET", NOW);
+        let [_, old, old_sig] = events_auth("GET", NOW - 301);
+        let [_, _, put_sig] = events_auth("PUT", NOW);
+        let good = format!("svastha-auth.{key}.{at}.{sig}");
+        let stranger = "11".repeat(32);
+        for offer in [
+            String::new(),
+            "svastha.v0".into(),
+            // Without the protocol there is nothing for the host to select.
+            good.clone(),
+            format!("svastha.v0, {good}.extra"),
+            format!("svastha.v0, {good}, {good}"),
+            format!("svastha.v0, svastha-auth.{key}.{at}"),
+            format!("svastha.v0, svastha-auth.{stranger}.{at}.{sig}"),
+            format!("svastha.v0, svastha-auth.{key}.{}.{sig}", NOW + 1),
+            format!("svastha.v0, svastha-auth.{key}.{old}.{old_sig}"),
+            format!("svastha.v0, svastha-auth.{key}.{at}.{put_sig}"),
+        ] {
+            let headers = [
+                ("upgrade", "websocket"),
+                ("sec-websocket-protocol", offer.as_str()),
+            ];
+            let refused = status(events(PokeTransport::WebSocket, &headers).await);
+            assert_eq!(refused, Some(StatusCode::UNAUTHORIZED), "{offer:?}");
+        }
+    }
+
+    /// How a client learns which transport to use, and only once it has signed.
+    #[tokio::test]
+    async fn a_socket_host_sends_an_event_stream_client_to_the_socket() {
+        let [key, at, sig] = events_auth("GET", NOW);
+        let headers = [
+            ("svastha-public-key", key.as_str()),
+            ("svastha-timestamp", &at),
+            ("svastha-signature", &sig),
+        ];
+        let Outcome::Respond(resp) = events(PokeTransport::WebSocket, &headers).await else {
+            panic!("opened a stream");
+        };
+        assert_eq!(resp.status(), StatusCode::UPGRADE_REQUIRED);
+        assert_eq!(resp.headers()[header::UPGRADE], "websocket");
+
+        let unsigned = status(events(PokeTransport::WebSocket, &[]).await);
+        assert_eq!(unsigned, Some(StatusCode::UNAUTHORIZED));
+    }
+
     #[test]
     fn a_path_matches_exactly_or_not_at_all() {
         for path in [
@@ -463,10 +586,11 @@ mod tests {
             shares: Arc::new(share::MemoryShareStore::new()),
             nonces: Arc::new(nonce::MemoryNonceStore::new()),
             pokes: Arc::new(pokes::PokeHub::new()),
+            poke_transport: PokeTransport::EventStream,
             push: None,
             max_skew_secs: 300,
             app_url: None,
-            now: || 1_800_000_000,
+            now: || NOW,
         }
     }
 }

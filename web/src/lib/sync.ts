@@ -45,6 +45,7 @@ export interface SealKey {
  * unit tests (the poll timer alone drives them, as before). */
 interface StreamClient {
   openEventStream(signal: AbortSignal): Promise<Response>
+  openEventSocket(): WebSocket
 }
 
 /** The optional etag-aware fetch surface (see `spec/README.md`, "Curation
@@ -880,8 +881,10 @@ function startEventStream(relay: BlobClient): void {
   if (typeof streamer.openEventStream !== 'function') return
   streamAbort = new AbortController()
   const openStream = streamer.openEventStream.bind(streamer) as StreamClient['openEventStream']
+  const openSocket = streamer.openEventSocket?.bind(streamer)
   void runEventStream({
     openStream,
+    openSocket,
     onPoke: (poke) => {
       if (poke === 'mailbox') void pullMailbox()
       else void pullAll('poke')

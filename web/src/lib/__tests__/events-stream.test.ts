@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { SseParser, runEventStream, type Poke } from '../events-stream'
+import { describe, expect, it, vi } from 'vitest'
+import { SseParser, readSocket, runEventStream, type Poke } from '../events-stream'
 
 describe('SseParser', () => {
   it('parses a single named poke terminated by a blank line', () => {
@@ -169,5 +169,147 @@ describe('runEventStream', () => {
     })
 
     expect(states).toEqual([true, false])
+  })
+})
+
+/** A browser socket that a test drives by hand. */
+class FakeSocket {
+  onopen: (() => void) | null = null
+  onmessage: ((message: { data: unknown }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+  sent: string[] = []
+  closed = false
+  send(text: string) {
+    this.sent.push(text)
+  }
+  close() {
+    this.closed = true
+  }
+}
+const asSocket = (fake: FakeSocket) => fake as unknown as WebSocket
+
+describe('readSocket', () => {
+  it('turns each message into a poke and ignores the ones it does not know', async () => {
+    const socket = new FakeSocket()
+    const pokes: Poke[] = []
+    const read = readSocket(asSocket(socket), {
+      onPoke: (p) => pokes.push(p),
+      signal: new AbortController().signal,
+    })
+    socket.onopen?.()
+    for (const data of ['blobs', 'pong', 'later-kind', new Blob(), 'mailbox', 'sync']) {
+      socket.onmessage?.({ data })
+    }
+    socket.onclose?.()
+    expect(await read).toBe(true)
+    expect(pokes).toEqual(['blobs', 'mailbox', 'sync'])
+  })
+
+  it('reports a handshake that was refused', async () => {
+    const socket = new FakeSocket()
+    const states: boolean[] = []
+    const read = readSocket(asSocket(socket), {
+      onPoke: () => {},
+      onConnected: (c) => states.push(c),
+      signal: new AbortController().signal,
+    })
+    socket.onerror?.()
+    expect(await read).toBe(false)
+    expect(states).toEqual([])
+  })
+
+  it('closes when the vault locks, before or after it opens', async () => {
+    for (const lockedFirst of [true, false]) {
+      const socket = new FakeSocket()
+      const controller = new AbortController()
+      if (lockedFirst) controller.abort()
+      const read = readSocket(asSocket(socket), { onPoke: () => {}, signal: controller.signal })
+      if (!lockedFirst) {
+        socket.onopen?.()
+        controller.abort()
+      }
+      await read
+      expect(socket.closed).toBe(true)
+    }
+  })
+
+  it('gives up on a connection that stopped answering', async () => {
+    vi.useFakeTimers()
+    try {
+      const socket = new FakeSocket()
+      let open = true
+      const read = readSocket(
+        asSocket(socket),
+        { onPoke: () => {}, signal: new AbortController().signal },
+        1000,
+      ).then(() => (open = false))
+      socket.onopen?.()
+      await vi.advanceTimersByTimeAsync(1000)
+      socket.onmessage?.({ data: 'pong' })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(socket.sent).toEqual(['ping', 'ping'])
+      expect(open).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(1000)
+      await read
+      expect(socket.closed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('runEventStream on a relay that only offers sockets', () => {
+  /** Run against scripted sockets, each opened or refused in turn, and record
+   * the order of attempts. */
+  async function run(sockets: ('opens' | 'refused')[]) {
+    const controller = new AbortController()
+    const log: string[] = []
+    await runEventStream({
+      openStream: async () => {
+        log.push('stream')
+        return streamOf([], false, 426)
+      },
+      openSocket: () => {
+        const next = sockets.shift()
+        log.push(`socket ${next}`)
+        const socket = new FakeSocket()
+        queueMicrotask(() => {
+          if (next === 'opens') socket.onopen?.()
+          socket.onclose?.()
+        })
+        return asSocket(socket)
+      },
+      onPoke: () => {},
+      signal: controller.signal,
+      backoffMs: [10, 20, 30],
+      sleep: async (ms) => {
+        log.push(`wait ${ms}`)
+        if (sockets.length === 0) controller.abort()
+      },
+    })
+    return log
+  }
+
+  it('moves to a socket at once and stays there while it works', async () => {
+    expect(await run(['opens', 'opens'])).toEqual([
+      'stream',
+      'socket opens',
+      'wait 10',
+      'socket opens',
+      'wait 10',
+    ])
+  })
+
+  it('asks again after a refused socket, waiting longer each time', async () => {
+    expect(await run(['refused', 'refused'])).toEqual([
+      'stream',
+      'socket refused',
+      'wait 10',
+      'stream',
+      'socket refused',
+      'wait 20',
+    ])
   })
 })
