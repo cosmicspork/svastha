@@ -1,4 +1,4 @@
-import { test, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { PASSPHRASE } from './helpers'
@@ -13,7 +13,8 @@ import {
 } from './sweep/manifest'
 import { waitUntilSettled } from './sweep/settle'
 import { mergeManifest, variantKey, writeReport, type StateRecord } from './sweep/report'
-import { seedVault } from './sweep/seed'
+import { seedEmpty, seedVault } from './sweep/seed'
+import { needsVault, staged, unexpected } from './sweep/stage'
 
 // On-demand sweep of every screen, not a CI test: `just sweep` (see
 // e2e/sweep/run.ts for the flags). Builds one synthetic vault, then shoots each
@@ -36,8 +37,18 @@ interface Bucket {
   failedRequests: Set<string>
 }
 
-/** Route a page's errors into whichever state is being shot right now. */
-function listen(page: Page, current: () => Bucket | null): void {
+/** The state being shot right now, and the page it is shot on. The vault page
+ * keeps syncing while an empty or cold page is shot, and what it does then says
+ * nothing about their screen. */
+interface Shooting {
+  bucket: Bucket | null
+  page: Page | null
+}
+
+/** Route a page's errors into the state being shot, while it is shot on that page. */
+function listen(page: Page, shooting: Shooting): void {
+  const current = () => (shooting.page === page ? shooting.bucket : null)
+  const answered = new WeakSet<Request>()
   page.on('console', (m) => {
     // The 4xx/5xx behind "Failed to load resource" is in failedRequests already.
     if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) {
@@ -49,9 +60,13 @@ function listen(page: Page, current: () => Bucket | null): void {
     // The poke stream is long-lived by design, so its abort on a reload or
     // navigation is not a failure of the screen.
     if (new URL(r.url()).pathname === '/v0/events') return
+    // Chromium reports an answer whose body the app never read as aborted. The
+    // status has been judged below; only a request with no answer failed.
+    if (answered.has(r) && r.failure()?.errorText === 'net::ERR_ABORTED') return
     current()?.failedRequests.add(`${r.method()} ${r.url()} (${r.failure()?.errorText ?? 'failed'})`)
   })
   page.on('response', (r) => {
+    answered.add(r.request())
     if (r.status() >= 400) current()?.failedRequests.add(`${r.status()} ${r.request().method()} ${r.url()}`)
   })
 }
@@ -67,13 +82,17 @@ async function resetVault(page: Page): Promise<void> {
   for (let i = 0; i < 3 && (await page.locator('[role="dialog"], [data-testid="fab"][aria-expanded="true"]').count()); i++) {
     await page.keyboard.press('Escape')
   }
+  // Closing a sheet hands focus back to the button that opened it, and its
+  // focus ring would show in every later shot.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 }
 
 /** Hash-navigate so the screen mounts fresh: assigning the hash it is already
  * on fires no hashchange, and would leave the last shot's act (an open past
- * group, a filled search) in place. */
+ * group, a filled search) in place. Search keeps its text in the hash's query,
+ * which is the same screen to the router. */
 async function goHash(page: Page, hash: string): Promise<void> {
-  if ((await page.evaluate(() => window.location.hash)) === hash) {
+  if ((await page.evaluate(() => window.location.hash.split('?')[0])) === hash) {
     await page.evaluate(() => (window.location.hash = '#/settings/about'))
     await page.getByTestId('about-app-version').waitFor()
   }
@@ -82,13 +101,13 @@ async function goHash(page: Page, hash: string): Promise<void> {
 
 async function shootOnce(
   browser: Browser,
-  vault: Page | null,
+  open: Page | null,
   state: SweepState,
   vars: Record<string, string>,
   size: Size,
   scheme: Scheme,
   file: string,
-  bucket: { current: Bucket | null },
+  shooting: Shooting,
 ): Promise<number> {
   const viewport = SIZES[size]
   const label = `${state.id} (${size}, ${scheme})`
@@ -98,16 +117,18 @@ async function shootOnce(
   if (state.context === 'cold') {
     cold = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor: 2 })
     page = await cold.newPage()
-    listen(page, () => bucket.current)
-    await page.goto(`/${hash}`)
+    shooting.page = page
+    listen(page, shooting)
   } else {
-    page = vault!
+    page = open!
+    shooting.page = page
     await page.setViewportSize(viewport)
     await page.emulateMedia({ colorScheme: scheme })
     await resetVault(page)
-    await goHash(page, hash)
   }
-  try {
+  const shoot = async (): Promise<number> => {
+    if (cold) await page.goto(`/${hash}`)
+    else await goHash(page, hash)
     const started = Date.now()
     await waitUntilSettled(page, label)
     if (state.act) {
@@ -126,6 +147,9 @@ async function shootOnce(
     }
     await page.screenshot({ path: join(OUT, file), animations: 'disabled' })
     return Date.now() - started
+  }
+  try {
+    return await staged(async () => state.arrange?.(page, { vars }), shoot)
   } finally {
     await cold?.close()
   }
@@ -139,19 +163,29 @@ test('sweep every screen', async ({ browser, baseURL }) => {
   if (!narrowed) rmSync(OUT, { recursive: true, force: true })
   mkdirSync(OUT, { recursive: true })
 
-  const bucket: { current: Bucket | null } = { current: null }
+  const shooting: Shooting = { bucket: null, page: null }
   let vault: Page | null = null
   let vars: Record<string, string> = {}
-  // Cold states without vault vars (onboarding, the file-open entry) need no
-  // vault, so a run narrowed to them skips the slow seeding.
-  const needsVault = states.some((s) => s.context !== 'cold' || /\{\w+\}/.test(s.route))
-  if (needsVault) {
+  // Empty states, and cold ones without vault vars (onboarding, the file-open
+  // entry), need no vault, so a run narrowed to them skips the slow seeding.
+  if (needsVault(states)) {
     const ctx = await browser.newContext({ baseURL, viewport: SIZES.desktop, deviceScaleFactor: 2 })
     vault = await ctx.newPage()
     const t0 = Date.now()
     vars = await seedVault(vault, browser)
     console.log(`seeded the vault in ${Math.round((Date.now() - t0) / 1000)}s`)
-    listen(vault, () => bucket.current)
+    listen(vault, shooting)
+  }
+
+  // Onboarded once, when the first state that wants it comes up.
+  let empty: Page | null = null
+  const openEmpty = async (): Promise<Page> => {
+    if (empty) return empty
+    const ctx = await browser.newContext({ baseURL, viewport: SIZES.desktop, deviceScaleFactor: 2 })
+    const page = await ctx.newPage()
+    await seedEmpty(page)
+    listen(page, shooting)
+    return (empty = page)
   }
 
   const records: StateRecord[] = []
@@ -170,14 +204,15 @@ test('sweep every screen', async ({ browser, baseURL }) => {
       failures: [],
       sweptAt: new Date().toISOString(),
     }
-    bucket.current = b
+    const open = state.context === 'empty' ? await openEmpty() : vault
+    shooting.bucket = b
     for (const size of sizes.filter((s) => !state.sizes || state.sizes.includes(s))) {
       for (const scheme of schemes) {
         const file = `${state.id}-${size}-${scheme}.png`
         // One retry: under load a page can miss its settle window once.
         for (let attempt = 1; attempt <= 2; attempt++) {
           try {
-            const ms = await shootOnce(browser, vault, state, vars, size, scheme, file, bucket)
+            const ms = await shootOnce(browser, open, state, vars, size, scheme, file, shooting)
             record.shots[variantKey(size, scheme)] = { file, ms }
             break
           } catch (e) {
@@ -189,10 +224,10 @@ test('sweep every screen', async ({ browser, baseURL }) => {
         console.log(`${file}${flag}`)
       }
     }
-    bucket.current = null
-    record.consoleErrors = [...b.consoleErrors]
+    shooting.bucket = null
+    record.consoleErrors = unexpected(b.consoleErrors, state.expected)
     record.pageErrors = [...b.pageErrors]
-    record.failedRequests = [...b.failedRequests]
+    record.failedRequests = unexpected(b.failedRequests, state.expected)
     records.push(record)
   }
 
