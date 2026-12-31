@@ -25,8 +25,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const WEB = join(HERE, '..', '..')
 const OUT = join(WEB, '..', 'fixtures', 'ocr')
 
-/** A4 at 150 dpi — a realistic scan resolution, and comfortably inside the
- * node's per-page pixel budget (`crates/node/src/transcribe.rs`). */
+/** A4 at 150 dpi — a realistic scan resolution. */
 const PAGE_WIDTH = 1240
 const PAGE_HEIGHT = 1754
 

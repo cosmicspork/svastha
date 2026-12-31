@@ -106,8 +106,8 @@ struct Finding {
 /// The `Option` is load-bearing for the same reason. A plain `#[serde(default)]
 /// Vec` cannot tell a *missing* `findings` key from an explicit empty one, so
 /// `{}` — or any well-formed object of the wrong shape — deserializes to an
-/// empty list and reads as "the model looked and found nothing", which the node
-/// records terminally. Absence has to survive the parse. An explicit
+/// empty list and reads as "the model looked and found nothing", which a
+/// caller may record terminally. Absence has to survive the parse. An explicit
 /// `"findings": null` lands here as absence too: it is not the empty list the
 /// schema asks for, and the safe reading of an ambiguity is the retryable one.
 #[derive(Debug, Default, Deserialize)]
@@ -137,8 +137,8 @@ pub struct Extraction {
 /// What one model answer amounted to.
 ///
 /// Three of these four produce no drafts, and a caller that records a per-page
-/// outcome has to tell them apart: the node's journal marks *empty* terminally,
-/// so collapsing them buries a readable page whenever the coding model has a bad
+/// outcome has to tell them apart: one that marks *empty* terminally
+/// would, by collapsing them, bury a readable page whenever the coding model has a bad
 /// day. Only [`Outcome::NothingOnThePage`] is a statement about the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1004,7 +1004,7 @@ mod tests {
 
     /// "I could not parse this answer" and "this page has nothing on it" are
     /// different conclusions, and a caller that records an outcome per page
-    /// (the node's journal marks *empty* terminally) must be able to tell them
+    /// (say, marking *empty* terminally) must be able to tell them
     /// apart. Before this they were the same value.
     #[test]
     fn an_unparseable_answer_is_not_a_page_with_nothing_on_it() {
@@ -1023,8 +1023,8 @@ mod tests {
     }
 
     /// Three different answers produce no drafts, and only one of them says
-    /// anything about the page. A caller that records a per-page outcome — the
-    /// node marks *empty* terminally — has to be able to tell them apart, so
+    /// anything about the page. A caller that records a per-page outcome
+    /// has to be able to tell them apart, so
     /// naming them is the extractor's job rather than something reconstructed
     /// from `drafts.is_empty()` at each call site.
     #[test]
@@ -1075,7 +1075,7 @@ mod tests {
     /// Only a literal `"findings": []` is the model reporting a blank page.
     /// A `#[serde(default)]` on the list made a *missing* key produce the same
     /// empty list as an explicit one, so an object shaped nothing like an answer
-    /// read as "this page has nothing on it" — which the node records
+    /// read as "this page has nothing on it" — which a caller may record
     /// terminally. Absence has to survive the parse to be distinguishable.
     #[test]
     fn an_answer_with_no_findings_key_is_unparseable_not_empty() {

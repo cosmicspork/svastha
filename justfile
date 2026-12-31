@@ -54,7 +54,7 @@ tauri-check:
     rustup target add aarch64-linux-android
     cargo clippy --target aarch64-linux-android -- -D warnings
 
-# --- rust workspace (core, relay, node) ---
+# --- rust workspace (core, relay) ---
 
 build:
     cargo build --workspace
@@ -112,9 +112,8 @@ import-derive *args:
     cargo run -p svastha-devtool -- import {{args}}
 
 # score the page readers against the fixture pages (dev-only, never CI). Needs
-# SVASTHA_DEVTOOL_ENDPOINT — and SVASTHA_NODE_OCR_MODELS_DIR for the node's
-# reader — and refuses with instructions without them. Results belong in the PR
-# that flips any reader default; see crates/devtool/README.md.
+# SVASTHA_DEVTOOL_ENDPOINT and refuses with instructions without it. Results
+# belong in the PR that flips any reader default; see crates/devtool/README.md.
 accuracy *args:
     cargo run -p svastha-devtool -- accuracy {{args}}
 
