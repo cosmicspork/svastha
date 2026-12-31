@@ -1,16 +1,15 @@
-// Node ↔ device parity for the exclusion rule itself.
+// TypeScript ↔ Rust parity for the exclusion rule itself.
 //
-// The device decides what an answer may read with `category.ts` (TypeScript);
-// the node decides the same thing with `svastha_retrieval::scope` (Rust). Two
-// implementations of one privacy promise is exactly the shape that drifts
-// silently: a new app-local code would be sensitive on the device and ordinary
-// on the node, and the only symptom would be a period log arriving at an
-// inference endpoint — nothing would fail, nothing would log.
+// The app decides what an answer may read with `category.ts` (TypeScript); a
+// native client decides the same thing with `svastha_retrieval::scope` (Rust).
+// Two implementations of one privacy promise is exactly the shape that drifts
+// silently: a new app-local code would be sensitive in one and ordinary in the
+// other, and the only symptom would be a period log arriving at an inference
+// endpoint — nothing would fail, nothing would log.
 //
 // So this file runs both against the same synthetic events and asserts they
 // exclude the identical set. The Rust side is reached through the real compiled
-// wasm (`answer_scope_exclusions`), which is the same code the node links, not a
-// second port of it.
+// wasm (`answer_scope_exclusions`), not a second port of it.
 //
 // The wasm package is a build artifact (`bun run wasm`, gitignored); both
 // `bun run check` and `bun run test` build it first, so the import below is
@@ -98,7 +97,7 @@ function deviceExclusions(optIns: Set<Category>): string[] {
   return VAULT.map((e) => e.event.id).filter((id) => !kept.has(id))
 }
 
-/** The ids the node leaves out, via the shared Rust rule compiled to wasm. */
+/** The ids Rust leaves out, via the shared Rust rule compiled to wasm. */
 function nodeExclusions(optIns: Set<Category>): string[] {
   return JSON.parse(
     answer_scope_exclusions(

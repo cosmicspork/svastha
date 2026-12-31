@@ -9,7 +9,7 @@
 //
 // It also runs the browser-specific layer the shared crate deliberately does not
 // own — `conceptKey` / `codingFor` / `resolveName` / `buildCandidates` — because
-// that layer is where the node and the browser actually drifted apart, and a
+// that layer is where two clients actually drifted apart once, and a
 // hand-written candidate would not exercise it at all.
 //
 // The wasm package is a build artifact (`bun run wasm`, gitignored); both
@@ -113,13 +113,10 @@ describe('rank_context across the wasm boundary', () => {
   })
 })
 
-// The line the model reads has to be identical on both clients. The node asserts
-// this same string in `crates/node/src/retrieval.rs`
-// (`an_allergy_renders_identically_on_the_node_and_in_the_browser`); if either
-// side moves, one of the two tests fails.
+// The exact line the model reads.
 const ALLERGY_LINE = 'allergy_intolerance 2024-01-01 Peanut'
 
-describe('the browser name chain, against the node', () => {
+describe('the browser name chain', () => {
   // An allergy is the case that drifted: it imports with `code: null` and its
   // substance in `value.coded`, so a resolver that only reads `event.code` puts
   // the bare kind in the name slot. This builds the candidate the way the app
@@ -136,7 +133,7 @@ describe('the browser name chain, against the node', () => {
     },
   } as unknown as StoredEvent
 
-  it('renders an allergy exactly as the node renders it', () => {
+  it('renders an allergy by its substance, not its bare kind', () => {
     const candidates = buildCandidates([allergy], new Map(), new Map(), new Map(), new Map())
     expect(candidates[0].name).toBe('Peanut')
 
