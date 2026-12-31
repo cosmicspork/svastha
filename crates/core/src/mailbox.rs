@@ -267,8 +267,8 @@ impl MailboxMessage {
 
 // --- body schemas ---
 //
-// The plaintext each `kind` seals. Kept in `core` so the node (native) and the
-// web client (WASM) share one definition, but deliberately minimal and
+// The plaintext each `kind` seals. Kept in `core` so every client
+// (native or WASM) shares one definition, but deliberately minimal and
 // additively extensible: optional fields use serde defaults and unknown fields
 // are ignored, so a newer sender can add fields without breaking an older
 // reader. None of this is signed or hashed by the envelope — the body is opaque
@@ -322,12 +322,14 @@ pub struct ProposalResultBody {
 
 /// A node-administration command (owner → node). Additive: a new command is a
 /// new variant; the `cmd` tag names it.
+///
+/// The processing node these addressed is retired and nothing sends them. They
+/// stay so that a message left in a mailbox still decodes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum AdminCommand {
     /// The endpoint the node runs **this sender's** inference against — their
-    /// pages and their questions, nobody else's (see
-    /// `crates/node/src/inference.rs`).
+    /// pages and their questions, nobody else's.
     SetInferenceEndpoint {
         endpoint: String,
         /// The credential that endpoint needs, if it needs one.
@@ -350,8 +352,7 @@ pub enum AdminCommand {
     /// Stop reading pages. Sync, answering, and enrolment continue; only the
     /// page-reading pass stands down. Persisted, so it survives a restart.
     PauseOcr,
-    /// Start reading pages. A node reads nothing until this is sent — see
-    /// `crates/node/README.md`, "Paused until you say otherwise".
+    /// Start reading pages. A node reads nothing until this is sent.
     ResumeOcr,
     /// Which opt-in categories the node's answers may draw from, for the
     /// sender's vault. `include` is the **whole** set the owner wants (the app
@@ -361,7 +362,7 @@ pub enum AdminCommand {
     /// Category names are carried as strings rather than a typed enum on
     /// purpose: a name a node's build does not know must reach the node and be
     /// answered `ok: false`, not fail to deserialize and leave the owner with no
-    /// reply at all. See `crates/node/src/answer_scope.rs`.
+    /// reply at all.
     SetAnswerScope {
         #[serde(default)]
         include: Vec<String>,
@@ -685,8 +686,7 @@ mod tests {
     #[test]
     fn an_unknown_command_parses_into_the_catch_all_so_it_can_be_answered() {
         // `set_answer_scope` carries category names as strings so an unknown one
-        // reaches the node and is answered `ok: false` (see the node's
-        // `answer_scope`), rather than failing here and leaving no reply.
+        // reaches the node and is answered `ok: false`, rather than failing here and leaving no reply.
         let scope = AdminCmdBody {
             command: AdminCommand::SetAnswerScope {
                 include: vec!["cycle".into(), "mind".into()],

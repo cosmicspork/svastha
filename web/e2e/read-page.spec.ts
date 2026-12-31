@@ -138,6 +138,32 @@ test("an answer that isn't findings is retryable, not a blank page", async ({ pa
   await page.getByTestId('viewer-read').click()
 
   await expect(page.getByTestId('read-notice-text')).toHaveText(
-    "Your endpoint's answer couldn't be read. Try again.",
+    "The model's reply couldn't be used, so this page wasn't checked for entries. Try again.",
+  )
+})
+
+test('an empty page and findings that do not match the page read differently', async ({ page }) => {
+  let content = JSON.stringify({ findings: [] })
+  await page.route('**/stub/v1/chat/completions', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ choices: [{ message: { content } }] }),
+    }),
+  )
+  await onboardViaUI(page)
+  await configureEndpoint(page)
+  await openCapturedPdf(page)
+
+  await page.getByTestId('viewer-read').click()
+  await expect(page.getByTestId('read-notice-text')).toHaveText(
+    'Nothing on this page looked like a record entry.',
+  )
+
+  // Cites a real line for something that line does not say.
+  content = CODED.replace('"Hello"', '"Sodium"').replace('Hello PDF', '139')
+  await page.getByTestId('viewer-read').click()
+  await expect(page.getByTestId('read-notice-text')).toHaveText(
+    "The model suggested entries for this page, but none passed the app's checks against it.",
   )
 })

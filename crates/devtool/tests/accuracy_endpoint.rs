@@ -2,7 +2,7 @@
 //!
 //! The unit tests in `accuracy::score` prove the scoring maths over canned
 //! answers. What they cannot show is that a transcript actually reaches a model
-//! in the shape the node sends, that the reply is parsed back out, and that the
+//! under the shipping prompts, that the reply is parsed back out, and that the
 //! score at the far end is computed over *that* — the seam where a harness
 //! quietly measuring nothing would hide.
 //!
@@ -171,8 +171,8 @@ fn a_cross_row_answer_is_dropped_when_verified_and_counted_when_not() {
 }
 
 /// An endpoint that answers with prose rather than the schema must surface as
-/// unparseable, not as a page with nothing on it — the distinction the node's
-/// journal treats as terminal-vs-retryable.
+/// unparseable, not as a page with nothing on it — only the second is a
+/// conclusion about the page.
 #[test]
 fn a_non_schema_reply_is_unparseable_rather_than_an_empty_page() {
     let (url, _requests) = mock_endpoint("I'm sorry, I can't help with medical documents.");

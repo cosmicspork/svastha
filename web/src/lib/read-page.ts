@@ -247,9 +247,7 @@ export async function readAndPropose(
 
   if (coded.unparseable) {
     throw new UnreadableAnswerError(
-      gaveUp
-        ? `Your endpoint's answer couldn't be read. ${GAVE_UP_TEXT}`
-        : "Your endpoint's answer couldn't be read. Try again.",
+      `The model's reply couldn't be used, so this page wasn't checked for entries. ${gaveUp ? GAVE_UP_TEXT : 'Try again.'}`,
     )
   }
 

@@ -16,8 +16,13 @@ export interface BulkPage {
 
 export interface BulkReadSummary {
   read: number
+  /** The model answered, and said the page holds no entries. */
   nothingFound: number
+  /** The page itself could not be transcribed. */
   unreadable: number
+  /** The page was transcribed, but the model's reply was not findings, or none
+   * of its findings passed the checks. Says nothing about the page. */
+  unusableReply: number
   completed: number
   total: number
   stopped: boolean
@@ -91,6 +96,19 @@ export async function unreadAttachmentPages(): Promise<BulkPage[]> {
   return (await readingBacklog()).unread
 }
 
+/** What a finished run says: one plain sentence for each outcome that happened. */
+export function describeSummary(summary: BulkReadSummary): string {
+  const pages = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`
+  const parts: string[] = []
+  if (summary.read) parts.push(`Drafted entries from ${pages(summary.read)}.`)
+  if (summary.nothingFound) parts.push(`Found no entries on ${pages(summary.nothingFound)}.`)
+  if (summary.unreadable) parts.push(`Couldn't read the text on ${pages(summary.unreadable)}.`)
+  if (summary.unusableReply) {
+    parts.push(`Couldn't use the model's reply for ${pages(summary.unusableReply)}.`)
+  }
+  return parts.join(' ') || 'No pages were read.'
+}
+
 /** Read one stored attachment through the existing per-page pipeline. */
 export async function readAttachmentPage(page: BulkPage): Promise<ReadResult> {
   const bytes = await attachmentBytes(page.sha256)
@@ -115,6 +133,7 @@ export async function runBulkRead(
     read: 0,
     nothingFound: 0,
     unreadable: 0,
+    unusableReply: 0,
     completed: 0,
     total: pages.length,
     stopped: false,
@@ -130,13 +149,12 @@ export async function runBulkRead(
     try {
       const result = await readPage(page)
       if (result.proposed > 0) summary.read++
+      else if (result.dropped > 0) summary.unusableReply++
       else summary.nothingFound++
     } catch (err) {
-      if (err instanceof UnreadablePageError || err instanceof UnreadableAnswerError) {
-        summary.unreadable++
-      } else {
-        throw err
-      }
+      if (err instanceof UnreadablePageError) summary.unreadable++
+      else if (err instanceof UnreadableAnswerError) summary.unusableReply++
+      else throw err
     }
     summary.completed++
     report(null)

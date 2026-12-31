@@ -1,11 +1,10 @@
-//! The three page readers this harness compares, and the endpoint it codes
-//! their output with.
+//! The page readers this harness compares, and the endpoint it codes their
+//! output with.
 //!
-//! Each reader is measured **as it ships**, not as a reimplementation of what it
-//! ships. `ocrs` runs through the node's own [`svastha_node::transcribe`]; the
-//! browser reader runs the real `web/src/lib/ocr-engine.ts` inside a real
-//! Chromium against the vendored assets in `web/public/ocr`. A harness that
-//! hand-rolled either would be measuring the harness.
+//! The browser reader is measured **as it ships**, not as a reimplementation:
+//! the real `web/src/lib/ocr-engine.ts` runs inside a real Chromium against the
+//! vendored assets in `web/public/ocr`. A harness that hand-rolled it would be
+//! measuring the harness.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,15 +16,10 @@ use serde::Deserialize;
 use ureq::http::StatusCode;
 use ureq::Agent;
 
-use svastha_node::transcribe::{numbered, PageReader, Transcriber};
-
 /// Which reader produced a transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Reader {
-    /// The node's in-process reader (`ocrs` over `rten`), stage A as the node
-    /// runs it unattended.
-    Ocrs,
     /// The browser's on-device reader (tesseract.js over the vendored assets),
     /// stage A as a phone runs it.
     Tesseract,
@@ -38,7 +32,6 @@ pub enum Reader {
 impl Reader {
     pub fn label(&self) -> &'static str {
         match self {
-            Reader::Ocrs => "ocrs (node, in-process)",
             Reader::Tesseract => "tesseract.js (browser, vendored)",
             Reader::Vision => "vision (pre-#156, unverified)",
         }
@@ -48,31 +41,10 @@ impl Reader {
 impl std::fmt::Display for Reader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Reader::Ocrs => "ocrs",
             Reader::Tesseract => "tesseract",
             Reader::Vision => "vision",
         })
     }
-}
-
-// ---------------------------------------------------------------- ocrs
-
-/// Load the node's reader from `SVASTHA_NODE_OCR_MODELS_DIR` (or its default).
-///
-/// The `.rten` models are baked into the node's image and are not in this repo
-/// (see `Dockerfile.node`), so a developer machine usually has to be pointed at
-/// a downloaded copy. Failing here skips the ocrs rows with a stated reason
-/// rather than reporting a reader that never ran as a reader that read nothing.
-pub fn load_ocrs() -> Result<Transcriber> {
-    Transcriber::from_env().context(
-        "could not load the ocrs models — set SVASTHA_NODE_OCR_MODELS_DIR to a directory \
-         holding text-detection.rten and text-recognition.rten (see Dockerfile.node for the \
-         URLs and their pinned SHA-256s)",
-    )
-}
-
-pub fn ocrs_lines(transcriber: &Transcriber, page: &[u8]) -> Result<Vec<String>> {
-    transcriber.transcribe(page)
 }
 
 // ------------------------------------------------------------ tesseract
@@ -154,11 +126,7 @@ impl Endpoint {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow!("{NO_ENDPOINT}"))?;
 
-        // The node's own design-§8 constraint, applied here too: a batch
-        // endpoint retains its inputs server-side, and this harness sends real
-        // page text (synthetic here, but the habit is the point).
-        svastha_node::config::validate_inference_endpoint(&url)
-            .map_err(|e| anyhow!("{ENV_ENDPOINT} is not usable: {e}"))?;
+        validate_endpoint(&url).map_err(|e| anyhow!("{ENV_ENDPOINT} is not usable: {e}"))?;
 
         Ok(Self {
             url,
@@ -168,23 +136,85 @@ impl Endpoint {
         })
     }
 
-    /// The node's coding client, built for this endpoint — so the request this
-    /// harness scores is byte-for-byte the request the node makes.
-    pub fn coding_client(&self) -> svastha_node::inference::InferenceClient {
-        svastha_node::inference::InferenceClient::new(&svastha_node::config::InferenceConfig {
-            endpoint: self.url.clone(),
-            api_key: self.api_key.clone(),
-            model: self.model.clone(),
-        })
+    /// Code a transcript: the shipping prompts plus the numbered lines. Returns
+    /// the model's raw answer for `parse_lines`.
+    ///
+    /// The app also sends a column-aligned rendering of the page
+    /// (`buildExtractionPrompt` in `web/src/lib/read-page.ts`), which needs the
+    /// word geometry this harness does not carry.
+    pub fn code(&self, lines: &[String]) -> Result<String> {
+        let user = format!(
+            "{}\n\nThe page, one numbered line per row:\n{}",
+            svastha_import::extract::USER_PROMPT,
+            numbered(lines)
+        );
+        self.chat(
+            &self.model,
+            serde_json::json!([
+                { "role": "system", "content": svastha_import::extract::SYSTEM_PROMPT },
+                { "role": "user", "content": user }
+            ]),
+        )
+        .context("coding request failed")
     }
 
-    /// Code a transcript exactly as the node does: the shared prompts plus the
-    /// numbered lines. Returns the model's raw answer for `parse_lines`.
-    pub fn code(&self, lines: &[String]) -> Result<String> {
-        self.coding_client()
-            .code_page(&numbered(lines))
-            .map_err(|e| anyhow!("coding request failed: {e}"))
+    /// Post one chat completion and return the first choice's text.
+    fn chat(&self, model: &str, messages: serde_json::Value) -> Result<String> {
+        let request = serde_json::json!({
+            "model": model,
+            // Deterministic, as the app's own requests are.
+            "temperature": 0,
+            "messages": messages,
+        });
+        let agent: Agent = Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .build()
+            .into();
+        let mut builder = agent
+            .post(&chat_completions_url(&self.url))
+            .header("content-type", "application/json");
+        if let Some(key) = &self.api_key {
+            builder = builder.header("authorization", format!("Bearer {key}"));
+        }
+        let mut resp = builder.send(&serde_json::to_vec(&request)?)?;
+        if resp.status() != StatusCode::OK {
+            bail!("the endpoint returned status {}", resp.status().as_u16());
+        }
+        let bytes = resp.body_mut().read_to_vec()?;
+        let parsed: ChatCompletion = serde_json::from_slice(&bytes)
+            .context("the response was not chat-completions shaped")?;
+        parsed
+            .choices
+            .into_iter()
+            .next()
+            .map(|c| c.message.content)
+            .ok_or_else(|| anyhow!("the response carried no choices"))
     }
+}
+
+/// Refuse a Batch API path, as `validateEndpoint` in `web/src/lib/inference.ts`
+/// does: a batch endpoint retains its inputs server-side. The pages here are
+/// synthetic, but the same variables may be pointed at real ones.
+fn validate_endpoint(endpoint: &str) -> Result<(), &'static str> {
+    if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+        return Err("must be an http(s) URL");
+    }
+    if endpoint.to_ascii_lowercase().contains("/batch") {
+        return Err("looks like a Batch API path; use a synchronous endpoint");
+    }
+    Ok(())
+}
+
+/// The transcript a finding cites against: `[1] Sodium 139 mmol/L 135-145`, one
+/// row per line. One-based, because `parse_lines` resolves line 1 to `lines[0]`.
+fn numbered(lines: &[String]) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| format!("[{}] {}", i + 1, line))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn env_opt(key: &str) -> Option<String> {
@@ -232,15 +262,11 @@ http://hl7.org/fhir/sid/cvx, http://hl7.org/fhir/sid/icd-10-cm) or omit it,
 Omit a field rather than guessing. Do not invent codes. Return {\"findings\": []} \
 if nothing is legible.";
 
-/// Matches the node's own inference timeout — a self-hosted vision model on
-/// modest hardware is slow, and this bounds one wedged request, not the run.
+/// Generous: a self-hosted model on modest hardware is slow, and this bounds one
+/// wedged request, not the run.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Send one page image with the recovered prompts and return the raw answer.
-///
-/// Kept in this crate rather than restored to `svastha-node`: the node no longer
-/// has a vision path, and re-adding one so a dev tool could call it would be
-/// shipping the thing being measured.
 pub fn vision_answer(endpoint: &Endpoint, page: &[u8], mime: &str) -> Result<String> {
     let model = endpoint.vision_model.as_ref().ok_or_else(|| {
         anyhow!(
@@ -250,52 +276,21 @@ pub fn vision_answer(endpoint: &Endpoint, page: &[u8], mime: &str) -> Result<Str
     })?;
 
     let data_url = format!("data:{};base64,{}", mime, BASE64.encode(page));
-    let request = serde_json::json!({
-        "model": model,
-        // Deterministic, as the retired path was.
-        "temperature": 0,
-        "messages": [
-            { "role": "system", "content": VISION_SYSTEM_PROMPT },
-            { "role": "user", "content": [
-                { "type": "text", "text": VISION_USER_PROMPT },
-                { "type": "image_url", "image_url": { "url": data_url } }
-            ] }
-        ]
-    });
-
-    let agent: Agent = Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .build()
-        .into();
-
-    let mut builder = agent
-        .post(&chat_completions_url(&endpoint.url))
-        .header("content-type", "application/json");
-    if let Some(key) = &endpoint.api_key {
-        builder = builder.header("authorization", format!("Bearer {key}"));
-    }
-
-    let body = serde_json::to_vec(&request)?;
-    let mut resp = builder
-        .send(&body)
-        .map_err(|e| anyhow!("vision request failed: {e}"))?;
-    if resp.status() != StatusCode::OK {
-        bail!("vision endpoint returned status {}", resp.status().as_u16());
-    }
-    let bytes = resp.body_mut().read_to_vec()?;
-    let parsed: ChatCompletion = serde_json::from_slice(&bytes)
-        .context("vision response was not chat-completions shaped")?;
-    parsed
-        .choices
-        .into_iter()
-        .next()
-        .map(|c| c.message.content)
-        .ok_or_else(|| anyhow!("vision response carried no choices"))
+    endpoint
+        .chat(
+            model,
+            serde_json::json!([
+                { "role": "system", "content": VISION_SYSTEM_PROMPT },
+                { "role": "user", "content": [
+                    { "type": "text", "text": VISION_USER_PROMPT },
+                    { "type": "image_url", "image_url": { "url": data_url } }
+                ] }
+            ]),
+        )
+        .context("vision request failed")
 }
 
-/// Same resolution rule as the node's client, so a base URL configured for one
-/// works for the other.
+/// Accepts a base URL or the full path.
 fn chat_completions_url(endpoint: &str) -> String {
     let trimmed = endpoint.trim_end_matches('/');
     if trimmed.ends_with("/chat/completions") {
@@ -346,6 +341,25 @@ mod tests {
             chat_completions_url("http://h/v1/chat/completions"),
             "http://h/v1/chat/completions"
         );
+    }
+
+    #[test]
+    fn numbering_is_one_based_like_the_source_line_guard() {
+        let lines = vec!["Sodium 139".to_string(), "Potassium 4.1".to_string()];
+        assert_eq!(numbered(&lines), "[1] Sodium 139\n[2] Potassium 4.1");
+    }
+
+    #[test]
+    fn a_batch_endpoint_is_refused() {
+        assert!(validate_endpoint("http://127.0.0.1:11434/v1").is_ok());
+        for bad in [
+            "",
+            "ftp://h/v1",
+            "https://h/v1/batches",
+            "https://h/v1/BATCH",
+        ] {
+            assert!(validate_endpoint(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

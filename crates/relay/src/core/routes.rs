@@ -866,9 +866,9 @@ async fn live_grant(
 /// sharing graph), or which ids exist outside their scope. One status code for
 /// every "you can't have this" case keeps all of that unobservable. A `cur-` id
 /// additionally gets the same `ETag`/`If-None-Match` conditional path as the
-/// own-vault fetch (see [`etag_response`]) — the node's grant is the case this
-/// exists for: it is a continuous grantee of `cur-` and would otherwise re-pull
-/// every curation record's full body on every sync.
+/// own-vault fetch (see [`etag_response`]) — a
+/// continuous grantee of `cur-` would otherwise re-pull every curation record's
+/// full body on every sync.
 pub(super) async fn get_shared_blob(
     relay: &Relay,
     caller: &Owner,

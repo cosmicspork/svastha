@@ -74,7 +74,7 @@ test('bulk reader stops after its current page, keeps drafts, and resumes the re
   await page.getByTestId('bulk-read-stop').click()
   releaseFirst?.()
 
-  await expect(page.getByTestId('bulk-read-summary')).toHaveText('1 read, 0 nothing-found, 0 unreadable.')
+  await expect(page.getByTestId('bulk-read-summary')).toHaveText('Drafted entries from 1 page.')
   await expect(page.getByTestId('bulk-read-stopped')).toHaveText('Stopped after this page.')
   await page.getByTestId('bulk-read-close').click()
 
@@ -86,7 +86,9 @@ test('bulk reader stops after its current page, keeps drafts, and resumes the re
   await expect(page.getByTestId('bulk-read-count')).toHaveText("2 pages haven't been read yet.")
   await page.getByTestId('bulk-read-start').click()
 
-  await expect(page.getByTestId('bulk-read-summary')).toHaveText('0 read, 1 nothing-found, 1 unreadable.')
+  await expect(page.getByTestId('bulk-read-summary')).toHaveText(
+    "Found no entries on 1 page. Couldn't use the model's reply for 1 page.",
+  )
   await expect(page.getByTestId('bulk-read-close')).toBeVisible()
   await expect(page).toHaveURL(/#\/settings\/ai$/)
 })
