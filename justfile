@@ -80,6 +80,20 @@ relay-core-check:
     rustup target add wasm32-unknown-unknown
     cargo clippy -p svastha-relay --lib --no-default-features --target wasm32-unknown-unknown -- -D warnings
 
+# what CI's relay-worker job runs: the Cloudflare shell's own tests, then the
+# container's tests against it. It is its own workspace.
+relay-worker-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd crates/relay-worker
+    rustup target add wasm32-unknown-unknown
+    cargo fmt --check
+    cargo clippy --target wasm32-unknown-unknown -- -D warnings
+    cargo test
+    bun install --frozen-lockfile
+    bun run build
+    bun run test
+
 # end-to-end PWA <-> relay browser smoke; also runs in CI as its own `e2e` job
 # (see .github/workflows/ci.yml). Kept out of `just all` since it needs cargo
 # and wasm-pack and is slow. Builds the relay, then Playwright starts the relay
@@ -125,4 +139,4 @@ ci-check:
 
 check: ci-check fmt-check clippy relay-core-check ui-check web-check
 
-all: check build test web-build tauri-check
+all: check build test web-build tauri-check relay-worker-check

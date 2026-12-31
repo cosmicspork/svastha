@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/svastha", "crates/wasm", "crates/relay", "crates/import", "crates/retrieval", "crates/devtool"]
-# The Tauri shell is its own workspace; see src-tauri/Cargo.toml.
-exclude = ["src-tauri"]
+# Each is its own workspace; see their Cargo.toml.
+exclude = ["src-tauri", "crates/relay-worker"]
 
 [workspace.package]
 edition = "2021"

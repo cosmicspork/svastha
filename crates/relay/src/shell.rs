@@ -69,6 +69,7 @@ pub fn app(
             sender: service,
         }),
         max_skew_secs,
+        max_page_bodies: usize::MAX,
         app_url,
         now: now_unix,
     };

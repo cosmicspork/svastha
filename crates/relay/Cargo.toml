@@ -68,3 +68,5 @@ web-push = { version = "0.11", optional = true }
 [dev-dependencies]
 # ServiceExt::oneshot drives the router in-process, no port binding.
 tower = "0.5"
+# The same tests against a relay on the network (tests/common).
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }

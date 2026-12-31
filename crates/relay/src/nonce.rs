@@ -29,6 +29,7 @@ impl MemoryNonceStore {
 impl NonceStore for MemoryNonceStore {
     async fn check_and_remember(
         &self,
+        _signer: &[u8; 32],
         signature: &[u8; 64],
         expires_at: u64,
         now: u64,
@@ -61,17 +62,17 @@ mod tests {
         let now = 1_000;
         let expires = now + 300;
         assert!(store
-            .check_and_remember(&sig(1), expires, now)
+            .check_and_remember(&[0; 32], &sig(1), expires, now)
             .await
             .unwrap());
         // Same signature again inside the window: a replay.
         assert!(!store
-            .check_and_remember(&sig(1), expires, now)
+            .check_and_remember(&[0; 32], &sig(1), expires, now)
             .await
             .unwrap());
         // A different signature is unaffected.
         assert!(store
-            .check_and_remember(&sig(2), expires, now)
+            .check_and_remember(&[0; 32], &sig(2), expires, now)
             .await
             .unwrap());
     }
@@ -81,14 +82,14 @@ mod tests {
         let store = MemoryNonceStore::new();
         let expires = 1_300;
         assert!(store
-            .check_and_remember(&sig(1), expires, 1_000)
+            .check_and_remember(&[0; 32], &sig(1), expires, 1_000)
             .await
             .unwrap());
         // Well past the freshness horizon: the entry is pruned, so the same
         // signature is "new" again — harmless, since the timestamp check in the
         // auth middleware rejects it before it ever reaches here.
         assert!(store
-            .check_and_remember(&sig(1), 2_000, 1_400)
+            .check_and_remember(&[0; 32], &sig(1), 2_000, 1_400)
             .await
             .unwrap());
     }

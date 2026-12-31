@@ -75,6 +75,9 @@ pub struct Relay {
     pub push: Option<Push>,
     /// How far a request's signed timestamp may differ from the relay's clock.
     pub max_skew_secs: u64,
+    /// The most blob bodies one page may carry, at least 1, for a host that
+    /// limits how often a request may read its storage. `usize::MAX` for none.
+    pub max_page_bodies: usize,
     /// The web app's own origin (e.g. `https://app.example.com`), if this relay
     /// is paired with a known app deployment. When set, the landing page's QR
     /// encodes a device-link onboarding URL instead of just the relay's own
@@ -589,6 +592,7 @@ mod tests {
             poke_transport: PokeTransport::EventStream,
             push: None,
             max_skew_secs: 300,
+            max_page_bodies: usize::MAX,
             app_url: None,
             now: || NOW,
         }

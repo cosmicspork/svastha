@@ -792,7 +792,10 @@ One thing to host, and one place plaintext goes even where nobody is hosting
 anything:
 
 - **Relay.** Keyless and dumb. Anyone can run the binary and point a client at it.
-  A compromised relay leaks nothing but ciphertext and metadata.
+  A compromised relay leaks nothing but ciphertext and metadata. The container is
+  the default. `crates/relay-worker` wraps the same request core for Cloudflare
+  Workers, for someone who would rather not keep a machine up; the host then
+  sees what any relay sees.
 - **Inference endpoint.** Not infrastructure you run — the OpenAI-compatible
   endpoint the owner points AI features at (Settings → AI): the app reads a page
   on-device, but coding what it read and answering cited questions both delegate

@@ -167,6 +167,38 @@ jobs:
       - run: cargo test
       - run: cargo clippy --target aarch64-linux-android -- -D warnings
 
+  # The relay as a Cloudflare Worker, its own workspace. Runs in workerd with
+  # storage simulated, so it needs no account.
+  relay-worker:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: crates/relay-worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust (wasm32)
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+          # The conformance run also builds the relay's own tests, in the root.
+          workspaces: |
+            crates/relay-worker
+            .
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --locked
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run test
+
   web:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}

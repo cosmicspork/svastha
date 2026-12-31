@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
+use hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use svastha_core::keys::Identity;
 use svastha_core::relay::{sign_request, AuthRequest};
 use svastha_relay::app;
@@ -17,6 +18,7 @@ use svastha_relay::grants::MemoryGrantStore;
 use svastha_relay::mailbox::MemoryMailboxStore;
 use svastha_relay::share::MemoryShareStore;
 use svastha_relay::store::MemoryStore;
+use tokio::sync::OnceCell;
 
 pub const SKEW: u64 = 300;
 
@@ -30,7 +32,14 @@ pub fn now() -> u64 {
 /// A router over fresh in-memory stores (blobs, grants, mailbox) — the default
 /// harness for tests that don't need to inspect a store directly or rebuild the
 /// router over the same backing storage.
+///
+/// With `SVASTHA_TEST_RELAYS` set, a router onto a relay on the network instead,
+/// so that another shell around the core can be held to the same tests: see
+/// `crates/relay-worker/test/conformance.mjs`.
 pub fn router() -> axum::Router {
+    if let Ok(relays) = std::env::var("SVASTHA_TEST_RELAYS") {
+        return remote(relays);
+    }
     app(
         Arc::new(MemoryStore::new()),
         Arc::new(MemoryGrantStore::new()),
@@ -40,6 +49,23 @@ pub fn router() -> axum::Router {
         None,
         None,
     )
+}
+
+/// Forward every request to a fresh relay, which a POST to `relays` starts.
+fn remote(relays: String) -> axum::Router {
+    let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
+    let base = Arc::new(OnceCell::<String>::new());
+    axum::Router::new().fallback(move |mut request: Request<Body>| async move {
+        let start = || async {
+            let request = Request::post(&relays).body(Body::empty()).unwrap();
+            let answer = client.request(request).await.unwrap();
+            let url = to_bytes(Body::new(answer.into_body()), 1024).await.unwrap();
+            String::from_utf8(url.to_vec()).unwrap()
+        };
+        let base = base.get_or_init(start).await;
+        *request.uri_mut() = format!("{base}{}", request.uri()).parse().unwrap();
+        client.request(request).await.unwrap().map(Body::new)
+    })
 }
 
 /// Build a request and attach the three signed-auth headers for `signer`.
