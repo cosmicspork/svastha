@@ -1,0 +1,39 @@
+# See README.md for how to deploy this.
+name = "svastha-relay"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+# Turned on by a route on your own domain, if you prefer one.
+workers_dev = true
+# Preview addresses would be second front doors to the same storage.
+preview_urls = false
+
+[build]
+command = "cargo install -q worker-build@0.10.0 && worker-build --release"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "svastha-relay"
+
+[[durable_objects.bindings]]
+name = "IDENTITIES"
+class_name = "IdentityObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["IdentityObject"]
+
+# Tidies expired shares once a day. Expiry itself never waits for this.
+[triggers]
+crons = ["17 3 * * *"]
+
+# Cloudflare would otherwise keep a record of each request: when, how big, from
+# which address and by which identity. The relay needs none of it.
+[observability]
+enabled = false
+
+# Optional settings, the same ones the container takes:
+# [vars]
+# SVASTHA_APP_URL = "https://app.example.com"
+# SVASTHA_RELAY_VAPID_PUBLIC = "..."
+# SVASTHA_RELAY_VAPID_SUBJECT = "mailto:you@example.com"
+# and SVASTHA_RELAY_VAPID_PRIVATE with `wrangler secret put`.

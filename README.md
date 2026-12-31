@@ -121,6 +121,9 @@ belongs in front of it. And Web Push stays off until you supply a VAPID keypair
 (`SVASTHA_RELAY_VAPID_PRIVATE`/`_PUBLIC`/`_SUBJECT`); without one `/v0/push/key`
 answers `503` and the PWA says the relay doesn't offer push notifications.
 
+The same relay also runs as a Cloudflare Worker, if you would rather not keep a
+machine up: see [`crates/relay-worker`](crates/relay-worker/README.md).
+
 **PWA** — any static host:
 
 ```bash
@@ -200,6 +203,7 @@ svelte-check + vitest, and the browser e2e suite.
 | `crates/import` | Client-side C-CDA/FHIR mapping into the event model. |
 | `crates/retrieval` | Ranking and citation checks behind Ask. |
 | `crates/relay` | Zero-knowledge store-and-forward server. |
+| `crates/relay-worker` | The same relay as a Cloudflare Worker. |
 | `crates/wasm` | WASM bindings (`@svastha/core` on npm). |
 | `crates/svastha` | Umbrella crate re-exporting `core`. |
 | `web` | Svelte 5 PWA (bun + Vite), local-first. |

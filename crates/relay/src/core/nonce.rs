@@ -33,12 +33,16 @@ pub trait NonceStore: Send + Sync {
     /// (accept the request) and `false` if it has been seen before within the
     /// window (a replay — reject it).
     ///
+    /// `signer` made the signature. A signature is unique without it, so it only
+    /// tells a store split by identity where to look.
+    ///
     /// `expires_at` is the unix-seconds instant past which the request's
     /// timestamp fails the freshness window, so the signature need not be
     /// remembered beyond it. `now` drives an opportunistic prune of aged-out
     /// entries, bounding the map to at most one freshness window of traffic.
     async fn check_and_remember(
         &self,
+        signer: &[u8; 32],
         signature: &[u8; 64],
         expires_at: u64,
         now: u64,

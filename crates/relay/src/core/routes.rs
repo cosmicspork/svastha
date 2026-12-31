@@ -507,9 +507,9 @@ fn paginate_ids(
 /// preflighted) request per blob to restore a vault — and changes nothing about
 /// what the relay can see: it already lists every id and serves every body.
 ///
-/// Two bounds apply at once. The caller's `limit` fixed how many ids `page`
-/// holds; [`BATCH_BYTE_BUDGET`] caps how many of those actually ship. Whichever
-/// binds first ends the page, so a page can be short of `limit` and a client
+/// Three bounds apply at once. The caller's `limit` fixed how many ids `page`
+/// holds; [`BATCH_BYTE_BUDGET`] and the host's `max_bodies` (at least 1) cap how
+/// many of those actually ship. Whichever binds first ends the page, so a page can be short of `limit` and a client
 /// must walk by the cursor rather than by counting. The first frame is written
 /// unconditionally, so a blob larger than the whole budget ships alone instead
 /// of stalling the walk on a page that could never fit it.
@@ -524,10 +524,11 @@ async fn framed_page(
     owner: &[u8; 32],
     page: &[String],
     page_next: Option<String>,
+    max_bodies: usize,
 ) -> Result<Response, StatusCode> {
     let mut body: Vec<u8> = Vec::new();
     let mut consumed: usize = 0;
-    for id in page {
+    for id in page.iter().take(max_bodies) {
         let size = store.size(owner, id).await.map_err(internal)?;
         // Deleted between the listing and this read: still consumed, so the
         // cursor moves past it, but there is nothing to frame.
@@ -567,8 +568,9 @@ async fn framed_page(
         consumed += 1;
     }
 
-    // `consumed >= 1` whenever the loop broke early: breaking requires a
-    // non-empty buffer, which requires a frame already written.
+    // `consumed >= 1` whenever the loop stopped early: breaking requires a
+    // non-empty buffer, which requires a frame already written, and
+    // `max_bodies` is at least 1.
     let next = if consumed < page.len() {
         Some(page[consumed - 1].clone())
     } else {
@@ -620,7 +622,14 @@ pub(super) async fn list_blobs(relay: &Relay, owner: &Owner, query: Option<&str>
         // budget exists to prevent.
         let limit = Some(query.limit.unwrap_or(DEFAULT_PAGE_SIZE));
         let (page, next) = paginate_ids(ids, limit, query.cursor.as_deref())?;
-        return framed_page(&*relay.store, owner.key(), &page, next).await;
+        return framed_page(
+            &*relay.store,
+            owner.key(),
+            &page,
+            next,
+            relay.max_page_bodies,
+        )
+        .await;
     }
     let (ids, next) = paginate_ids(ids, query.limit, query.cursor.as_deref())?;
     json(&BlobList { ids, next })
@@ -835,7 +844,7 @@ pub(super) async fn list_shared_blobs(
     if wants_bodies(&query) {
         let limit = Some(query.limit.unwrap_or(DEFAULT_PAGE_SIZE));
         let (page, next) = paginate_ids(ids, limit, query.cursor.as_deref())?;
-        return framed_page(&*relay.store, &owner, &page, next).await;
+        return framed_page(&*relay.store, &owner, &page, next, relay.max_page_bodies).await;
     }
     let (ids, next) = paginate_ids(ids, query.limit, query.cursor.as_deref())?;
     json(&BlobList { ids, next })
@@ -1187,7 +1196,9 @@ mod tests {
         };
         let page = vec!["a".to_string(), "b".to_string()];
 
-        let resp = framed_page(&store, &owner, &page, None).await.unwrap();
+        let resp = framed_page(&store, &owner, &page, None, usize::MAX)
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
         assert_eq!(
@@ -1195,6 +1206,22 @@ mod tests {
             vec!["a".to_string()],
             "the oversized second blob is rejected by its stat size and never buffered"
         );
+    }
+
+    #[tokio::test]
+    async fn framed_page_stops_at_the_hosts_own_limit_and_resumes_there() {
+        let owner = [0u8; 32];
+        let page: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        // "b" went away after the listing: it still counts, since asking did.
+        let blobs = ["a", "c"].map(|id| (id.to_string(), vec![1u8]));
+        let store = CountingStore {
+            blobs: HashMap::from(blobs),
+            get_calls: Mutex::new(Vec::new()),
+        };
+
+        let resp = framed_page(&store, &owner, &page, None, 2).await.unwrap();
+        assert_eq!(resp.headers()[NEXT_HEADER], "b");
+        assert_eq!(store.get_calls.into_inner().unwrap(), ["a"]);
     }
 
     #[tokio::test]
@@ -1217,7 +1244,7 @@ mod tests {
         // `page_next` mimics `paginate_ids` reporting more ids remain past
         // this page, with the bad id as the last one seen — the case that
         // used to reach the removed `.expect()`.
-        let resp = framed_page(&store, &owner, &page, Some(bad_id))
+        let resp = framed_page(&store, &owner, &page, Some(bad_id), usize::MAX)
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
@@ -1278,7 +1305,9 @@ mod tests {
         };
         let page = vec!["a".to_string(), "b".to_string()];
 
-        let resp = framed_page(&store, &owner, &page, None).await.unwrap();
+        let resp = framed_page(&store, &owner, &page, None, usize::MAX)
+            .await
+            .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()

@@ -159,7 +159,7 @@ async fn verify(
         let expires_at = timestamp.saturating_add(relay.max_skew_secs);
         let fresh = relay
             .nonces
-            .check_and_remember(&signature, expires_at, (relay.now)())
+            .check_and_remember(&public_key, &signature, expires_at, (relay.now)())
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         if !fresh {

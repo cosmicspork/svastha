@@ -65,21 +65,22 @@ jobs:
       # bumped; third-party dependency versions are left alone.
       - name: Refresh Cargo.lock
         if: steps.rp.outputs.prs_created == 'true'
-        # src-tauri is its own workspace with its own lockfile (see its
-        # Cargo.toml), so it needs a second pass.
+        # src-tauri and relay-worker are their own workspaces with their own
+        # lockfiles (see their Cargo.toml), so each needs a pass.
         run: |
           cargo update --workspace
           cargo update --workspace --manifest-path src-tauri/Cargo.toml
+          cargo update --workspace --manifest-path crates/relay-worker/Cargo.toml
 
       # This can't loop: the push goes to the release branch, and this workflow
       # runs only on main. A re-run finds a clean lockfile and skips the commit.
       - name: Commit and push the refreshed lockfile
         if: steps.rp.outputs.prs_created == 'true'
         run: |
-          if [ -n "$(git status --porcelain Cargo.lock src-tauri/Cargo.lock)" ]; then
+          if [ -n "$(git status --porcelain Cargo.lock src-tauri/Cargo.lock crates/relay-worker/Cargo.lock)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add Cargo.lock src-tauri/Cargo.lock
+            git add Cargo.lock src-tauri/Cargo.lock crates/relay-worker/Cargo.lock
             git commit -m "chore: refresh Cargo.lock for release"
             git push origin HEAD:${{ fromJson(steps.rp.outputs.pr).headBranchName }}
           fi
