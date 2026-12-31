@@ -52,9 +52,16 @@ vi.mock('../ocr-assets', () => ocr)
 vi.mock('../session.svelte', () => ({
   session: { identity: { ed25519_public_hex: 'owner-ed' } },
 }))
-vi.mock('../db', () => ({ get: vi.fn(), put: vi.fn(), del: vi.fn(), getAll: vi.fn(async () => []) }))
+const prefs = vi.hoisted(() => new Map<string, unknown>())
+vi.mock('../db', () => ({
+  get: vi.fn(async (_store: string, key: string) => prefs.get(key)),
+  put: vi.fn(async (_store: string, value: unknown, key: string) => void prefs.set(key, value)),
+  del: vi.fn(), 
+  getAll: vi.fn(async () => []),
+}))
 
 import {
+  GAVE_UP_TEXT,
   readAndPropose,
   transcribe,
   buildExtractionPrompt,
@@ -97,6 +104,7 @@ const longDocument = (count: number): OcrLine[][] =>
 
 beforeEach(() => {
   stored.records = []
+  prefs.clear()
   ocr.assetsEnabled.mockResolvedValue(true)
   ocr.pageReadingEnabled.mockResolvedValue(true)
   for (const fn of [...Object.values(wasm), ...Object.values(engines), ...Object.values(inference)]) {
@@ -321,6 +329,49 @@ describe('readAndPropose', () => {
     await expect(readAndPropose('sha1', new Uint8Array(), 'image/jpeg')).rejects.toBeInstanceOf(
       InferenceError,
     )
+  })
+})
+
+describe('readAndPropose when the replies are never usable', () => {
+  const UNPARSEABLE = '{"drafts":[],"dropped":0,"unparseable":true}'
+  const ALL_DROPPED = '{"drafts":[],"dropped":2,"unparseable":false}'
+  const EMPTY = '{"drafts":[],"dropped":0,"unparseable":false}'
+  const read = () => readAndPropose('sha1', new Uint8Array(), 'image/jpeg')
+
+  beforeEach(() => {
+    engines.image.mockResolvedValue(PANEL)
+    inference.chatComplete.mockResolvedValue('')
+  })
+
+  it('stops suggesting a retry on the third reply in a row, whichever way each one failed', async () => {
+    wasm.code_from_lines.mockReturnValue(UNPARSEABLE)
+    await expect(read()).rejects.toThrow('Try again.')
+    wasm.code_from_lines.mockReturnValue(ALL_DROPPED)
+    expect((await read()).gaveUp).toBeUndefined()
+    wasm.code_from_lines.mockReturnValue(UNPARSEABLE)
+    await expect(read()).rejects.toThrow(GAVE_UP_TEXT)
+    wasm.code_from_lines.mockReturnValue(ALL_DROPPED)
+    expect((await read()).gaveUp).toBe(true)
+  })
+
+  it('starts over after a usable reply, including one that found nothing', async () => {
+    wasm.code_from_lines.mockReturnValue(ALL_DROPPED)
+    await read()
+    await read()
+    wasm.code_from_lines.mockReturnValue(EMPTY)
+    await read()
+    wasm.code_from_lines.mockReturnValue(ALL_DROPPED)
+    expect((await read()).gaveUp).toBeUndefined()
+  })
+
+  // No reply is not a bad reply: an endpoint that was down must not cost a page
+  // its place in the backlog.
+  it('does not count an endpoint that never answered', async () => {
+    inference.chatComplete.mockRejectedValue(new InferenceError('offline'))
+    for (let i = 0; i < 5; i++) await expect(read()).rejects.toThrow('offline')
+    inference.chatComplete.mockResolvedValue('')
+    wasm.code_from_lines.mockReturnValue(ALL_DROPPED)
+    expect((await read()).gaveUp).toBeUndefined()
   })
 })
 

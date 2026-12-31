@@ -3,9 +3,11 @@ vi.mock('../session.svelte', () => ({
   session: { identity: null },
 }))
 import { deleteDb, put } from '../db'
+import { loadConfig, saveConfig } from '../inference'
+import { clearUnusableReplies, MAX_UNUSABLE_REPLIES, recordUnusableReply } from '../read-attempts'
 import { buildProposalRecord } from '../proposals'
 import { UnreadableAnswerError, type ReadResult } from '../read-page'
-import { runBulkRead, unreadAttachmentPages, type BulkPage } from '../bulk-read'
+import { readingBacklog, runBulkRead, unreadAttachmentPages, type BulkPage } from '../bulk-read'
 
 const PAGES: BulkPage[] = [
   { sha256: 'page-a', mime: 'application/pdf', label: 'Synthetic report' },
@@ -130,5 +132,55 @@ describe('unreadAttachmentPages', () => {
     await expect(unreadAttachmentPages()).resolves.toEqual([
       { sha256: 'unread', mime: 'image/jpeg', label: 'Synthetic report' },
     ])
+  })
+})
+
+describe('readingBacklog', () => {
+  const PAGE = { sha256: 'stubborn', mime: 'image/jpeg', label: 'Document' }
+
+  async function fail(times: number): Promise<void> {
+    const config = (await loadConfig())!
+    for (let i = 0; i < times; i++) await recordUnusableReply('local-stubborn', config)
+  }
+
+  beforeEach(async () => {
+    await saveConfig('https://one.example/v1', 'small')
+    await put('attachments', { ...PAGE, size: 1, bytes: new Uint8Array([1]) })
+    await put('events', {
+      event: {
+        id: 'e',
+        kind: 'document',
+        code: null,
+        effective_at: '2026-01-02T03:04:05.000Z',
+        value: { attachment: { sha256: PAGE.sha256, mime: PAGE.mime, size: 1 } },
+        provenance: { source: 'self', source_doc: null },
+      },
+      author: 'synthetic',
+      signature: 'synthetic',
+    })
+  })
+
+  const where = async () => {
+    const { unread, setAside } = await readingBacklog()
+    return [unread.map((p) => p.sha256), setAside.map((p) => p.sha256)]
+  }
+
+  it('sets a page aside only at the limit', async () => {
+    await fail(MAX_UNUSABLE_REPLIES - 1)
+    expect(await where()).toEqual([['stubborn'], []])
+    await fail(1)
+    expect(await where()).toEqual([[], ['stubborn']])
+  })
+
+  it('offers it again to a different model or endpoint, and after a usable reply', async () => {
+    await fail(MAX_UNUSABLE_REPLIES)
+    await saveConfig('https://one.example/v1', 'large')
+    expect(await where()).toEqual([['stubborn'], []])
+    await saveConfig('https://two.example/v1', 'small')
+    expect(await where()).toEqual([['stubborn'], []])
+    await saveConfig('https://one.example/v1', 'small')
+    expect(await where()).toEqual([[], ['stubborn']])
+    await clearUnusableReplies('local-stubborn')
+    expect(await where()).toEqual([['stubborn'], []])
   })
 })

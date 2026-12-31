@@ -2,7 +2,9 @@ import { attachmentBytes, getAttachment } from './attachments'
 import { allEvents, type StoredEvent } from './events'
 import { UnreadablePageError } from './ocr'
 import { listProposals, type ProposalRecord } from './proposals'
-import { readAndPropose, UnreadableAnswerError, type ReadResult } from './read-page'
+import { loadConfig } from './inference'
+import { exhaustedReads } from './read-attempts'
+import { proposalIdFor, readAndPropose, UnreadableAnswerError, type ReadResult } from './read-page'
 import { buildTimeline } from './timeline'
 
 /** One attachment the owner can still ask this device to read. */
@@ -47,6 +49,13 @@ function proposalSources(events: StoredEvent[], records: ProposalRecord[]): Set<
   return sources
 }
 
+export interface Backlog {
+  /** Pages to offer. */
+  unread: BulkPage[]
+  /** Pages left out because the model's replies for them were never usable. */
+  setAside: BulkPage[]
+}
+
 /**
  * The captured attachment pages that still have no draft in Proposals.
  *
@@ -55,10 +64,11 @@ function proposalSources(events: StoredEvent[], records: ProposalRecord[]): Set<
  * not arrived yet, and uses proposal provenance rather than a second read
  * ledger to make a later run naturally resume at the remaining pages.
  */
-export async function unreadAttachmentPages(): Promise<BulkPage[]> {
-  const [events, records] = await Promise.all([allEvents(), listProposals()])
+export async function readingBacklog(): Promise<Backlog> {
+  const [events, records, config] = await Promise.all([allEvents(), listProposals(), loadConfig()])
+  const exhausted = await exhaustedReads(config)
   const sources = proposalSources(events, records)
-  const pages: BulkPage[] = []
+  const backlog: Backlog = { unread: [], setAside: [] }
   const seen = new Set<string>()
 
   for (const entry of buildTimeline(events, 'all').flatMap((day) => day.entries)) {
@@ -66,12 +76,19 @@ export async function unreadAttachmentPages(): Promise<BulkPage[]> {
       if (seen.has(page.sha256) || sources.has(page.sha256)) continue
       seen.add(page.sha256)
       if (await getAttachment(page.sha256)) {
-        pages.push({ sha256: page.sha256, mime: page.mime, label: entry.label })
+        // Bulk reading covers a document's first pass, so that is the one to check.
+        const list = exhausted.has(proposalIdFor(page.sha256, 1)) ? backlog.setAside : backlog.unread
+        list.push({ sha256: page.sha256, mime: page.mime, label: entry.label })
       }
     }
   }
 
-  return pages
+  return backlog
+}
+
+/** The pages worth offering to read. */
+export async function unreadAttachmentPages(): Promise<BulkPage[]> {
+  return (await readingBacklog()).unread
 }
 
 /** Read one stored attachment through the existing per-page pipeline. */

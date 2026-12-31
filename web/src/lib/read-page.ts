@@ -22,6 +22,7 @@ import { numberedLines, renderColumns } from './ocr-layout'
 import { UnreadablePageError, type OcrLine } from './ocr'
 import { loadConfig, chatComplete, InferenceError } from './inference'
 import { buildProposalRecord, getProposal, upsertProposal, type DraftEvent } from './proposals'
+import { clearUnusableReplies, MAX_UNUSABLE_REPLIES, recordUnusableReply } from './read-attempts'
 import { session } from './session.svelte'
 import type { EventKind, EventValue } from './drafts'
 import type { Code } from './codes'
@@ -155,6 +156,9 @@ function toDraftEvent(draft: CodedDraft, sourceSha: string): DraftEvent {
   return { ...content, id: event_id(JSON.stringify(content)) }
 }
 
+/** Said once the app stops offering a page. */
+export const GAVE_UP_TEXT = `That is ${MAX_UNUSABLE_REPLIES} times in a row, so this page is no longer included when you read several pages. A different model may do better.`
+
 export interface ReadResult {
   /** How many drafts reached the review queue. */
   proposed: number
@@ -167,6 +171,9 @@ export interface ReadResult {
   /** This chunk had already been read, and the pass replaced its pending
    * drafts rather than filing a new group. */
   updated: boolean
+  /** Set when the model has now given unusable replies for this page often
+   * enough that the app stops offering it. */
+  gaveUp?: boolean
   /** The pages this pass covered, 1-based and inclusive, and how many the
    * document has — what tells a caller whether there is more to read. */
   fromPage: number
@@ -184,7 +191,7 @@ export interface ReadResult {
  * before it — and the first keeps the bare form that records written before
  * chunking existed are already stored under.
  */
-function proposalIdFor(sourceSha: string, fromPage: number): string {
+export function proposalIdFor(sourceSha: string, fromPage: number): string {
   return fromPage === 1 ? `local-${sourceSha}` : `local-${sourceSha}-p${fromPage}`
 }
 
@@ -230,12 +237,24 @@ export async function readAndPropose(
     code_from_lines(answer, JSON.stringify(lines.map((l) => l.text))),
   ) as Coded
 
+  const readId = proposalIdFor(sourceSha, start)
+  // No findings object, or findings of which none held up. Either way a verdict
+  // on the reply; an empty findings list is a usable answer about the page.
+  const unusable = coded.unparseable || (coded.drafts.length === 0 && coded.dropped > 0)
+  let gaveUp = false
+  if (unusable) gaveUp = (await recordUnusableReply(readId, config)) >= MAX_UNUSABLE_REPLIES
+  else await clearUnusableReplies(readId)
+
   if (coded.unparseable) {
-    throw new UnreadableAnswerError("Your endpoint's answer couldn't be read. Try again.")
+    throw new UnreadableAnswerError(
+      gaveUp
+        ? `Your endpoint's answer couldn't be read. ${GAVE_UP_TEXT}`
+        : "Your endpoint's answer couldn't be read. Try again.",
+    )
   }
 
   const record = buildProposalRecord({
-    id: proposalIdFor(sourceSha, start),
+    id: readId,
     fromEd: session.identity.ed25519_public_hex,
     mailboxItemId: '',
     sentAt: Date.now(),
@@ -254,9 +273,9 @@ export async function readAndPropose(
     // remain because upsertProposal merges them back.
     if (await getProposal(record.id)) {
       await upsertProposal(record)
-      return { proposed: 0, dropped: coded.dropped, updated: true, ...span }
+      return { proposed: 0, dropped: coded.dropped, updated: true, ...(gaveUp && { gaveUp }), ...span }
     }
-    return { proposed: 0, dropped: coded.dropped, updated: false, ...span }
+    return { proposed: 0, dropped: coded.dropped, updated: false, ...(gaveUp && { gaveUp }), ...span }
   }
 
   const created = await upsertProposal(record)
