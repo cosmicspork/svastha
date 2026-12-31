@@ -4,11 +4,11 @@ import { onboardViaUI, connectRelayViaUI, syncNowAndWait, syncUntil, PASSPHRASE,
 
 const PNG = fileURLToPath(new URL('./fixtures/tiny.png', import.meta.url))
 
-// Nothing produces proposals in production yet (the node is a later PR), so the
+// The app only files drafts it read itself, so for a mailed proposal the
 // fixture *is* a real proposer: a freshly-generated identity that seals a real
 // `proposal` envelope (via the wasm bindings) to the owner and deposits it in
-// the owner's mailbox through the live relay — the exact bytes the node will
-// send. Runs the real client modules in the browser, like relay.spec.ts.
+// the owner's mailbox through the live relay — the exact bytes a granted
+// identity would send. Runs the real client modules in the browser, like relay.spec.ts.
 
 interface DraftSpec {
   code?: { system: string; code: string; display: string }

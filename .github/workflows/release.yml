@@ -115,8 +115,8 @@ jobs:
           cache-on-failure: true
 
       # Dependency order: core first, then retrieval (core only) before the wasm
-      # and node crates that consume it. Modern cargo waits for each crate to
-      # appear in the index before returning.
+      # crate that consumes it. Modern cargo waits for each crate to appear in the
+      # index before returning.
       # Already-uploaded versions are skipped, so a run that dies mid-loop
       # (crates.io rate limits new crates in bursts) can be re-dispatched and
       # picks up where it left off instead of failing on the first crate.
@@ -126,7 +126,7 @@ jobs:
         run: |
           version=$(jq -r '."."' .release-please-manifest.json)
           mkdir -p published
-          for crate in svastha-core svastha-import svastha-retrieval svastha svastha-wasm svastha-relay svastha-node; do
+          for crate in svastha-core svastha-import svastha-retrieval svastha svastha-wasm svastha-relay; do
             echo "publishing $crate"
             if ! output=$(cargo publish -p "$crate" 2>&1); then
               if grep -qE "already (uploaded|exists)" <<<"$output"; then
@@ -213,8 +213,6 @@ jobs:
           tags: |
             ghcr.io/cosmicspork/svastha-relay:${{ needs.release-please.outputs.version }}
             ghcr.io/cosmicspork/svastha-relay:latest
-          # Each image keeps its own cache. Sharing the default scope meant each
-          # build overwrote the other's cache index.
           cache-from: type=gha,scope=svastha-relay
           cache-to: type=gha,mode=max,scope=svastha-relay
       # Kept with the repository rather than pushed beside the image: GHCR would
@@ -226,40 +224,6 @@ jobs:
         with:
           subject-name: ghcr.io/cosmicspork/svastha-relay
           subject-digest: ${{ steps.build.outputs.digest }}
-
-  # Builds and pushes the node image. Separate from the relay image (different
-  # binary, different trust posture) but same pattern; downstream deploy
-  # config for either watches GHCR the same way.
-  image-node:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.release_created == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      # Runner and deploy target are both amd64, so a single-platform build is enough.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: Dockerfile.node
-          platforms: linux/amd64
-          push: true
-          tags: |
-            ghcr.io/cosmicspork/svastha-node:${{ needs.release-please.outputs.version }}
-            ghcr.io/cosmicspork/svastha-node:latest
-          # Each image keeps its own cache. Sharing the default scope meant each
-          # build overwrote the other's cache index.
-          cache-from: type=gha,scope=svastha-node
-          cache-to: type=gha,mode=max,scope=svastha-node
 
   # Builds and deploys the PWA. Cut from the same release as the relay image,
   # so the trust-contract version embedded in each always matches the other.

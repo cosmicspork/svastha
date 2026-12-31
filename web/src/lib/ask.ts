@@ -21,8 +21,7 @@
 //      can't-answer text rather than shown as uncited prose.
 //
 // Name resolution is done here rather than in the shared crate on purpose: the
-// browser has the in-vault name index and the offline dictionary, so its context
-// lines read better than the node's ever can.
+// browser has the in-vault name index and the offline dictionary.
 import {
   initSvastha,
   rank_context,
@@ -47,8 +46,7 @@ import { appendLocalTurn, dropTurn } from './chat'
 import { filterSensitive, loadOptIns } from './answerScope'
 import type { Code } from './codes'
 
-/** How many ranked items reach the model. Matches the node's `MAX_CONTEXT` so
- * both clients send comparably sized prompts. */
+/** How many ranked items reach the model. Bounds the prompt. */
 export const MAX_CONTEXT = 12
 
 export interface GroundedAnswer {
@@ -91,7 +89,7 @@ interface Candidate {
 
 /** The coding that identifies an event's concept: its own `code`, or — for
  * allergies, which import with `code: null` — the substance in `value.coded`.
- * Same rule as `summary.ts`'s `codingFor` and the node's `coding_for`. */
+ * Same rule as `summary.ts`'s `codingFor`. */
 function codingFor(event: StoredEvent['event']): Code | null {
   if (event.code) return event.code
   const value = event.value
@@ -108,9 +106,6 @@ function textOf(event: StoredEvent['event']): string | null {
  * Resolve the display name for one event: the owner's `name:` override first,
  * then the code's own display, then a name borrowed from elsewhere in the vault
  * or the offline dictionary, then the event's free text, then the bare kind.
- *
- * Mirrors the node's `render_name` chain with the two layers the node lacks
- * (vault name index, dictionary) slotted in where they belong.
  */
 export function resolveName(
   event: StoredEvent['event'],

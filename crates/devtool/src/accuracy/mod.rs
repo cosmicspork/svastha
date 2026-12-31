@@ -1,11 +1,10 @@
 //! Score the page readers against the fixture pages.
 //!
-//! The OCR pipeline ships with two readers that have never been measured — the
-//! node's in-process `ocrs` and the browser's tesseract.js — and a third,
-//! retired single-pass vision path recoverable from git history. Three defaults
-//! are waiting on numbers that do not exist: whether browser OCR can be on by
-//! default, whether the node can work a backlog unattended, and whether
-//! handwriting is worth supporting at all. This produces those numbers.
+//! The app's on-device reader (tesseract.js) has never been measured, and
+//! neither has the retired single-pass vision path it replaced, which is
+//! recoverable from git history. Two decisions wait on numbers that do not
+//! exist: whether the reader can be on by default, and whether handwriting is
+//! worth supporting. This produces those numbers.
 //!
 //! ## What is actually being measured
 //!
@@ -13,7 +12,7 @@
 //! and a reader that transcribes it into shuffled rows both produce plausible
 //! text; the difference only shows up after the text has been coded. So each
 //! reader's transcript goes through the **real** coding path —
-//! [`svastha_import::extract::parse_lines`], via the node's own request shape —
+//! [`svastha_import::extract::parse_lines`], under the shipping prompts —
 //! and the score is over the draft events that come out the far end. What is
 //! scored is the pipeline, with the reader as the only variable.
 //!
@@ -174,33 +173,9 @@ pub fn run(config: &AccuracyConfig) -> Result<Report> {
     anyhow::ensure!(!fixtures.is_empty(), "no fixtures matched");
 
     let mut runs: Vec<Run> = Vec::new();
-    let mut skipped: Vec<String> = Vec::new();
-
-    // Load the node's reader once — the models cost real time and memory, so
-    // never per page (the node itself is careful about exactly this).
-    let transcriber = match reader::load_ocrs() {
-        Ok(t) => Some(t),
-        Err(e) => {
-            skipped.push(format!("ocrs: {e:#}"));
-            None
-        }
-    };
 
     for fixture in &fixtures {
         let bytes = fs::read(&fixture.path)?;
-
-        if let Some(transcriber) = &transcriber {
-            eprintln!("reading {} with ocrs...", fixture.name);
-            let run = match reader::ocrs_lines(transcriber, &bytes) {
-                Ok(lines) => transcript_run(&endpoint, fixture, Reader::Ocrs, lines),
-                Err(e) => Run {
-                    fixture: fixture.name.clone(),
-                    reader: Reader::Ocrs,
-                    score: score::unreadable(&fixture.truth, format!("{e:#}")),
-                },
-            };
-            runs.push(run);
-        }
 
         eprintln!("reading {} with tesseract.js...", fixture.name);
         let run = match reader::tesseract_lines(&root.join("web"), &fixture.path) {
@@ -234,10 +209,10 @@ pub fn run(config: &AccuracyConfig) -> Result<Report> {
         }
     }
 
-    Ok(Report::new(runs, skipped, &fixture_names))
+    Ok(Report::new(runs, &fixture_names))
 }
 
-/// Code one transcript through the node's real request shape and score what
+/// Code one transcript under the shipping prompts and score what
 /// comes out. A reader that produced no lines never reaches the model: an empty
 /// transcript is "couldn't read this page", not a page with nothing on it.
 fn transcript_run(
