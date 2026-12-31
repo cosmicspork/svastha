@@ -1,6 +1,6 @@
 //! WASM bindings for the svastha trust contract. Thin `#[wasm_bindgen]` wrappers
 //! over [`svastha_core`] so the browser runs the exact same contract code as the
-//! relay and node — `core` stays pure (no JS attributes); the glue lives here.
+//! relay — `core` stays pure (no JS attributes); the glue lives here.
 //! Also wraps `svastha_import`'s C-CDA/FHIR mapping, so document import runs
 //! entirely client-side too (see the "import" section below).
 //!
@@ -492,15 +492,13 @@ pub fn event_id(content_json: &str) -> Result<String, JsError> {
 // --- retrieval: ranking, prompt, and citation grounding ---------------------
 //
 // The browser holds the decrypted vault, so it can retrieve and cite entirely on
-// its own — no processing node in the loop. These three bindings expose
-// `svastha-retrieval` so the PWA runs the *same* ranker and, more importantly,
-// the same citation contract the node runs, rather than a JS reimplementation
-// that could drift from it.
+// its own. These bindings expose `svastha-retrieval` so the PWA runs the shared
+// ranker and, more importantly, the shared citation contract, rather than a JS
+// reimplementation that could drift from it.
 //
 // Name and display-status resolution stay on the JS side deliberately: the
 // browser resolves a code through the in-vault name index and the offline
-// dictionary, which the node has no access to, so it produces better context
-// lines than the node can.
+// dictionary, neither of which this crate can reach.
 
 /// One candidate crossing from JS: an event plus the two things the caller
 /// resolves. Owned (the Rust `Candidate` borrows its event), so this is the
@@ -540,7 +538,7 @@ pub fn rank_context(
     // Per item, not all-or-nothing: a PWA left running on an older bundle can
     // meet an event this build's contract cannot decode, and one such event must
     // not turn every question into a raw serde error. Drop what will not decode
-    // and rank the rest — the same tolerance the node's ingest already applies.
+    // and rank the rest.
     let raw: Vec<serde_json::Value> = serde_json::from_str(candidates_json).map_err(to_js)?;
     let offered = raw.len();
     let inputs: Vec<CandidateInput> = raw
@@ -637,7 +635,7 @@ pub fn answer_scope_exclusions(events_json: &str, include_json: &str) -> Result<
 //
 // The browser transcribes a page locally (a PDF's text layer, or the on-device
 // recognizer), sends only that text for coding, and maps the reply here through
-// the same validator the node uses — including the source-line guard, which is
+// the shared validator — including the source-line guard, which is
 // what stops a value being attached to the analyte on a different row.
 
 /// The system instruction for coding transcribed medical text.

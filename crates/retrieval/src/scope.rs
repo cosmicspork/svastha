@@ -5,17 +5,15 @@
 //! inference endpoint — with no separate consent, and no way for the owner to
 //! know it happened. The categories the owner already treats as opt-in for a
 //! doctor share (`CATEGORY_META`'s `sensitive` flag in `web/src/lib/category.ts`
-//! — cycle and mind) are therefore **excluded from retrieval by default**, on the
-//! device and on the node alike, and included only where the owner has said so.
+//! — cycle and mind) are therefore **excluded from retrieval by default**, and
+//! included only where the owner has said so.
 //!
 //! ## Why the classification lives here
 //!
-//! The web has been the single classification authority (`category.ts`), which is
-//! fine while only the browser filters. The node filters too now, so the rule has
-//! to exist in Rust as well — and it lives in this crate rather than in the node
-//! so the browser can reach the same code through WASM and a parity test can
-//! assert the two exclude the identical set (see `answer_scope_exclusions` in
-//! `crates/wasm`). Only the **sensitive** half of the taxonomy is mirrored: the
+//! The app filters with its own `category.ts`. A native client of this crate
+//! needs the same rule in Rust, and keeping it here lets a parity test reach it
+//! through WASM and assert the two exclude the identical set (see
+//! `answer_scope_exclusions` in `crates/wasm`). Only the **sensitive** half of the taxonomy is mirrored: the
 //! rest of `categorize` decides colours and chips, which no Rust caller needs.
 //!
 //! ## Additive, and conservative when it cannot tell
@@ -112,8 +110,7 @@ pub fn sensitive_category(event: &Event) -> Option<SensitiveCategory> {
 
 /// The sensitive categories an answer may draw from. Default is **none** — a
 /// question is answered from the ordinary record until the owner turns a
-/// category on, and a node that has never heard from an owner is in exactly that
-/// state.
+/// category on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AnswerScope {
     include: BTreeSet<SensitiveCategory>,
@@ -150,9 +147,9 @@ impl AnswerScope {
     ///
     /// A reply's `ok` says whether *that command* was applied; this says what is
     /// in force **now**. The two are different questions, and the client needs
-    /// the second one to check that the node ended up where it asked rather than
+    /// the second one to check that the replier ended up where it asked rather than
     /// trusting a boolean — with several devices, a command can be understood,
-    /// answered, and still not be the instruction the node settled on.
+    /// answered, and still not be the instruction that settled.
     ///
     /// Wire format, so the wording is fixed even though the prose around it is
     /// not: square brackets, the literal `scope: `, category wire names in
@@ -166,8 +163,8 @@ impl AnswerScope {
     }
 
     /// An owner-facing description of what an answer may read — the text an
-    /// `admin_reply` carries back so the owner can check the node agrees with
-    /// the switches in the app.
+    /// `admin_reply` carries back so the owner can check it agrees with the
+    /// switches in the app.
     pub fn describe(&self) -> String {
         if self.include.is_empty() {
             return "no opt-in entries; answers read your ordinary record only".to_string();

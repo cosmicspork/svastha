@@ -2,18 +2,17 @@
 //! top matches into the context a model reads, and ground the model's answer back
 //! to the event ids it was actually given.
 //!
-//! Native and WASM both build this, so the processing node and the browser run
-//! one ranker and one **citation contract** rather than two that can drift.
+//! Native and WASM both build this, so every client runs one ranker and one
+//! **citation contract** rather than several that can drift.
 //!
 //! ## Where tenancy isolation lives
 //!
 //! [`rank`] scores exactly the [`Candidate`]s it is handed and nothing else, and
 //! [`ground`] can only return ids drawn from the [`ContextItem`]s it is handed.
 //! So a citation is always an id the caller supplied — but *which* vault those
-//! candidates came from is the caller's guarantee to make, not this crate's. The
-//! node keeps that guarantee structurally by building candidates from a single
-//! owner's `VaultIndex`; a caller that pooled two owners' events into one slice
-//! would defeat it, and no signature here would stop them.
+//! candidates came from is the caller's guarantee to make, not this crate's. A
+//! caller that pooled two owners' events into one slice would defeat it, and no
+//! signature here would stop them.
 //!
 //! ## Honest, personal-scale retrieval
 //!
@@ -25,9 +24,8 @@
 //!
 //! A [`Candidate`] arrives with its display `name` and its curated `status`
 //! already resolved. That split is deliberate: the browser resolves a name
-//! through an offline terminology dictionary the node does not carry, so the
-//! same code here would produce worse context on one client than the other if it
-//! owned resolution. Status still shapes both the rendering (`[current]`/`[past]`)
+//! through an offline terminology dictionary this crate does not carry, so it
+//! would produce worse context if it owned resolution. Status still shapes both the rendering (`[current]`/`[past]`)
 //! and the ranking — a "what am I *currently* taking" question demotes resolved
 //! concepts, and a "what did I *used to*..." question demotes active ones.
 //!

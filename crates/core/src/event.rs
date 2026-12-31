@@ -60,7 +60,7 @@ pub struct Provenance {
 }
 
 /// Attestation that this event began as a *proposal* — a draft suggested by some
-/// granted identity (a processing node, or a future human caregiver) that the
+/// granted identity (such as another person helping with the record) that the
 /// owner reviewed and signed. Optional and absent on every ordinary
 /// self-authored event: when the owner signs an approved proposal, this records
 /// *who* proposed it and *from what* source, so an approved event carries its own
@@ -71,7 +71,7 @@ pub struct Provenance {
 /// events sign byte-identically (see [`Event::signing_bytes`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposed {
-    /// The proposer's Ed25519 identity (lowercase hex), e.g. the node that ran
+    /// The proposer's Ed25519 identity (lowercase hex), e.g. whoever ran
     /// the extraction. Data the owner vouches for by signing, not a key verified
     /// here.
     pub by: String,
