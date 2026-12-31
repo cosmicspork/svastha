@@ -14,11 +14,10 @@ The rest of this file is about `accuracy`.
 
 ## What it measures
 
-The OCR pipeline ships with two page readers that have never been measured, and
-three defaults are waiting on numbers that do not exist:
+The app's page reader has never been measured, and two decisions are waiting on
+numbers that do not exist:
 
 - whether the browser's on-device reader can be **on by default**,
-- whether the node can work a **backlog unattended** (the bulk-read feature),
 - whether **handwriting** is worth supporting at all.
 
 `accuracy` produces those numbers. **Its results belong in the pull request that
@@ -30,19 +29,22 @@ PR is a default changed on a guess.
 A reader that transcribes a page perfectly and a reader that transcribes it into
 shuffled rows both produce plausible-looking text. The difference only appears
 after the text has been coded. So each reader's transcript goes through the
-**real** coding path — `svastha_import::extract::parse_lines`, sent with the
-node's own request shape — and the score is over the draft events that come out
+**real** coding path — `svastha_import::extract::parse_lines`, sent under
+the shipping prompts — and the score is over the draft events that come out
 of the far end. The reader is the only variable.
+
+The app sends one thing this harness does not: a column-aligned rendering of the
+page beside the numbered lines (`buildExtractionPrompt` in
+`web/src/lib/read-page.ts`). Scores here are for the numbered lines alone.
 
 ### The readers
 
 | Reader | What runs | Notes |
 |---|---|---|
-| `ocrs` | The node's own `svastha_node::transcribe` | Needs the `.rten` models; see below. |
 | `tesseract` | The real `web/src/lib/ocr-engine.ts` in a real Chromium, over the committed assets in `web/public/ocr` | Driven by `web/scripts/accuracy/read-page.ts`. Goes through `enableAssets()`, so the SHA-256 verification is exercised too. |
 | `vision` | The pre-#156 single-pass vision prompts, recovered from git history | `--vision` only. Scored through the **unverified** `extract::parse`, because it produces no transcript to cite against — which is the entire argument for the two-stage split. |
 
-Neither reader is reimplemented here. A harness that hand-rolled either would be
+The reader is not reimplemented here. A harness that hand-rolled it would be
 measuring the harness.
 
 ## Running it
@@ -66,7 +68,6 @@ useful for investigating one page, never for clearing a default.
 | `SVASTHA_DEVTOOL_MODEL` | Model id for coding transcripts. Defaults to `default`. |
 | `SVASTHA_DEVTOOL_VISION_MODEL` | Model id for `--vision`. No default; `--vision` refuses without it. |
 | `SVASTHA_DEVTOOL_API_KEY` | Sent as a bearer token when set. |
-| `SVASTHA_NODE_OCR_MODELS_DIR` | Where `text-detection.rten` and `text-recognition.rten` live. Without it the `ocrs` rows are skipped with a stated reason. The URLs and their pinned SHA-256s are in `Dockerfile.node`. |
 
 The exit code is non-zero when any gate fails or is inconclusive, so a run cannot
 be pasted into a PR as evidence without someone having read the verdict.
@@ -87,8 +88,6 @@ Each gate is per reader, over **every** fixture including the hand-style ones.
 
 - **`browser default-on gate`** — the browser reader must show zero cross-row
   mis-associations before on-device OCR can default to on.
-- **`node unattended / bulk-read gate`** — the same for the node's reader, before
-  it works a backlog with nobody watching.
 - **`handwriting decision`** — informational, never a verdict. Whether to support
   handwriting at all is the owner's call; this only puts numbers under it.
 
@@ -101,11 +100,11 @@ Three outcomes, and the third one matters:
 | `INCONCLUSIVE` | The reader never ran, or ran and proposed nothing. |
 
 `INCONCLUSIVE` exists because **zero cross-row is trivially true of a reader that
-reads nothing**, and the first real run of this harness hit exactly that: the
-node's `ocrs` reader transcribed a lab panel column-major, no finding could
+reads nothing**, and the first real run of this harness hit exactly that: a
+since-retired reader transcribed a lab panel column-major, no finding could
 verify against its cited line, and it proposed nothing at all. Reported as a
-`PASS`, that would have read as "the node is safe to run unattended". Silence
-does not clear a safety gate.
+`PASS`, that would have read as "safe to run". Silence does not clear a safety
+gate.
 
 ### Why cross-row is the gate
 

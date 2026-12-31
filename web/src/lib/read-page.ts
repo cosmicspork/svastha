@@ -231,7 +231,9 @@ export async function readAndPropose(
   ) as Coded
 
   if (coded.unparseable) {
-    throw new UnreadableAnswerError("Your endpoint's answer couldn't be read. Try again.")
+    throw new UnreadableAnswerError(
+      "The model's reply couldn't be used, so this page wasn't checked for entries. Try again.",
+    )
   }
 
   const record = buildProposalRecord({

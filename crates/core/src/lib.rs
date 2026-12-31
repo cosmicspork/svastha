@@ -1,7 +1,7 @@
 //! Svastha core: the trust contract shared across every component.
 //!
 //! This crate is the single source of truth for the encryption envelope and the
-//! event schema. It compiles to native (for the relay and the node) and to WASM
+//! event schema. It compiles to native (for the relay) and to WASM
 //! (for the Svelte web app), so the security-critical code exists in exactly one
 //! place. The relay never decrypts; it only verifies signatures.
 //!

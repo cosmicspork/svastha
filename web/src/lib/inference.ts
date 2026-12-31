@@ -8,11 +8,9 @@
 //      shape people run — a desktop model reached from a phone is a LAN
 //      address, exactly the case the browser refuses — so a self-hosted
 //      endpoint has to terminate TLS.
-//   2. **Batch paths are rejected**, mirroring `validate_inference_endpoint` in
-//      `crates/node/src/config.rs`: batch APIs retain inputs and outputs
+//   2. **Batch paths are rejected**: batch APIs retain inputs and outputs
 //      server-side, so pointing at one leaks plaintext beyond the trust
-//      boundary. Duplicated rather than shared because it is twenty lines and
-//      the alternative is a wasm round-trip for a string check.
+//      boundary.
 //   3. **The API key is sealed, not stored in `prefs`.** `prefs` is plaintext at
 //      rest — see {@link saveApiKey} for what it is sealed under, and why not
 //      the obvious key.
@@ -41,9 +39,8 @@ export interface InferenceConfig {
 }
 
 /**
- * Validate an endpoint for browser use. Mirrors the node's
- * `validate_inference_endpoint` and adds the constraint the node does not have:
- * a browser on an HTTPS page cannot reach an `http://` origin.
+ * Validate an endpoint for browser use. A browser on an HTTPS page cannot reach
+ * an `http://` origin, so that is refused here too.
  */
 export function validateEndpoint(raw: string): string | null {
   const endpoint = raw.trim()

@@ -259,7 +259,7 @@
           detail,
           text:
             result.dropped > 0
-              ? 'Nothing on this page could be read reliably enough to propose.'
+              ? "The model suggested entries for this page, but none passed the app's checks against it."
               : 'Nothing on this page looked like a record entry.',
           actions: [...carryOn, dismiss],
         }

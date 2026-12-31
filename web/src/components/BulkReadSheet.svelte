@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import Sheet from './Sheet.svelte'
   import {
+    describeSummary,
     readAttachmentPage,
     runBulkRead,
     type BulkPage,
@@ -17,6 +18,7 @@
     read: 0,
     nothingFound: 0,
     unreadable: 0,
+    unusableReply: 0,
     completed: 0,
     total: 0,
     stopped: false,
@@ -35,6 +37,7 @@
       read: 0,
       nothingFound: 0,
       unreadable: 0,
+      unusableReply: 0,
       completed: 0,
       total: pages.length,
       stopped: false,
@@ -94,7 +97,7 @@
       <p class="muted" data-testid="bulk-read-stopped">Stopped after this page.</p>
     {/if}
     <p class="summary" data-testid="bulk-read-summary">
-      {summary.read} read, {summary.nothingFound} nothing-found, {summary.unreadable} unreadable.
+      {describeSummary(summary)}
     </p>
     <button type="button" onclick={onclose} data-testid="bulk-read-close">Close</button>
   {:else if error}
