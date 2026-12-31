@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { defineConfig } from 'vite'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { VitePWA } from 'vite-plugin-pwa'
+import { UI_DIR, uiAlias } from './ui-alias.ts'
 
 // The release version release-please maintains for the whole workspace — the
 // web app has no version of its own (package.json stays 0.0.0), so the About
@@ -25,9 +26,19 @@ export default defineConfig({
   // TAURI_ENV_* reaches the app as import.meta.env.TAURI_ENV_PLATFORM, which
   // lib/native.ts reads; the browser build never has it set.
   envPrefix: ['VITE_', 'TAURI_ENV_'],
-  server: TAURI_DEV_HOST
-    ? { host: TAURI_DEV_HOST, strictPort: true, hmr: { protocol: 'ws', host: TAURI_DEV_HOST, port: 1421 } }
-    : undefined,
+  resolve: {
+    alias: uiAlias,
+    // The package's components are compiled here against this app's own Svelte,
+    // even where packages/ui has one installed for its tests.
+    dedupe: ['svelte'],
+  },
+  server: {
+    // packages/ui sits outside web/, which is all the dev server serves by default.
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), UI_DIR] },
+    ...(TAURI_DEV_HOST
+      ? { host: TAURI_DEV_HOST, strictPort: true, hmr: { protocol: 'ws', host: TAURI_DEV_HOST, port: 1421 } }
+      : {}),
+  },
   plugins: [
     svelte(),
     VitePWA({

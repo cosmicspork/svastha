@@ -11,6 +11,7 @@ default:
 
 web-install:
     cd web && bun install
+    cd packages/ui && bun install
 
 web-dev:
     cd web && bun run dev
@@ -21,7 +22,11 @@ web-build:
 web-check:
     cd web && bun run check
 
-# regenerate the app icon SVGs and PNGs from src/lib/mark.ts (manual; commit the output)
+# the shared UI package on its own: types, tokens, theme and components
+ui-check:
+    cd packages/ui && bun install && bun run check && bun test
+
+# regenerate the app icon SVGs and PNGs from packages/ui/mark.ts (manual; commit the output)
 web-icons:
     cd web && bun run icons
 
@@ -118,6 +123,6 @@ accuracy *args:
 ci-check:
     bash .github/scripts/has-code.test.sh
 
-check: ci-check fmt-check clippy relay-core-check web-check
+check: ci-check fmt-check clippy relay-core-check ui-check web-check
 
 all: check build test web-build tauri-check

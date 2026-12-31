@@ -6,7 +6,7 @@
   import { setSession } from '../lib/session.svelte'
   import { get } from '../lib/db'
   import Sheet from '../components/Sheet.svelte'
-  import Mark from '../components/Mark.svelte'
+  import { Mark } from '@svastha/ui/svelte'
 
   let passphrase = $state('')
   let showPassphrase = $state(false)

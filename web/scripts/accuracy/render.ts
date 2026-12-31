@@ -9,7 +9,7 @@
 // comparison. So the PNGs under `fixtures/ocr/` are the fixture; this script is
 // how they were made and how to make them again deliberately.
 //
-// Fonts come from the app's own `@fontsource` packages, inlined as data URIs
+// Fonts come from the `@fontsource` package, inlined as data URIs
 // rather than named, so at least the typeset pages do not depend on what
 // happens to be installed. The hand-style pages have no such option — see
 // `CURSIVE_STACK`.

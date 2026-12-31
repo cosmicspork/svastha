@@ -10,6 +10,8 @@ event schema, relay protocol). It is the source of truth.
 - `crates/core`: Rust trust contract (envelope and event schema), compiles to
   native and WASM. Single source of truth. The relay never decrypts.
 - `crates/relay`: zero-knowledge store-and-forward server (Rust).
+- `packages/ui`: design tokens, base styles, fonts, theme and shared Svelte
+  components, compiled into `web` from source.
 - `web`: Svelte 5 PWA (bun + Vite), local-first, consumes `core` via WASM.
 
 ## Tooling

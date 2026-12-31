@@ -1,5 +1,5 @@
 // Generates every app-icon asset from the one geometry definition in
-// src/lib/mark.ts: the three SVG masters, plus the four PNGs the web manifest
+// packages/ui/mark.ts: the three SVG masters, plus the four PNGs the web manifest
 // and iOS actually load. Run with bun, from web/:
 //
 //   bun run icons
@@ -17,13 +17,13 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
-import { fiddlehead, VIEW_BOX } from '../../src/lib/mark.ts'
+import { fiddlehead, VIEW_BOX } from '../../../packages/ui/mark.ts'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const PUBLIC_DIR = join(SCRIPT_DIR, '..', '..', 'public')
 const ICONS_DIR = join(PUBLIC_DIR, 'icons')
 
-// Mirrors --bg / --action in src/styles/tokens.css. Duplicated rather than
+// Mirrors --bg / --action in packages/ui/tokens.css. Duplicated rather than
 // imported because a build script cannot read CSS custom properties; if the
 // palette moves there, move it here in the same commit.
 const PLATE_LIGHT = '#F2F5F1'
