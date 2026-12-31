@@ -262,10 +262,13 @@ describe('the offline copy', () => {
     }
     await enableAssets()
     for (let i = 0; i < 3; i++) expect(await assetsEnabled()).toBe(true)
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    const fetched = (name: string) =>
+      fetchMock.mock.calls.filter(([url]) => (url as string).endsWith(name))
+    // The background attempt has to reach its last file before this test ends,
+    // or that fetch is counted against the next one.
+    await vi.waitFor(() => expect(fetched('eng.traineddata')).toHaveLength(2))
     // One download to switch on and one background attempt, not one per read.
-    const workers = fetchMock.mock.calls.filter(([url]) => (url as string).endsWith('worker.min.js'))
-    expect(workers).toHaveLength(2)
+    expect(fetched('worker.min.js')).toHaveLength(2)
   })
 
   it('is fetched past every cache, so old bytes are never what gets verified', async () => {
