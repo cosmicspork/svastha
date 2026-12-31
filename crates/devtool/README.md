@@ -33,9 +33,10 @@ after the text has been coded. So each reader's transcript goes through the
 the shipping prompts — and the score is over the draft events that come out
 of the far end. The reader is the only variable.
 
-The app sends one thing this harness does not: a column-aligned rendering of the
-page beside the numbered lines (`buildExtractionPrompt` in
-`web/src/lib/read-page.ts`). Scores here are for the numbered lines alone.
+The model is sent the page exactly as the app sends it: a column-aligned
+rendering beside the numbered lines. The browser side returns that text from the
+app's own `renderPages` (`web/src/lib/ocr-layout.ts`), so nothing here renders a
+page a second way.
 
 ### The readers
 

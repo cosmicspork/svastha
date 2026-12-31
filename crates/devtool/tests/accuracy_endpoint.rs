@@ -16,7 +16,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 
-use svastha_devtool::accuracy::reader::Endpoint;
+use svastha_devtool::accuracy::reader::{Endpoint, Transcript};
 use svastha_devtool::accuracy::score::{score, Expected, Truth};
 
 /// A one-shot chat-completions server. Returns its base URL and a channel
@@ -96,6 +96,18 @@ fn lines() -> Vec<String> {
     .collect()
 }
 
+/// What the browser reader hands over for those lines, columns first.
+fn transcript() -> Transcript {
+    Transcript {
+        lines: lines(),
+        prompt: "The page, with columns preserved:\n\
+                 Sodium        139    mmol/L\n\n\
+                 The same page, one numbered line per row:\n\
+                 [4] Sodium 139 mmol/L 135-145"
+            .into(),
+    }
+}
+
 fn truth() -> Truth {
     Truth {
         page: "cmp-panel.png".into(),
@@ -126,7 +138,9 @@ fn a_transcript_reaches_the_endpoint_and_its_answer_is_scored() {
     ]}"#;
     let (url, requests) = mock_endpoint(reply);
 
-    let answer = endpoint(url).code(&lines()).expect("coding round-trip");
+    let answer = endpoint(url)
+        .code(&transcript())
+        .expect("coding round-trip");
     let sent = requests.recv().expect("the endpoint saw a request");
 
     // The transcript went out numbered, which is what a finding cites back to.
@@ -134,6 +148,8 @@ fn a_transcript_reaches_the_endpoint_and_its_answer_is_scored() {
         sent.contains("[4] Sodium 139 mmol/L 135-145"),
         "sent: {sent}"
     );
+    // ...beside the column view, which the app sends too.
+    assert!(sent.contains("Sodium        139    mmol/L"), "sent: {sent}");
     // ...under the shipping prompt, not one this harness invented.
     assert!(sent.contains("code already-transcribed medical text"));
     assert!(sent.contains("\"model\":\"mock-model\""));
@@ -157,7 +173,9 @@ fn a_cross_row_answer_is_dropped_when_verified_and_counted_when_not() {
          "display":"Potassium","value_quantity":"139","unit":"mmol/L","confidence":0.9}
     ]}"#;
     let (url, _requests) = mock_endpoint(reply);
-    let answer = endpoint(url).code(&lines()).expect("coding round-trip");
+    let answer = endpoint(url)
+        .code(&transcript())
+        .expect("coding round-trip");
 
     let verified = score(
         &truth(),
@@ -176,7 +194,9 @@ fn a_cross_row_answer_is_dropped_when_verified_and_counted_when_not() {
 #[test]
 fn a_non_schema_reply_is_unparseable_rather_than_an_empty_page() {
     let (url, _requests) = mock_endpoint("I'm sorry, I can't help with medical documents.");
-    let answer = endpoint(url).code(&lines()).expect("coding round-trip");
+    let answer = endpoint(url)
+        .code(&transcript())
+        .expect("coding round-trip");
 
     let extraction = svastha_import::extract::parse_lines(&answer, &lines());
     assert_eq!(
@@ -193,7 +213,7 @@ fn a_non_schema_reply_is_unparseable_rather_than_an_empty_page() {
 #[test]
 fn an_unreachable_endpoint_is_an_error_not_a_zero_score() {
     // Port 1 on loopback: nothing listens, and connecting fails immediately.
-    let result = endpoint("http://127.0.0.1:1/v1".into()).code(&lines());
+    let result = endpoint("http://127.0.0.1:1/v1".into()).code(&transcript());
     assert!(
         result.is_err(),
         "a refused connection must not read as an answer"

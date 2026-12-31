@@ -40,7 +40,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use reader::{Endpoint, Reader};
+use reader::{Endpoint, Reader, Transcript};
 use report::{Report, Run};
 use score::Truth;
 
@@ -178,8 +178,8 @@ pub fn run(config: &AccuracyConfig) -> Result<Report> {
         let bytes = fs::read(&fixture.path)?;
 
         eprintln!("reading {} with tesseract.js...", fixture.name);
-        let run = match reader::tesseract_lines(&root.join("web"), &fixture.path) {
-            Ok(lines) => transcript_run(&endpoint, fixture, Reader::Tesseract, lines),
+        let run = match reader::tesseract_transcript(&root.join("web"), &fixture.path) {
+            Ok(transcript) => transcript_run(&endpoint, fixture, Reader::Tesseract, &transcript),
             Err(e) => Run {
                 fixture: fixture.name.clone(),
                 reader: Reader::Tesseract,
@@ -219,19 +219,19 @@ fn transcript_run(
     endpoint: &Endpoint,
     fixture: &Fixture,
     which: Reader,
-    lines: Vec<String>,
+    transcript: &Transcript,
 ) -> Run {
-    if lines.is_empty() {
+    if transcript.lines.is_empty() {
         return Run {
             fixture: fixture.name.clone(),
             reader: which,
             score: score::unreadable(&fixture.truth, "no text recognized".into()),
         };
     }
-    let score = match endpoint.code(&lines) {
+    let score = match endpoint.code(transcript) {
         Ok(answer) => score::score(
             &fixture.truth,
-            &svastha_import::extract::parse_lines(&answer, &lines),
+            &svastha_import::extract::parse_lines(&answer, &transcript.lines),
         ),
         Err(e) => score::unreadable(&fixture.truth, format!("{e:#}")),
     };

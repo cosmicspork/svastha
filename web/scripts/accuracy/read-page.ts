@@ -1,7 +1,10 @@
-// Read one page with the browser's on-device reader and print its transcript.
+// Read one page with the browser's on-device reader and print what the app would
+// send for coding.
 //
-// Invoked by `cargo run -p svastha-devtool -- accuracy`; prints one JSON array
-// of line strings on **stdout** and nothing else, with progress on stderr.
+// Invoked by `cargo run -p svastha-devtool -- accuracy`; prints one JSON object
+// on **stdout** and nothing else, with progress on stderr: `lines`, the transcript
+// a finding is checked against, and `prompt`, the app's own rendering of the page
+// (`renderPages`).
 //
 // ## Why this drives a real browser
 //
@@ -38,6 +41,7 @@ declare const Bun: {
     entrypoints: string[]
     target: 'browser'
     format: 'iife'
+    define: Record<string, string>
   }): Promise<{
     success: boolean
     logs: unknown[]
@@ -81,7 +85,8 @@ const ASSET_MIME: Record<string, string> = {
 const ENTRY = `
 import { recognizeImage } from ${JSON.stringify(join(WEB, 'src/lib/ocr-engine.ts'))}
 import { enableAssets } from ${JSON.stringify(join(WEB, 'src/lib/ocr-assets.ts'))}
-globalThis.__accuracy = { recognizeImage, enableAssets }
+import { renderPages } from ${JSON.stringify(join(WEB, 'src/lib/ocr-layout.ts'))}
+globalThis.__accuracy = { recognizeImage, enableAssets, renderPages }
 `
 
 async function bundleReader(work: string): Promise<string> {
@@ -90,6 +95,9 @@ async function bundleReader(work: string): Promise<string> {
     entrypoints: [join(work, 'entry.ts')],
     target: 'browser',
     format: 'iife',
+    // Vite fills this in for the app. Left alone it reaches the page as written,
+    // and a classic script holding `import.meta` does not parse at all.
+    define: { 'import.meta.env': '{}' },
   })
   if (!built.success) {
     throw new Error(`could not bundle the reader: ${built.logs.map(String).join('\n')}`)
@@ -156,15 +164,15 @@ async function main(): Promise<void> {
       page.setDefaultTimeout(PAGE_TIMEOUT_MS)
       await page.goto(`http://127.0.0.1:${port}/`)
 
-      const lines: string[] = await withTimeout(
+      const transcript: { lines: string[]; prompt: string } = await withTimeout(
         page.evaluate(
         `(async () => {
-           const { recognizeImage, enableAssets } = globalThis.__accuracy
+           const { recognizeImage, enableAssets, renderPages } = globalThis.__accuracy
            // The real opt-in, hashes and all — not a flag flipped past it.
            await enableAssets()
            const bytes = new Uint8Array(await (await fetch('/page')).arrayBuffer())
            const read = await recognizeImage(bytes, ${JSON.stringify(mime)})
-           return read.map((l) => l.text).filter((t) => t !== '')
+           return { lines: read.map((l) => l.text), prompt: renderPages([read]) }
          })()`,
         ),
         PAGE_TIMEOUT_MS,
@@ -173,7 +181,7 @@ async function main(): Promise<void> {
 
       // stdout carries the transcript and nothing else — the Rust side parses
       // it whole.
-      console.log(JSON.stringify(lines))
+      console.log(JSON.stringify(transcript))
     } finally {
       try {
         await browser?.close()
