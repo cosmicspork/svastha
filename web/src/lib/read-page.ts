@@ -284,7 +284,7 @@ export interface ReadNotice {
 
 export interface ReadNoticeAction {
   label: string
-  /** Styled with the app's own button classes (see `styles/base.css`). */
+  /** Styled with the app's own button classes (see `packages/ui/base.css`). */
   kind: 'primary' | 'tonal' | 'ghost'
   onclick: () => void | Promise<void>
 }

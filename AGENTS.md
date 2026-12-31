@@ -13,6 +13,8 @@ event schema, relay protocol). It is the source of truth.
 - `crates/node`: optional trusted processing client (Rust); reads pages
   in-process and delegates coding/answering inference to an
   OpenAI-compatible endpoint. The app can do both without it.
+- `packages/ui`: design tokens, base styles, fonts, theme and shared Svelte
+  components, compiled into `web` from source.
 - `web`: Svelte 5 PWA (bun + Vite), local-first, consumes `core` via WASM.
 
 ## Tooling

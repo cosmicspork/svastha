@@ -1,9 +1,4 @@
-import '@fontsource/young-serif/400.css'
-import '@fontsource/atkinson-hyperlegible/400.css'
-import '@fontsource/atkinson-hyperlegible/700.css'
-import '@fontsource/ibm-plex-mono/400.css'
-import './styles/tokens.css'
-import './styles/base.css'
+import '@svastha/ui/index.css' // fonts, tokens, then the base styles
 import { mount } from 'svelte'
 import App from './App.svelte'
 import { notifyAppUpdate } from './lib/notifications'

@@ -1,6 +1,5 @@
-/* Global reset and element defaults, built on ./tokens.css. Fonts are imported
-   from @fontsource packages in main.ts, not here, so this file has no network
-   dependency. */
+/* Global reset and element defaults, built on ./tokens.css. Fonts are in
+   ./fonts.css. */
 
 *,
 *::before,

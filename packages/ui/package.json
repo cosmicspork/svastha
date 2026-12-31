@@ -1,0 +1,32 @@
+{
+  "name": "@svastha/ui",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Svastha's design tokens, base styles, fonts, theme handling and Svelte components.",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": "./theme.ts",
+    "./index.css": "./index.css",
+    "./fonts.css": "./fonts.css",
+    "./tokens.css": "./tokens.css",
+    "./base.css": "./base.css",
+    "./mark": "./mark.ts",
+    "./svelte": "./svelte/index.ts"
+  },
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.0",
+    "svelte": "^5.55.5",
+    "svelte-check": "^4.4.8",
+    "typescript": "~6.0.2"
+  },
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  }
+}

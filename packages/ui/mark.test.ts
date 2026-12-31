@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { fiddlehead, VIEW_BOX } from '../mark'
+import { describe, expect, it } from 'bun:test'
+import { fiddlehead, VIEW_BOX } from './mark'
 
 /** Every coordinate pair in a path built only from M / C / Z commands. */
 function points(d: string): Array<[number, number]> {

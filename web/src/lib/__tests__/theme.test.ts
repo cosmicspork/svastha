@@ -6,11 +6,8 @@ import { loadTheme, type ThemePref } from '../theme'
 // each test starts from an empty `prefs` store.
 beforeEach(deleteDb)
 
-// Only loadTheme is covered here: setTheme/applyTheme touch `document`
-// (data-theme attribute, theme-color metas), and this suite runs under
-// vitest's `environment: 'node'` (see vitest.config.ts) with no DOM shim at
-// all — not even happy-dom — so there's nothing to assert against without
-// widening that config for the whole lib/ suite.
+// Only the stored preference is covered here; packages/ui/theme.test.ts covers
+// what applyTheme does to the page.
 describe('loadTheme', () => {
   it('defaults to system when no preference is stored', async () => {
     expect(await loadTheme()).toBe('system')

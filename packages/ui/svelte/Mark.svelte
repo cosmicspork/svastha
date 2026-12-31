@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fiddlehead, VIEW_BOX } from '../lib/mark'
+  import { fiddlehead, VIEW_BOX } from '../mark'
 
   let { small = false }: { small?: boolean } = $props()
 

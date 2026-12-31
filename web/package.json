@@ -15,6 +15,7 @@
     "tauri": "TAURI_APP_PATH=../src-tauri TAURI_FRONTEND_PATH=. tauri"
   },
   "devDependencies": {
+    "@fontsource/ibm-plex-mono": "^5.2.7",
     "@playwright/test": "^1.49.0",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tauri-apps/cli": "2.12.5",
@@ -31,9 +32,6 @@
     "wrangler": "^4"
   },
   "dependencies": {
-    "@fontsource/atkinson-hyperlegible": "^5.2.8",
-    "@fontsource/ibm-plex-mono": "^5.2.7",
-    "@fontsource/young-serif": "^5.2.7",
     "@tauri-apps/api": "2.12.5",
     "fflate": "^0.8.3",
     "jsqr": "^1.4.0",

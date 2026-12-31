@@ -2,7 +2,7 @@
 //
 // Held as geometry, not traced path data, so every shipping size derives from
 // one definition and the in-app mark cannot drift from the committed icons.
-// components/Mark.svelte renders it; scripts/build-icons/build.ts writes the
+// svelte/Mark.svelte renders it; web/scripts/build-icons/build.ts writes the
 // SVG and PNG assets from the same call.
 //
 // The spiral is logarithmic (r = R0·e^{K·θ}), sampled into an outer and inner

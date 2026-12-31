@@ -14,7 +14,17 @@
      */
     "allowJs": true,
     "checkJs": true,
-    "moduleDetection": "force"
+    "moduleDetection": "force",
+    // @svastha/ui from the repository, as ui-alias.ts resolves it. `svelte` is
+    // named too, so that the package's components are checked against this
+    // app's copy and packages/ui needs no install of its own.
+    "paths": {
+      "@svastha/ui": ["../packages/ui/theme.ts"],
+      "@svastha/ui/svelte": ["../packages/ui/svelte/index.ts"],
+      "@svastha/ui/*": ["../packages/ui/*"],
+      "svelte": ["./node_modules/svelte/types/index.d.ts"],
+      "svelte/*": ["./node_modules/svelte/*"]
+    }
   },
   "include": ["src/**/*.ts", "src/**/*.js", "src/**/*.svelte"],
   // src/sw.ts needs the `WebWorker` lib (ServiceWorkerGlobalScope, PushEvent,

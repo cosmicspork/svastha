@@ -29,6 +29,26 @@
   --danger: light-dark(#a33a3a, #e07a7a);
   --danger-muted: light-dark(#f4e1e1, #3a2223);
 
+  /* Ink and edge versions of hues whose base value is too light to read or to
+     bound a control. tokens.test.ts holds each pairing to its WCAG ratio. */
+  --action-ink: light-dark(#2f5a40, #8fc3a3); /* fern as text, also on --action-muted */
+  --on-action: light-dark(#f7faf6, #0f1512); /* text on an --action fill */
+  --flare-ink: light-dark(#73490a, #ecbd6c); /* amber as text; --flare is a fill and edge only */
+  --border-strong: light-dark(#7d8b84, #6f7f78); /* edge of an input, checkbox or switch */
+
+  /* Further record hues, after --person-a/b, so each record a person can open
+     has its own. Never the only signal: the name is always beside it. */
+  --person-c: light-dark(#2e7482, #6fb7c2);
+  --person-d: light-dark(#7a6a2f, #c2b56e);
+  --person-e: light-dark(#7d4a74, #c79bc0);
+  --person-c-muted: light-dark(#dcecee, #1f3236);
+  --person-d-muted: light-dark(#eeead8, #33301f);
+  --person-e-muted: light-dark(#f0e4ee, #33232f);
+
+  /* Charts */
+  --band: light-dark(#dcebe1, #24372d); /* target band */
+  --grid: light-dark(#e4e9e2, #27312d); /* gridlines */
+
   /* Spine/chip category hues — deliberately distinct from --person-a/b so a
      category dot is never mistaken for the owner-hue spine rule. Placeholder
      palette; a design pass can retune the exact values without touching
@@ -81,13 +101,18 @@
   --radius-lg: 0.75rem;
   --radius-full: 999px;
 
+  /* --- layout --- */
+  --rail-compact: 96px;
+  --rail-wide: 236px;
+  --read: 36rem; /* comfortable form and reading width */
+
   /* --- motion --- */
   --duration-fast: 120ms;
   --duration-base: 200ms;
 }
 
 /* `color-scheme: light dark` (above) lets each light-dark() track the OS. An
-   explicit data-theme attribute (set by lib/theme.ts) overrides that per the
+   explicit data-theme attribute (set by ./theme.ts) overrides that per the
    in-app preference — forcing `color-scheme` to a single value makes every
    light-dark() resolve to just that side, regardless of the OS setting. */
 :root[data-theme='light'] {
