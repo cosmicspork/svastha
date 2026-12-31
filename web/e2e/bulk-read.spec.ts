@@ -92,3 +92,35 @@ test('bulk reader stops after its current page, keeps drafts, and resumes the re
   await expect(page.getByTestId('bulk-read-close')).toBeVisible()
   await expect(page).toHaveURL(/#\/settings\/ai$/)
 })
+
+test('a page whose replies are never usable stops being offered until the model changes', async ({ page }) => {
+  let requests = 0
+  await page.route('**/stub/v1/chat/completions', (route) => {
+    requests++
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ choices: [{ message: { content: 'synthetic malformed answer' } }] }),
+    })
+  })
+  await onboardViaUI(page)
+  await configureEndpoint(page)
+  await openLog(page, 'paper')
+  await page.getByTestId('paper-file-pdf').setInputFiles(PDF)
+  await page.getByTestId('save').click()
+  await page.getByTestId('bulk-read-import-decline').click()
+
+  await page.evaluate(() => (window.location.hash = '#/settings/ai'))
+  for (let run = 1; run <= 3; run++) {
+    await page.getByTestId('bulk-read-start').click()
+    await page.getByTestId('bulk-read-close').click()
+  }
+  await expect(page.getByTestId('bulk-read-set-aside')).toContainText('1 page is no longer offered')
+  await expect(page.getByTestId('bulk-read-card')).toHaveCount(0)
+  expect(requests).toBe(3)
+
+  await page.getByTestId('inference-model').fill('another-model')
+  await page.getByTestId('inference-save').click()
+  await expect(page.getByTestId('bulk-read-card')).toBeVisible()
+  await expect(page.getByTestId('bulk-read-set-aside')).toHaveCount(0)
+})

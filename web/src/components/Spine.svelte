@@ -13,6 +13,7 @@
   import AttachmentViewer from './AttachmentViewer.svelte'
   import {
     readAndPropose,
+    GAVE_UP_TEXT,
     ReadingOffError,
     type ReadNotice,
     type ReadNoticeAction,
@@ -259,7 +260,7 @@
           detail,
           text:
             result.dropped > 0
-              ? "The model suggested entries for this page, but none passed the app's checks against it."
+              ? `The model suggested entries for this page, but none passed the app's checks against it.${result.gaveUp ? ` ${GAVE_UP_TEXT}` : ''}`
               : 'Nothing on this page looked like a record entry.',
           actions: [...carryOn, dismiss],
         }

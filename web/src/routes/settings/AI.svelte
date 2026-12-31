@@ -22,7 +22,8 @@
   import { CATEGORY_META, type Category } from '../../lib/category'
   import Sheet from '../../components/Sheet.svelte'
   import BulkReadSheet from '../../components/BulkReadSheet.svelte'
-  import { unreadAttachmentPages, type BulkPage } from '../../lib/bulk-read'
+  import { readingBacklog, type BulkPage } from '../../lib/bulk-read'
+  import { MAX_UNUSABLE_REPLIES } from '../../lib/read-attempts'
 
   let endpoint = $state('')
   let model = $state('')
@@ -53,7 +54,14 @@
   let ocrProgress = $state(0)
   let ocrSizeMb = $state(0)
   let unreadPages = $state<BulkPage[]>([])
+  let setAsideCount = $state(0)
   let showBulkRead = $state(false)
+
+  async function loadBacklog(): Promise<void> {
+    const backlog = await readingBacklog()
+    unreadPages = backlog.unread
+    setAsideCount = backlog.setAside.length
+  }
 
   // Opt-in entries. Off unless the owner turns them on — see answerScope.ts.
   // What each category actually covers, said in the owner's words rather than
@@ -79,7 +87,7 @@
       // here rather than silently sending requests with no credential.
       keyStoredButUnreadable = !config.apiKey && (await hasStoredApiKey())
     }
-    unreadPages = await unreadAttachmentPages()
+    await loadBacklog()
   })
 
   async function beginSave(e: SubmitEvent) {
@@ -112,6 +120,8 @@
       // Key first: it is the only step that can fail on a locked vault, and a
       // configured endpoint with no credential is worse than no save at all.
       await saveInferenceConfig(endpoint, model, apiKey)
+      // A different model gets a fresh try at the pages the last one failed.
+      await loadBacklog()
       apiKey = ''
       keyStoredButUnreadable = false
       endpoint = normalizeEndpoint(endpoint)
@@ -173,7 +183,7 @@
 
   async function closeBulkRead(): Promise<void> {
     showBulkRead = false
-    unreadPages = await unreadAttachmentPages()
+    await loadBacklog()
   }
 
   /**
@@ -394,6 +404,14 @@
         Read pages
       </button>
     </div>
+  {/if}
+  {#if setAsideCount > 0}
+    <p class="muted note" data-testid="bulk-read-set-aside">
+      {setAsideCount === 1 ? '1 page is' : `${setAsideCount} pages are`} no longer offered, because
+      the model's replies couldn't be used {MAX_UNUSABLE_REPLIES} times in a row. Choose a different
+      model to have {setAsideCount === 1 ? 'it' : 'them'} offered again, or open a page and read it
+      yourself with "Read this page".
+    </p>
   {/if}
 </section>
 
