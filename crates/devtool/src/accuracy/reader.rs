@@ -49,13 +49,24 @@ impl std::fmt::Display for Reader {
 
 // ------------------------------------------------------------ tesseract
 
+/// One page as the browser reader handed it over.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Transcript {
+    /// The rows a cited line number resolves against.
+    pub lines: Vec<String>,
+    /// The page as the app's prompt shows it: the column view, then the numbered
+    /// lines. Rendered by the app's code, because the columns need word positions
+    /// that never leave the browser and a second renderer here could drift.
+    pub prompt: String,
+}
+
 /// Run the browser reader over one page by driving a real Chromium.
 ///
 /// Shelling out to bun rather than reimplementing tesseract.js in Rust is the
 /// point: `web/scripts/accuracy/read-page.ts` loads the same module the app
 /// loads, from the same origin, over the same committed assets, and returns the
 /// same `groupLines` output the coding step would receive in the app.
-pub fn tesseract_lines(web_dir: &Path, page: &Path) -> Result<Vec<String>> {
+pub fn tesseract_transcript(web_dir: &Path, page: &Path) -> Result<Transcript> {
     let out = Command::new("bun")
         .arg("run")
         .arg("scripts/accuracy/read-page.ts")
@@ -72,12 +83,12 @@ pub fn tesseract_lines(web_dir: &Path, page: &Path) -> Result<Vec<String>> {
         );
     }
 
-    // The script prints progress on stderr and exactly one JSON array on stdout,
+    // The script prints progress on stderr and exactly one JSON object on stdout,
     // so bun's own noise cannot corrupt the transcript.
     let stdout = String::from_utf8(out.stdout).context("the browser reader printed non-UTF-8")?;
     serde_json::from_str(stdout.trim()).with_context(|| {
         format!(
-            "the browser reader printed something that is not a JSON array of lines: {}",
+            "the browser reader printed something that is not a transcript: {}",
             stdout.trim()
         )
     })
@@ -136,17 +147,15 @@ impl Endpoint {
         })
     }
 
-    /// Code a transcript: the shipping prompts plus the numbered lines. Returns
-    /// the model's raw answer for `parse_lines`.
-    ///
-    /// The app also sends a column-aligned rendering of the page
-    /// (`buildExtractionPrompt` in `web/src/lib/read-page.ts`), which needs the
-    /// word geometry this harness does not carry.
-    pub fn code(&self, lines: &[String]) -> Result<String> {
+    /// Code a transcript: the shipping prompts plus the app's own rendering of
+    /// the page, so the model sees what `buildExtractionPrompt` in
+    /// `web/src/lib/read-page.ts` would have sent it. Returns the model's raw
+    /// answer for `parse_lines`.
+    pub fn code(&self, transcript: &Transcript) -> Result<String> {
         let user = format!(
-            "{}\n\nThe page, one numbered line per row:\n{}",
+            "{}\n\n{}",
             svastha_import::extract::USER_PROMPT,
-            numbered(lines)
+            transcript.prompt
         );
         self.chat(
             &self.model,
@@ -204,17 +213,6 @@ fn validate_endpoint(endpoint: &str) -> Result<(), &'static str> {
         return Err("looks like a Batch API path; use a synchronous endpoint");
     }
     Ok(())
-}
-
-/// The transcript a finding cites against: `[1] Sodium 139 mmol/L 135-145`, one
-/// row per line. One-based, because `parse_lines` resolves line 1 to `lines[0]`.
-fn numbered(lines: &[String]) -> String {
-    lines
-        .iter()
-        .enumerate()
-        .map(|(i, line)| format!("[{}] {}", i + 1, line))
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 fn env_opt(key: &str) -> Option<String> {
@@ -341,12 +339,6 @@ mod tests {
             chat_completions_url("http://h/v1/chat/completions"),
             "http://h/v1/chat/completions"
         );
-    }
-
-    #[test]
-    fn numbering_is_one_based_like_the_source_line_guard() {
-        let lines = vec!["Sodium 139".to_string(), "Potassium 4.1".to_string()];
-        assert_eq!(numbered(&lines), "[1] Sodium 139\n[2] Potassium 4.1");
     }
 
     #[test]

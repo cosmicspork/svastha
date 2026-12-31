@@ -18,7 +18,7 @@ import {
 import { pdfTextEngine } from './pdf'
 import { imageOcrEngine } from './ocr-engine'
 import { assetsEnabled, pageReadingEnabled } from './ocr-assets'
-import { numberedLines, renderColumns } from './ocr-layout'
+import { renderPages } from './ocr-layout'
 import { UnreadablePageError, type OcrLine } from './ocr'
 import { loadConfig, chatComplete, InferenceError } from './inference'
 import { buildProposalRecord, getProposal, upsertProposal, type DraftEvent } from './proposals'
@@ -117,30 +117,9 @@ export async function transcribe(bytes: Uint8Array, mime: string): Promise<OcrLi
   )
 }
 
-/**
- * The prompt body: the schema, then the page in both renderings.
- *
- * Both are sent because they fail differently. The column view keeps a lab
- * panel's rows visually intact, which is what stops a value being paired with
- * the analyte above or below it; the numbered view is what a finding cites, and
- * what the source-line guard checks against. Neither alone does both jobs.
- *
- * Columns are rendered a page at a time: their character scale spans the widest
- * run in what they are given, so a single page-wide rule or footer would
- * otherwise squash every other page's table into collisions. The numbering runs
- * across everything it is handed, because a cited line number is resolved
- * against exactly that — the lines the guard is later given to check.
- */
+/** The prompt body: the schema, then the page as {@link renderPages} shows it. */
 export function buildExtractionPrompt(pages: OcrLine[][]): string {
-  return [
-    extract_user_prompt(),
-    '',
-    'The page, with columns preserved:',
-    pages.map((page) => renderColumns(page)).join('\n\n'),
-    '',
-    'The same page, one numbered line per row — cite these numbers:',
-    numberedLines(pages.flat()),
-  ].join('\n')
+  return [extract_user_prompt(), '', renderPages(pages)].join('\n')
 }
 
 /** Stamp provenance and the content-addressed id onto a validated draft. */

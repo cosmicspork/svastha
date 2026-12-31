@@ -172,3 +172,31 @@ export function numberedLines(lines: OcrLine[]): string {
 export function lineAt(lines: OcrLine[], index: number): OcrLine | undefined {
   return lines.find((l) => l.index === index)
 }
+
+/**
+ * The page in both renderings, as the coding prompt carries it.
+ *
+ * Both are sent because they fail differently. The column view keeps a lab
+ * panel's rows visually intact, which is what stops a value being paired with
+ * the analyte above or below it; the numbered view is what a finding cites, and
+ * what the source-line guard checks against. Neither alone does both jobs.
+ *
+ * Columns are rendered a page at a time: their character scale spans the widest
+ * run in what they are given, so a single page-wide rule or footer would
+ * otherwise squash every other page's table into collisions. The numbering runs
+ * across everything it is handed, because a cited line number is resolved
+ * against exactly that — the lines the guard is later given to check.
+ *
+ * It lives here, apart from the schema half of the prompt, so the accuracy
+ * harness (`scripts/accuracy/read-page.ts`) can load it without the WASM build
+ * and score the same text the app sends.
+ */
+export function renderPages(pages: OcrLine[][]): string {
+  return [
+    'The page, with columns preserved:',
+    pages.map((page) => renderColumns(page)).join('\n\n'),
+    '',
+    'The same page, one numbered line per row — cite these numbers:',
+    numberedLines(pages.flat()),
+  ].join('\n')
+}
