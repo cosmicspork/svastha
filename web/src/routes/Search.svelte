@@ -8,6 +8,7 @@
   import { CATEGORY_META } from '../lib/category'
   import { categorize } from '../lib/category'
   import { focusedEventId } from '../lib/spine-focus'
+  import { measureHref, measureKey } from '../lib/measure'
   import { chatTurns, refreshChat, conversationState, isLocalTurn } from '../lib/chat'
   import { askAndRecord, localAnswerer } from '../lib/ask'
   import { InferenceError } from '../lib/inference'
@@ -238,6 +239,11 @@
                 category={categorize(hit.event.event)}
                 testid="search-event-detail"
               />
+              {#if !person && measureKey(hit.event.event)}
+                <a class="open-measure" href={measureHref(measureKey(hit.event.event)!)} data-testid="search-open-measure">
+                  See over time
+                </a>
+              {/if}
               <button
                 type="button"
                 class="open-timeline"
@@ -413,6 +419,14 @@
 
   .hit-detail {
     padding: 0 var(--space-1) var(--space-3);
+  }
+
+  .open-measure {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-right: var(--space-4);
+    font-size: var(--text-sm);
   }
 
   .open-timeline {

@@ -29,6 +29,8 @@
     groups,
     onrowtap,
     onviewtimeline,
+    onmeasure,
+    hasMeasure = () => true,
   }: {
     title: string
     rows: SummaryRow[]
@@ -84,6 +86,10 @@
     /** Jump to this concept on the timeline. Reached by the panel's button or a
      * swipe left. Absent drops both. */
     onviewtimeline?: (row: SummaryRow) => void
+    /** Open this row's readings over time. Absent drops the button. */
+    onmeasure?: (row: SummaryRow) => void
+    /** Whether a row holds numbers at all: a result can be words. */
+    hasMeasure?: (row: SummaryRow) => boolean
   } = $props()
 
   // Curation is owner-only in v1 (see ClinicianSummary), so a recipient's rows
@@ -466,8 +472,18 @@
                     <dt>Records</dt>
                     <dd>{row.count} {row.count === 1 ? 'entry' : 'entries'}</dd>
                   </div>
-                  {#if canCurate || canViewTimeline}
+                  {#if canCurate || canViewTimeline || onmeasure}
                     <div class="panel-actions">
+                      {#if onmeasure && hasMeasure(row)}
+                        <button
+                          type="button"
+                          class="tonal panel-btn"
+                          onclick={() => onmeasure?.(row)}
+                          data-testid="summary-row-measure"
+                        >
+                          See over time
+                        </button>
+                      {/if}
                       {#if canViewTimeline}
                         <button
                           type="button"

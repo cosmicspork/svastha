@@ -33,6 +33,7 @@
   import MedicationsPharmacy from './routes/MedicationsPharmacy.svelte'
   import Import from './routes/Import.svelte'
   import Correlate from './routes/Correlate.svelte'
+  import Measure from './routes/Measure.svelte'
   import Bloom from './components/Bloom.svelte'
   import ShareView from './components/ShareView.svelte'
   import AppHeader from './components/AppHeader.svelte'
@@ -184,6 +185,8 @@
       <Import />
     {:else if route.path === '/correlate'}
       <Correlate />
+    {:else if route.path === '/measure/:key'}
+      {#key route.params.key}<Measure key={route.params.key} />{/key}
     {:else if route.path === '/medications'}
       <Medications />
     {:else if route.path === '/medications/pharmacy'}

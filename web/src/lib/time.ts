@@ -40,6 +40,12 @@ export function dayKey(iso: string): string {
   return iso.slice(0, 10)
 }
 
+/** The first local day a window of `days` covers, today included. Counted on
+ * the calendar, so a day the clocks change is still one day. */
+export function windowStart(days: number, now: Date): string {
+  return dayKey(toLocalIso(new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1))))
+}
+
 /** `h:mm AM/PM`, read straight from the string's wall-clock fields (see
  * `toLocalIso`'s doc comment on why this doesn't go through `Date`). */
 export function formatTime(iso: string): string {

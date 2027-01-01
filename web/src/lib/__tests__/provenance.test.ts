@@ -99,6 +99,10 @@ describe('friendlySource', () => {
     expect(friendlySource('import:bundle.json')).toBe('Imported from bundle')
   })
 
+  it('names a reading taken off a page', () => {
+    expect(friendlySource('ocr')).toBe('Read from a page')
+  })
+
   it('handles an import with no name', () => {
     expect(friendlySource('import:')).toBe('Imported')
   })

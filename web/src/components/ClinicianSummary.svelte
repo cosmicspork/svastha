@@ -18,6 +18,7 @@
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { shortenSystem } from '../lib/codes'
   import { focusedEventId } from '../lib/spine-focus'
+  import { measureHref, measureKey } from '../lib/measure'
   import { navigate } from '../lib/router.svelte'
   import SummarySection from './SummarySection.svelte'
   import RowActionSheet from './RowActionSheet.svelte'
@@ -236,6 +237,16 @@
     navigate(timelineHref)
   }
   const onviewtimeline = $derived(timelineHref ? viewOnTimeline : undefined)
+
+  const eventById = $derived(new Map(events.map(({ event }) => [event.id, event])))
+  function rowMeasure(row: SummaryRow): string | null {
+    return row.eventIds.reduce<string | null>((key, id) => key ?? measureKey(eventById.get(id)!), null)
+  }
+  // A measure page reads the owner's own record, so a shared one has no link.
+  const onmeasure = $derived(
+    readonly ? undefined : (row: SummaryRow) => navigate(measureHref(rowMeasure(row)!)),
+  )
+  const hasMeasure = (row: SummaryRow): boolean => rowMeasure(row) !== null
 
   // The row-action sheet: which row was tapped and which section it belongs to
   // (meds vs. problems drives the status wording). Null when closed.
@@ -548,6 +559,8 @@
           {coveredSystems}
           {readonly}
           {onviewtimeline}
+          {onmeasure}
+          {hasMeasure}
         />
         {#if vitals.older.length > 0}
           <button
@@ -573,6 +586,8 @@
           {coveredSystems}
               {readonly}
               {onviewtimeline}
+              {onmeasure}
+              {hasMeasure}
             />
           </div>
         {/if}
@@ -591,6 +606,8 @@
           {coveredSystems}
           {readonly}
           {onviewtimeline}
+          {onmeasure}
+          {hasMeasure}
         />
         {#if results.older.length > 0}
           <button
@@ -616,6 +633,8 @@
           {coveredSystems}
               {readonly}
               {onviewtimeline}
+              {onmeasure}
+              {hasMeasure}
             />
           </div>
         {/if}
