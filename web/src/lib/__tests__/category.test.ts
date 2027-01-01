@@ -44,7 +44,9 @@ describe('categorize observations', () => {
   it('classes every vitals LOINC (including diastolic) as vital', () => {
     for (const vital of VITALS) {
       for (const u of vital.units) {
-        expect(categorize({ kind: 'observation', code: vitalCode(vital, u.unit) })).toBe('vital')
+        for (const context of [null, 'fasting', 'after-meal'] as const) {
+          expect(categorize({ kind: 'observation', code: vitalCode(vital, u.unit, context) })).toBe('vital')
+        }
       }
       expect(categorize({ kind: 'observation', code: vital.loinc })).toBe('vital')
     }

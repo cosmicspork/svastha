@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import {
   workDrafts,
@@ -42,6 +45,7 @@ import {
   SYMPTOMS,
   VITALS,
   vitalCode,
+  vitalContext,
   MOOD,
   MOOD_NOTE,
   GRATITUDE,
@@ -323,6 +327,10 @@ describe('visitAllergiesDrafts', () => {
 })
 
 describe('glucose codes', () => {
+  // The display is signed, so it has to be the name LOINC gives the code.
+  const LOINC_NAMES = JSON.parse(
+    new TextDecoder().decode(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../../public/dict/loinc.json'))),
+  ) as Record<string, string>
   const glucose = VITALS.find((v) => v.key === 'glucose')!
   const [mmol, mgdl] = glucose.units.map((u) => u.unit)
 
@@ -342,9 +350,36 @@ describe('glucose codes', () => {
   })
 
   it('follows the same rule in a visit', () => {
-    const row = { vital: glucose, systolic: '', diastolic: '', single: '105', unit: mgdl }
+    const row = { vital: glucose, systolic: '', diastolic: '', single: '105', unit: mgdl, context: null }
     expect(visitVitalsDrafts([row], AT)![0].code!.code).toBe('2339-0')
     expect(visitVitalsDrafts([{ ...row, single: '5.8', unit: mmol }], AT)![0].code!.code).toBe('15074-8')
+    expect(visitVitalsDrafts([{ ...row, context: 'fasting' }], AT)![0].code!.code).toBe('41604-0')
+  })
+
+  it.each([
+    ['mmol/L', null, '15074-8'],
+    ['mmol/L', 'fasting', '14770-2'],
+    ['mmol/L', 'after-meal', '14760-3'],
+    ['mg/dL', null, '2339-0'],
+    ['mg/dL', 'fasting', '41604-0'],
+    ['mg/dL', 'after-meal', '6689-4'],
+  ] as const)('%s, %s: picks %s, and reads the context back from it', (unit, context, code) => {
+    const picked = vitalCode(glucose, unit === 'mmol/L' ? mmol : mgdl, context)
+    expect(picked.code).toBe(code)
+    expect(vitalContext(picked)).toBe(context)
+    expect(LOINC_NAMES[code]).toBe(picked.display)
+  })
+
+  it('reads no context from another system or another vital', () => {
+    expect(vitalContext({ system: 'http://snomed.info/sct', code: '41604-0' })).toBeNull()
+    expect(vitalContext(null)).toBeNull()
+    const weight = VITALS.find((v) => v.key === 'weight')!
+    expect(vitalCode(weight, weight.units[0].unit, 'fasting')).toEqual(weight.loinc)
+  })
+
+  it('keeps the context of a favorite it recodes', () => {
+    const fasting = toTemplate(vitalDraft(vitalCode(glucose, mgdl, 'fasting'), '98', mgdl, AT))
+    expect(recodeVitalTemplate(fasting)).toEqual(fasting)
   })
 
   it('recodes an old mg/dL favorite, and only that', () => {
@@ -362,7 +397,7 @@ describe('visitVitalsDrafts', () => {
   const weight = VITALS.find((v) => v.key === 'weight')!
 
   function blankRow(vital = bp): VisitVitalRow {
-    return { vital, systolic: '', diastolic: '', single: '', unit: vital.units[0].unit }
+    return { vital, systolic: '', diastolic: '', single: '', unit: vital.units[0].unit, context: null }
   }
 
   it('emits nothing for an untouched row', () => {

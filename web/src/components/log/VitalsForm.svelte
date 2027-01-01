@@ -2,17 +2,22 @@
   import { onMount } from 'svelte'
   import { get, put } from '../../lib/db'
   import {
+    LOINC,
     VITALS,
     vitalCode,
     vitalCodes,
+    vitalContext,
+    vitalLabel,
     BP_SYSTOLIC,
     BP_DIASTOLIC,
     BP_SYSTOLIC_RANGE,
     BP_DIASTOLIC_RANGE,
+    type VitalContext,
     type VitalDef,
     type VitalUnit,
   } from '../../lib/codes'
   import { bpDrafts, recodeVitalTemplate, vitalDraft, type Draft, type DraftTemplate } from '../../lib/drafts'
+  import VitalContextPicker from './VitalContextPicker.svelte'
   import LogShell from './LogShell.svelte'
 
   let selectedKey = $state('bp')
@@ -21,6 +26,7 @@
   let systolic = $state('')
   let diastolic = $state('')
   let single = $state('')
+  let context = $state<VitalContext | null>(null)
 
   // Chosen unit code per multi-unit vital, persisted so weight stays in lb (or
   // glucose in mg/dL) across sessions.
@@ -75,18 +81,21 @@
       return bpDrafts(systolic.trim(), diastolic.trim(), effectiveAt)
     }
     if (!valid(single, selected.decimals)) return null
-    return [vitalDraft(vitalCode(selected, currentUnit.unit), single.trim(), currentUnit.unit, effectiveAt)]
+    const code = vitalCode(selected, currentUnit.unit, context)
+    return [vitalDraft(code, single.trim(), currentUnit.unit, effectiveAt)]
   }
 
   function favoriteLabel(): string {
     if (selected.key === 'bp') return `BP ${systolic.trim()}/${diastolic.trim()}`
-    return `${selected.label} ${single.trim()} ${currentUnit.unit.code}`
+    const name = vitalLabel(selected, currentUnit.contexts ? context : null)
+    return `${name} ${single.trim()} ${currentUnit.unit.code}`
   }
 
   function onReset() {
     systolic = ''
     diastolic = ''
     single = ''
+    context = null
   }
 
   function onPrefill(templates: DraftTemplate[]) {
@@ -103,10 +112,11 @@
       return
     }
     for (const vital of VITALS) {
-      const v = vitalCodes(vital).map((code) => values.get(code)).find((x) => x !== undefined)
-      if (v !== undefined) {
+      const code = vitalCodes(vital).find((c) => values.has(c))
+      if (code !== undefined) {
         selectedKey = vital.key
-        single = v
+        single = values.get(code)!
+        context = vitalContext({ system: LOINC, code })
         return
       }
     }
@@ -190,6 +200,9 @@
         <span class="unit muted">{currentUnit.unit.code}</span>
       {/if}
     </div>
+    {#if currentUnit.contexts}
+      <VitalContextPicker bind:value={context} testid="vital-context" />
+    {/if}
   {/if}
 
   {#if warning}

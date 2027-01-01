@@ -409,6 +409,17 @@ describe('buildSummary: glucose', () => {
     expect(summary.recentResults.recent).toEqual([])
   })
 
+  it('folds a fasting reading into the same row, and says it was fasting', () => {
+    const fasting = ev({
+      code: { system: LOINC, code: '41604-0' },
+      value: q('92', 'mg/dL'),
+      effective_at: '2025-01-02T07:00:00+00:00',
+    })
+    const rows = buildSummary([legacy, current, fasting], { now: NOW }).latestVitals.recent
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ label: 'Glucose', detail: '92 mg/dL, fasting', count: 3 })
+  })
+
   it('shows a newer legacy reading over an older current one', () => {
     const later = ev({ code: MOLES, value: q('98', 'mg/dL'), effective_at: '2025-02-01T09:00:00+00:00' })
     const row = buildSummary([current, later], { now: NOW }).latestVitals.recent[0]

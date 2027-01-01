@@ -39,12 +39,12 @@ const qty = (value: string): StoredEvent['event']['value'] => ({
 })
 
 describe('vitalGlances', () => {
-  it('averages glucose across the mass code and legacy mg/dL under the moles code', () => {
+  it('averages glucose across contexts, the mass code and legacy mg/dL under the moles code', () => {
     const glucose = VITALS.find((v) => v.key === 'glucose')!
     const mgdl = glucose.units.find((u) => u.unit.code === 'mg/dL')!
     const at = (code: typeof glucose.loinc, value: string, daysAgo: number) =>
       evt({ code, value: { quantity: { value, unit: mgdl.unit } }, at: iso(daysAgo) })
-    const all = vitalGlances([at(glucose.loinc, '100', 5), at(mgdl.loinc!, '110', 1)], NOW)
+    const all = vitalGlances([at(glucose.loinc, '100', 5), at(mgdl.loinc!, '104', 2), at(mgdl.contexts!.fasting, '111', 1)], NOW)
     expect(all).toHaveLength(1)
     expect(all[0]).toMatchObject({ key: 'glucose', value: '105.0', unit: 'mg/dL', basis: 'avg' })
   })

@@ -93,3 +93,21 @@ test('glucose is stored under the code its unit calls for, old favorites include
   })
   expect(Object.fromEntries(stored)).toEqual({ '5.8': '15074-8', '105': '2339-0', '98': '2339-0' })
 })
+
+test('a glucose reading keeps the context it was taken in', async ({ page }) => {
+  await onboardViaUI(page)
+  await openLog(page, 'vitals')
+  await expect(page.getByTestId('vital-context-none')).toHaveCount(0)
+  await page.getByTestId('vital-glucose').click()
+  await expect(page.getByTestId('vital-context-none')).toHaveAttribute('aria-checked', 'true')
+  await page.getByTestId('unit-mg/dL').click()
+  await page.getByTestId('vital-context-fasting').click()
+  await page.getByTestId('vital-value').fill('92')
+  await page.getByTestId('save').click()
+
+  const entry = entryWith(page, '92 mg/dL')
+  await expect(entry).toContainText('Fasting glucose')
+  await entry.getByTestId('spine-entry-trigger').click()
+  await expect(page.getByTestId('spine-entry-stub')).toContainText('41604-0')
+  await expect(page.getByTestId('spine-entry-stub')).toContainText('Context')
+})
