@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.19.0](https://github.com/cosmicspork/svastha/compare/v0.18.0...v0.19.0) (2027-01-01)
+
+
+### Features
+
+* **measure:** show one measure over time ([#306](https://github.com/cosmicspork/svastha/issues/306)) ([0ffb1b2](https://github.com/cosmicspork/svastha/commit/0ffb1b272a862cad4a94135c7fed8377fb72298e))
+* **reading:** stop offering a page whose replies are never usable ([#293](https://github.com/cosmicspork/svastha/issues/293)) ([a21dc04](https://github.com/cosmicspork/svastha/commit/a21dc04769f1036806e3d469fd03818465cd3fd4))
+* **relay:** offer the poke stream over a WebSocket where the host needs one ([#304](https://github.com/cosmicspork/svastha/issues/304)) ([7d521a9](https://github.com/cosmicspork/svastha/commit/7d521a97e5e328bfb2b7b933203e193c39861dd8))
+* **relay:** run the relay on Cloudflare Workers ([#305](https://github.com/cosmicspork/svastha/issues/305)) ([3a56a3a](https://github.com/cosmicspork/svastha/commit/3a56a3a555e57f868041fad0b57705299620cbeb))
+* **results:** enter a test result by hand ([#310](https://github.com/cosmicspork/svastha/issues/310)) ([a86e24c](https://github.com/cosmicspork/svastha/commit/a86e24cde8bea89342dc401e36a4be1f35f4ad4d))
+* **symptoms:** add a readable symptom log ([#311](https://github.com/cosmicspork/svastha/issues/311)) ([46cbdb3](https://github.com/cosmicspork/svastha/commit/46cbdb34765543c234615a825e10e91efb1608df))
+* **ui:** a shared UI package with tokens, fonts, icons and navigation ([#295](https://github.com/cosmicspork/svastha/issues/295)) ([f73af5f](https://github.com/cosmicspork/svastha/commit/f73af5f8c94ae0b7e6bd0fea6629c24063137c49))
+* **vitals:** record fasting or post-meal context on glucose readings ([#309](https://github.com/cosmicspork/svastha/issues/309)) ([04f2b19](https://github.com/cosmicspork/svastha/commit/04f2b196089481fa029493e123b92e5a82219d71))
+
+
+### Bug Fixes
+
+* **devtool:** score pages with the prompt the app sends ([#302](https://github.com/cosmicspork/svastha/issues/302)) ([24c0bc6](https://github.com/cosmicspork/svastha/commit/24c0bc6db95a7cd965d34e4610825203ebabe1fb))
+* **import:** say in plain words that a file could not be read ([#308](https://github.com/cosmicspork/svastha/issues/308)) ([f573f37](https://github.com/cosmicspork/svastha/commit/f573f37c650e5b8d1d168d1d8e01b47af0abfb55))
+* **reading:** tell an unusable reply from an empty page ([#292](https://github.com/cosmicspork/svastha/issues/292)) ([3bed600](https://github.com/cosmicspork/svastha/commit/3bed6006c1c890d695c66ea921d31a8014fe4822))
+* **sync:** say in plain words what a failed sync means ([#307](https://github.com/cosmicspork/svastha/issues/307)) ([f65e7fb](https://github.com/cosmicspork/svastha/commit/f65e7fbc6a977ac0b1a04eb405cba836e9d3d2d5))
+
 ## [0.18.0](https://github.com/cosmicspork/svastha/compare/v0.17.0...v0.18.0) (2026-12-30)
 
 

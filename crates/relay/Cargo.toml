@@ -1,6 +1,6 @@
 [package]
 name = "svastha-relay"
-version = "0.18.0" # x-release-please-version
+version = "0.19.0" # x-release-please-version
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -30,7 +30,7 @@ path = "src/main.rs"
 required-features = ["server"]
 
 [dependencies]
-svastha-core = { path = "../core", version = "0.18.0" } # x-release-please-version
+svastha-core = { path = "../core", version = "0.19.0" } # x-release-please-version
 # The storage traits are async and used as trait objects.
 async-trait = "0.1"
 bytes = "1"
