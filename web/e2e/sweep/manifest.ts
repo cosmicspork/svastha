@@ -724,7 +724,10 @@ export const STATES: SweepState[] = [
     title: 'Sync & devices: relay answers with an error',
     arrange: (page) => breakRelay(page, answer(500)),
     expected: [/^500 [A-Z]+ \S+\/v0\//],
-    act: syncNow,
+    act: async (page) => {
+      await syncNow(page)
+      await readsStatus(page, 'Sync is failing')
+    },
   },
   {
     id: 'settings-sync-offline',

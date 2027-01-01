@@ -13,12 +13,14 @@ import {
   sealLocalBlob,
   listLocalBlobIds,
   syncStatus,
+  noteSyncFailure,
   BACKOFF_SCHEDULE_MS,
   type BlobClient,
   type SealKey,
   type Codec,
 } from '../sync'
 import type { ConditionalBlob } from '../relay'
+import { RelayError } from '../relay-error'
 import { BATCH_PULL_THRESHOLD, type BatchBlob, type BlobBodyPage } from '../blob-batch'
 import { pullShared } from '../shared'
 
@@ -41,6 +43,13 @@ vi.mock('../db', async (importOriginal) => {
 // memoized connection is closed and cleared between tests — same pattern as
 // db.test.ts.
 beforeEach(deleteDb)
+
+// The status line shows plain words; the error itself goes to the console.
+const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+beforeEach(() => {
+  warn.mockClear()
+})
+const warned = () => warn.mock.calls.flat().join('\n')
 
 // vitest runs these tests in Node, where setImmediate exists, but
 // tsconfig.app.json typechecks against DOM libs only — declare it rather
@@ -463,35 +472,52 @@ describe('relay reachability + friendly errors', () => {
     expect(s.lastError).toBe('Could not reach the relay — check the address and your connection.')
   })
 
-  it('an HTTP/app error still counts as reached (reachable stays true), keeping its detail', async () => {
+  it.each([
+    [401, 'The relay refused this device.'],
+    [413, 'The relay is over its limit'],
+    [429, 'The relay is over its limit'],
+    [500, 'The relay has a problem of its own.'],
+    [503, 'The relay has a problem of its own.'],
+    [400, 'The relay did not understand this app.'],
+  ])('a %i answer counts as reached and reads in plain words', async (status, words) => {
     const relay: BlobClient = {
       async putBlob() {},
       async getBlob() {
         return null
       },
       async listBlobs() {
-        throw new Error('listBlobs: 500')
+        throw new RelayError('listBlobs', status)
       },
     }
     configure(relay, passthroughSealKey())
     await pullAll()
     const s = storeGet(syncStatus)
     expect(s.reachable).toBe(true)
-    expect(s.lastError).toContain('500')
+    expect(s.lastError).toContain(words)
+    expect(s.lastError).toContain('Your entries stay on this device and will sync later.')
+    expect(s.lastError).not.toMatch(/listBlobs|\d{3}/)
+    expect(warned()).toContain(`listBlobs: ${status}`)
+  })
+
+  it('a failure that is not the relay answering never shows its own text', async () => {
+    noteSyncFailure(new Error('ev- blob ev-abc: signature does not verify'))
+    expect(storeGet(syncStatus).lastError).toBe(
+      'Part of the last sync did not work. Your entries stay on this device and will sync later.',
+    )
   })
 
   it('a sharing sub-step failure surfaces but does not silently abort the vault pull', async () => {
     // Regression: `pullMailbox`/`pullShared` used to run unguarded after "Online"
     // was set but before `lastPullAt`. A throw there — swallowed by the callers'
     // `void pullAll()` — left the UI stuck on "Online, last pull never".
-    vi.mocked(pullShared).mockRejectedValueOnce(new Error('listShared: 500'))
+    vi.mocked(pullShared).mockRejectedValueOnce(new RelayError('listShared', 500))
     syncStatus.update((s) => ({ ...s, lastPullAt: null, lastError: null }))
     const relay = inMemoryBlobClient()
     configure(relay, passthroughSealKey())
     await pullAll()
     const s = storeGet(syncStatus)
     // The failure is now visible instead of silent…
-    expect(s.lastError).toContain('500')
+    expect(s.lastError).toContain('The relay has a problem of its own.')
     // …and the core vault pull still counted as completed: `lastPullAt` is
     // stamped, so the status no longer sticks on "last pull never".
     expect(s.lastPullAt).not.toBeNull()
@@ -539,7 +565,8 @@ describe('relay reachability + friendly errors', () => {
       configure(relay, passthroughSealKey())
       await pullAll()
       const s = storeGet(syncStatus)
-      expect(s.lastError).toContain('events read failed')
+      expect(s.lastError).toContain('Part of the last sync did not work.')
+      expect(warned()).toContain('events read failed')
       expect(s.lastPullAt).not.toBeNull()
     } finally {
       vi.mocked(dbGetAll).mockImplementation(realGetAll)
@@ -827,7 +854,8 @@ describe('batched pull', () => {
     // re-fetched per-id in this cycle.
     expect(await dbGet('sync', 'bat-3')).toBeUndefined()
     expect(relay.perIdGets).toEqual([])
-    expect(storeGet(syncStatus).lastError).toContain('bad envelope')
+    expect(storeGet(syncStatus).lastError).toContain('Part of the last sync did not work.')
+    expect(warned()).toContain('bad envelope')
   })
 
   it('applies a batched mutable id and marks it done without an etag or a follow-up conditional get', async () => {
@@ -1339,7 +1367,8 @@ describe('an untrusted relay cannot wedge the walk', () => {
     await pullAll()
 
     expect(cursors).toEqual([null, 'b'])
-    expect(storeGet(syncStatus).lastError).toMatch(/cursor/)
+    expect(storeGet(syncStatus).lastError).toContain('Part of the last sync did not work.')
+    expect(warned()).toMatch(/cursor/)
     // The walk aborted, but the pull still finished through the per-id loop…
     expect(store.get('spin-0')).toBe('per-id-spin-0')
 
@@ -1377,6 +1406,7 @@ describe('an untrusted relay cannot wedge the walk', () => {
 
     expect(store.has('spin-2')).toBe(false)
     expect(store.get('spin-19')).toBe('remote-spin-19')
-    expect(storeGet(syncStatus).lastError).toContain('bad envelope')
+    expect(storeGet(syncStatus).lastError).toContain('Part of the last sync did not work.')
+    expect(warned()).toContain('bad envelope')
   })
 })

@@ -36,12 +36,15 @@
         ? 'Not connected'
         : $syncStatus.reachable === false
           ? 'Unreachable'
-          : $syncStatus.reachable === true
-            ? 'Online'
-            : 'Checking…',
+          : $syncStatus.lastError
+            ? 'Sync is failing'
+            : $syncStatus.reachable === true
+              ? 'Online'
+              : 'Checking…',
   )
   const statusBad = $derived(
-    $syncStatus.online && ($syncStatus.reachable === false || !$syncStatus.configured),
+    $syncStatus.online &&
+      ($syncStatus.reachable === false || !$syncStatus.configured || $syncStatus.lastError !== null),
   )
 
   async function submitConnect(e: SubmitEvent) {
