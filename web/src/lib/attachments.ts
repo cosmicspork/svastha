@@ -20,6 +20,17 @@ export interface AttachmentRecord {
   capturedAt: string
 }
 
+/** One attachment held in memory before save: a photographed page (downscaled
+ * JPEG) or a picked PDF, plus an object URL (its thumbnail for a photo, a stable
+ * key for a PDF). Nothing is hashed or stored until the form is saved, so
+ * removing one leaves no trace. */
+export interface PendingAttachment {
+  bytes: Uint8Array
+  url: string
+  mime: string
+  name: string
+}
+
 /** Long-edge ceiling and JPEG quality for capture downscaling. ~2048px at
  * q0.82 keeps a full page legible while landing most photos at ~1–2 MB, well
  * under the relay's 16 MiB blob cap even after base64 + sealing overhead. */

@@ -517,6 +517,25 @@ export const STATES: SweepState[] = [
   logState('cycle', 'Log cycle'),
   logState('visit', 'Log a visit'),
   logState('work', 'Log work'),
+  logState('result', 'Add a result: choose a test'),
+  {
+    ...logState('result', 'Add a result: searching'),
+    id: 'log-result-search',
+    act: async (page) => {
+      await byId(page, 'result-search').fill('vit')
+      await shown(page, 'result-matches')
+    },
+  },
+  {
+    ...logState('result', 'Add a result: a value that cannot be right'),
+    id: 'log-result-refused',
+    act: async (page) => {
+      await byId(page, 'result-test-4548-4').click()
+      await byId(page, 'result-value').fill('74')
+      await byId(page, 'result-date').focus()
+      await page.getByTestId('result-problem').filter({ hasText: 'between' }).waitFor()
+    },
+  },
 
   // --- search ---
   { id: 'search', area: 'search', route: '/search', title: 'Search, empty' },

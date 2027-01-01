@@ -9,6 +9,7 @@
   import PaperRecordForm from '../components/log/PaperRecordForm.svelte'
   import CycleForm from '../components/log/CycleForm.svelte'
   import VisitForm from '../components/log/VisitForm.svelte'
+  import ResultForm from '../components/log/ResultForm.svelte'
   import WorkForm from '../components/log/WorkForm.svelte'
 
   let { kind }: { kind: string } = $props()
@@ -34,6 +35,8 @@
   <CycleForm />
 {:else if kind === 'visit'}
   <VisitForm />
+{:else if kind === 'result'}
+  <ResultForm />
 {:else if kind === 'work'}
   <WorkForm />
 {:else}
