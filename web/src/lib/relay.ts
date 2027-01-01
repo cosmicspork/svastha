@@ -7,6 +7,7 @@ import type { WasmIdentity } from './svastha'
 import { contract_version } from './svastha'
 import { toHex } from './hex'
 import { SOCKET_PROTOCOL } from './events-stream'
+import { RelayError } from './relay-error'
 import { pageFromResponse, type BlobBodyPage } from './blob-batch'
 
 /** Strip a trailing slash so `${url}/v0/...` never double-slashes. */
@@ -86,21 +87,21 @@ export class RelayClient {
   /** Store (or replace) a blob under `id` for this identity. */
   async putBlob(id: string, blob: Uint8Array): Promise<void> {
     const res = await this.fetch('PUT', `/v0/blobs/${id}`, blob)
-    if (!res.ok) throw new Error(`putBlob ${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`putBlob ${id}`, res.status)
   }
 
   /** Fetch a blob, or `null` if this identity has none under `id`. */
   async getBlob(id: string): Promise<Uint8Array | null> {
     const res = await this.fetch('GET', `/v0/blobs/${id}`)
     if (res.status === 404) return null
-    if (!res.ok) throw new Error(`getBlob ${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`getBlob ${id}`, res.status)
     return new Uint8Array(await res.arrayBuffer())
   }
 
   /** List the blob ids this identity has stored. */
   async listBlobs(): Promise<string[]> {
     const res = await this.fetch('GET', '/v0/blobs')
-    if (!res.ok) throw new Error(`listBlobs: ${res.status}`)
+    if (!res.ok) throw new RelayError('listBlobs', res.status)
     const body = (await res.json()) as { ids: string[] }
     return body.ids
   }
@@ -120,7 +121,7 @@ export class RelayClient {
     // signing (inside `fetch`, below) and sending.
     const path = `/v0/blobs?include=body&limit=${limit}${cursor !== null ? `&cursor=${cursor}` : ''}`
     const res = await this.fetch('GET', path)
-    if (!res.ok) throw new Error(`listBlobsWithBodies: ${res.status}`)
+    if (!res.ok) throw new RelayError('listBlobsWithBodies', res.status)
     return pageFromResponse(res)
   }
 
@@ -137,7 +138,7 @@ export class RelayClient {
     const res = await this.fetch('GET', `/v0/blobs/${id}`, undefined, headers)
     if (res.status === 304) return { status: 'not-modified' }
     if (res.status === 404) return { status: 'missing' }
-    if (!res.ok) throw new Error(`getBlobConditional ${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`getBlobConditional ${id}`, res.status)
     return {
       status: 'ok',
       blob: new Uint8Array(await res.arrayBuffer()),
@@ -149,7 +150,7 @@ export class RelayClient {
   async deleteBlob(id: string): Promise<boolean> {
     const res = await this.fetch('DELETE', `/v0/blobs/${id}`)
     if (res.status === 404) return false
-    if (!res.ok) throw new Error(`deleteBlob ${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`deleteBlob ${id}`, res.status)
     return true
   }
 
@@ -168,21 +169,21 @@ export class RelayClient {
         ? new TextEncoder().encode(JSON.stringify(scope))
         : undefined
     const res = await this.fetch('PUT', `/v0/grants/${granteeHex}`, body)
-    if (!res.ok) throw new Error(`putGrant ${granteeHex}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`putGrant ${granteeHex}`, res.status)
   }
 
   /** Revoke a grant; resolves to whether one existed. */
   async deleteGrant(granteeHex: string): Promise<boolean> {
     const res = await this.fetch('DELETE', `/v0/grants/${granteeHex}`)
     if (res.status === 404) return false
-    if (!res.ok) throw new Error(`deleteGrant ${granteeHex}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`deleteGrant ${granteeHex}`, res.status)
     return true
   }
 
   /** Everyone this identity has granted read access to (hex Ed25519 keys). */
   async listGrants(): Promise<string[]> {
     const res = await this.fetch('GET', '/v0/grants')
-    if (!res.ok) throw new Error(`listGrants: ${res.status}`)
+    if (!res.ok) throw new RelayError('listGrants', res.status)
     const body = (await res.json()) as { grantees: string[] }
     return body.grantees
   }
@@ -192,7 +193,7 @@ export class RelayClient {
   /** Everyone who has granted this identity read access to their vault. */
   async listShared(): Promise<string[]> {
     const res = await this.fetch('GET', '/v0/shared')
-    if (!res.ok) throw new Error(`listShared: ${res.status}`)
+    if (!res.ok) throw new RelayError('listShared', res.status)
     const body = (await res.json()) as { owners: string[] }
     return body.owners
   }
@@ -203,7 +204,7 @@ export class RelayClient {
   async listSharedBlobs(ownerHex: string): Promise<string[] | null> {
     const res = await this.fetch('GET', `/v0/shared/${ownerHex}/blobs`)
     if (res.status === 404) return null
-    if (!res.ok) throw new Error(`listSharedBlobs ${ownerHex}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`listSharedBlobs ${ownerHex}`, res.status)
     const body = (await res.json()) as { ids: string[] }
     return body.ids
   }
@@ -222,7 +223,7 @@ export class RelayClient {
     const path = `/v0/shared/${ownerHex}/blobs?include=body&limit=${limit}${cursor !== null ? `&cursor=${cursor}` : ''}`
     const res = await this.fetch('GET', path)
     if (res.status === 404) return null
-    if (!res.ok) throw new Error(`listSharedBlobsWithBodies ${ownerHex}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`listSharedBlobsWithBodies ${ownerHex}`, res.status)
     return pageFromResponse(res)
   }
 
@@ -231,7 +232,7 @@ export class RelayClient {
   async getSharedBlob(ownerHex: string, id: string): Promise<Uint8Array | null> {
     const res = await this.fetch('GET', `/v0/shared/${ownerHex}/blobs/${id}`)
     if (res.status === 404) return null
-    if (!res.ok) throw new Error(`getSharedBlob ${ownerHex}/${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`getSharedBlob ${ownerHex}/${id}`, res.status)
     return new Uint8Array(await res.arrayBuffer())
   }
 
@@ -241,13 +242,13 @@ export class RelayClient {
    * any mailbox — see `spec/README.md`'s "Mailbox" section. */
   async putMailbox(recipientHex: string, id: string, blob: Uint8Array): Promise<void> {
     const res = await this.fetch('PUT', `/v0/mailbox/${recipientHex}/${id}`, blob)
-    if (!res.ok) throw new Error(`putMailbox ${recipientHex}/${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`putMailbox ${recipientHex}/${id}`, res.status)
   }
 
   /** List this identity's mailbox items (no bodies). */
   async listMailbox(): Promise<MailboxItem[]> {
     const res = await this.fetch('GET', '/v0/mailbox')
-    if (!res.ok) throw new Error(`listMailbox: ${res.status}`)
+    if (!res.ok) throw new RelayError('listMailbox', res.status)
     const body = (await res.json()) as { items: MailboxItem[] }
     return body.items
   }
@@ -258,7 +259,7 @@ export class RelayClient {
   async getMailbox(id: string): Promise<{ blob: Uint8Array; from: string } | null> {
     const res = await this.fetch('GET', `/v0/mailbox/${id}`)
     if (res.status === 404) return null
-    if (!res.ok) throw new Error(`getMailbox ${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`getMailbox ${id}`, res.status)
     const from = res.headers.get('svastha-from') ?? ''
     return { blob: new Uint8Array(await res.arrayBuffer()), from }
   }
@@ -267,7 +268,7 @@ export class RelayClient {
   async deleteMailbox(id: string): Promise<boolean> {
     const res = await this.fetch('DELETE', `/v0/mailbox/${id}`)
     if (res.status === 404) return false
-    if (!res.ok) throw new Error(`deleteMailbox ${id}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`deleteMailbox ${id}`, res.status)
     return true
   }
 
@@ -283,7 +284,7 @@ export class RelayClient {
     const res = await this.fetch('PUT', `/v0/share/${token}`, sealed, {
       'svastha-share-expires': String(expiresAt),
     })
-    if (!res.ok) throw new Error(`putShare ${token}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`putShare ${token}`, res.status)
   }
 
   /** Revoke a share; resolves to whether one existed for this owner. A `404`
@@ -291,7 +292,7 @@ export class RelayClient {
   async deleteShare(token: string): Promise<boolean> {
     const res = await this.fetch('DELETE', `/v0/share/${token}`)
     if (res.status === 404) return false
-    if (!res.ok) throw new Error(`deleteShare ${token}: ${res.status}`)
+    if (!res.ok) throw new RelayError(`deleteShare ${token}`, res.status)
     return true
   }
 
@@ -303,7 +304,7 @@ export class RelayClient {
    * section. */
   async listShares(): Promise<RelayShareInfo[]> {
     const res = await this.fetch('GET', '/v0/shares')
-    if (!res.ok) throw new Error(`listShares: ${res.status}`)
+    if (!res.ok) throw new RelayError('listShares', res.status)
     const body = (await res.json()) as { shares: RelayShareInfo[] }
     return body.shares
   }
@@ -340,7 +341,7 @@ export class RelayClient {
   async getPushKey(): Promise<string | null> {
     const res = await this.fetch('GET', '/v0/push/key')
     if (res.status === 503) return null
-    if (!res.ok) throw new Error(`getPushKey: ${res.status}`)
+    if (!res.ok) throw new RelayError('getPushKey', res.status)
     const body = (await res.json()) as { vapid_public_key: string }
     return body.vapid_public_key
   }
@@ -355,7 +356,7 @@ export class RelayClient {
   }): Promise<'ok' | 'unsupported'> {
     const res = await this.fetch('PUT', '/v0/push', new TextEncoder().encode(JSON.stringify(sub)))
     if (res.status === 503) return 'unsupported'
-    if (!res.ok) throw new Error(`putPushSubscription: ${res.status}`)
+    if (!res.ok) throw new RelayError('putPushSubscription', res.status)
     return 'ok'
   }
 
@@ -367,7 +368,7 @@ export class RelayClient {
     const body = endpoint ? new TextEncoder().encode(JSON.stringify({ endpoint })) : new Uint8Array()
     const res = await this.fetch('DELETE', '/v0/push', body)
     if (res.status === 503) return 'unsupported'
-    if (!res.ok) throw new Error(`deletePushSubscription: ${res.status}`)
+    if (!res.ok) throw new RelayError('deletePushSubscription', res.status)
     return 'ok'
   }
 

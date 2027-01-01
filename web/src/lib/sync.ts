@@ -17,6 +17,7 @@ import { get, put, getAll } from './db'
 import { verify_event } from './svastha'
 import type { StoredEvent } from './events'
 import type { ConditionalBlob } from './relay'
+import { RelayError } from './relay-error'
 import { writable } from 'svelte/store'
 import { pullShared, teardownSharing } from './shared'
 import { pullMailbox, teardownMailbox } from './mailbox'
@@ -377,20 +378,32 @@ function isOnline(): boolean {
 }
 
 /** A rejected `fetch()` is a `TypeError` ("Load failed" in Safari, "Failed to
- * fetch" in Chromium) — a network-level failure the relay never answered. An
- * HTTP or app error is thrown here as a plain `Error` (e.g. `listBlobs: 500`),
- * so this cleanly separates "couldn't reach the relay" from "the relay said
- * no". */
+ * fetch" in Chromium): a network-level failure the relay never answered. An
+ * answer it did give is a {@link RelayError}, so this cleanly separates
+ * "couldn't reach the relay" from "the relay said no". */
 function isNetworkError(err: unknown): boolean {
   return err instanceof TypeError
 }
 
-/** A human message for the status line — a raw `TypeError: Load failed` means
- * nothing to a user. Mirrors relay.ts's `checkRelayInfo` copy. Non-network
- * errors keep their detail (a status code is actionable). */
+const KEPT = 'Your entries stay on this device and will sync later.'
+
+/** What a failed sync means, in words for the status line. Nothing of the error
+ * itself is passed through: its text names functions and blob ids. */
 function describeError(err: unknown): string {
   if (isNetworkError(err)) return 'Could not reach the relay — check the address and your connection.'
-  return String(err)
+  if (!(err instanceof RelayError)) return `Part of the last sync did not work. ${KEPT}`
+  switch (err.status) {
+    case 401:
+    case 403:
+      // A clock outside the relay's freshness window is the everyday cause.
+      return `The relay refused this device. Check that its date and time are right. ${KEPT}`
+    case 413:
+    case 429:
+    case 507:
+      return `The relay is over its limit and did not take everything. ${KEPT}`
+  }
+  if (err.status >= 500) return `The relay has a problem of its own. ${KEPT}`
+  return `The relay did not understand this app. One of the two may need an update. ${KEPT}`
 }
 
 export const syncStatus = writable<SyncStatusValue>({
@@ -417,6 +430,7 @@ function noteContact(): void {
  * reachability (a network failure means unreachable; an HTTP error still
  * reached the relay). */
 function noteFailure(err: unknown): void {
+  console.warn('sync:', err)
   patchStatus({ lastError: describeError(err), reachable: isNetworkError(err) ? false : true })
 }
 
