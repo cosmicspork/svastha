@@ -432,8 +432,9 @@ version-bumped contract change).
 
 The event log above is immutable; a thin **curation overlay** carries the mutable
 state layered on top (tags, hides, notes, favorite quick-log templates, and
-concept-level status/name/regimen/allergy/priority records). Each entry is a small, namespace-defined
-value under an app-level key, merged last-writer-wins. `core` is namespace-
+concept-level status/name/regimen/allergy/priority records, and targets on a
+measure). Each entry is a small, namespace-defined value under an app-level key,
+merged last-writer-wins. `core` is namespace-
 agnostic: `key` and `value` are opaque to the contract. The overlay's app-level
 conventions (which key namespaces exist, the mutable `cur-*` blob mapping, and its
 owner-only-in-v1 sync scope) live in `docs/ARCHITECTURE.md`, "Curation overlay".
@@ -1200,11 +1201,14 @@ The bundle's internal structure is app-level (opaque to the relay, documented in
 `SignedCurationRecord`s (see "Curation record" above) alongside its `events`, so
 a share can include the owner's per-concept **status** (current/past,
 active/resolved), **name** overrides, **regimen** (how a medication is
-actually taken), and **allergy** (an allergy's category, reaction, and severity), and **priority** (which concepts the owner pinned):
+actually taken), **allergy** (an allergy's category, reaction, and severity),
+**priority** (which concepts the owner pinned), and **target** (the range the
+owner aims for on a measure):
 
-- Only the `status:`, `name:`, `regimen:`, `allergy:`, and `priority:` namespaces cross the
-  vault boundary — never `tag:`/`hide:`/`note:`/`fav:` (the owner's private
-  working state) — and only for a concept some event in the same bundle folds
+- Only the `status:`, `name:`, `regimen:`, `allergy:`, `priority:`, and
+  `target:` namespaces cross the vault boundary — never
+  `tag:`/`hide:`/`note:`/`fav:` (the owner's private working state) — and only
+  for a concept (for `target:`, a measure) some event in the same bundle folds
   into. A record for an excluded concept is never carried, so the array cannot
   leak the shape of what the scope left out.
 - A `priority:` value is `{ priority: 'pinned' | 'hidden' | '' }`, and only a
@@ -1223,6 +1227,16 @@ actually taken), and **allergy** (an allergy's category, reaction, and severity)
   of `medication | food | environment | other`, `severity` one of `mild |
   moderate | severe`, `reaction` free text. A recipient **MUST** shape-check it
   tolerantly on read like `regimen:`, matching the enums exactly.
+- A `target:` key ends in a measure key, with `#part` when it covers only part
+  of the measure: `target:bp#systolic`, `target:bp#diastolic`,
+  `target:glucose#fasting`, `target:glucose#after-meal`, else `target:glucose`,
+  `target:weight`, or `target:{system}|{code}`. Its value is `{ low?, high?,
+  unit? }` — limits as decimal strings, themselves within the target, and a UCUM
+  `unit`, with at least one limit; `{}` is cleared and is not carried. A
+  recipient **MUST** shape-check it on read and, unlike `regimen:`, treat the
+  whole value as cleared when a limit or unit is malformed or `low` is above
+  `high`. Unknown fields are ignored. A reading whose unit does not convert to
+  the target's **MUST NOT** be judged against it.
 - The recipient **verifies each record's signature against the bundle's declared
   `signer`** — the same signer every event's `author` is pinned to — and **drops
   (and counts) any that fail**, exactly as it does a tampered or spliced event.

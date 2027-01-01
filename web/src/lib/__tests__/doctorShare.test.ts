@@ -459,6 +459,30 @@ describe('curationForBundle', () => {
     expect(curationForBundle(events, records).map((r) => r.key)).toEqual([`regimen:${kMet}`])
   })
 
+  it('carries targets only for measures in the bundle, and never a cleared or unsigned one', () => {
+    const q = (code: string, unit: string) =>
+      ev(`q${code}`, 'observation', '2026-01-01', { system: 'http://loinc.org', code }, {
+        quantity: { value: '100', unit: { system: 'http://unitsofmeasure.org', code: unit } },
+      } as StoredEvent['event']['value'])
+    const bundle = [q('2339-0', 'mg/dL'), q('4548-4', '%'), q('8480-6', 'mm[Hg]')]
+    const t = { high: '130', unit: 'mg/dL' }
+    const records = [
+      rec('target:glucose#fasting', t),
+      rec('target:http://loinc.org|4548-4', { high: '6.9', unit: '%' }),
+      rec('target:bp#systolic', t, ''), // unsigned
+      rec('target:bp#diastolic', {}), // cleared
+      rec('target:bp', t), // not a key any build writes
+      rec('target:glucose#secret', t), // nor this
+      rec('target:weight', t), // measure not in the bundle
+      rec('target:http://loinc.org|62292-8', t), // nor this one
+    ]
+    expect(curationForBundle(bundle, records).map((r) => r.key)).toEqual([
+      'target:glucose#fasting',
+      'target:http://loinc.org|4548-4',
+    ])
+    expect(curationForBundle([], records)).toEqual([])
+  })
+
   // The composition the sheet actually runs (applyMedScope → curationForBundle).
   // Ordering is the whole guarantee: scope first, then narrow curation to what
   // survived. Reverse them and the past med's regimen rides along.

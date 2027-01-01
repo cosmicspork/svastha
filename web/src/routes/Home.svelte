@@ -16,6 +16,8 @@
     type MedsGlance,
   } from '../lib/glance'
   import { measureHref } from '../lib/measure'
+  import { allTargets, loadHiddenIds } from '../lib/curation'
+  import { latestFlag } from '../lib/targets'
   import {
     listShares,
     acceptInvite,
@@ -32,14 +34,16 @@
   let shares = $state<Share[]>([])
   let showInstallSheet = $state(false)
 
-  // Glanceable dashboard stats, computed cheaply from raw events (no curation
-  // load — the full clinical read lives on the Summary page). An empty array or
+  // Glanceable dashboard stats, computed cheaply from raw events (the only
+  // curation read is the targets — the full clinical read lives on the Summary page). An empty array or
   // a zero count hides that card entirely (see markup), and each vital falls
   // back to its latest reading when there isn't a week of data.
   let entryCount = $state(0)
   let lastLoggedAt = $state<string | null>(null)
   let activity = $state<ActivityItem[]>([])
   let vitals = $state<VitalGlance[]>([])
+  /** Vital key -> where its newest reading stands, when outside the target. */
+  let flags = $state<Record<string, string>>({})
   let symptoms = $state<SymptomGlance[]>([])
   let meds = $state<MedsGlance>({ count: 0, names: [] })
 
@@ -53,6 +57,10 @@
     lastLoggedAt = newestEffectiveAt(events)
     activity = recentActivity(events)
     vitals = vitalGlances(events)
+    const [targets, hiddenIds] = await Promise.all([allTargets(), loadHiddenIds()])
+    if (targets.size > 0) {
+      flags = Object.fromEntries(vitals.map((v) => [v.key, latestFlag(v.key, events, hiddenIds, targets)]))
+    }
     // Symptom rows are named through the dictionary; hydrated per mount rather
     // than reactively, since the card is computed once here anyway.
     symptoms = recentSymptoms(events, Date.now(), 14, 5, await loadDictionaryIndex())
@@ -193,6 +201,10 @@
                   {/if}
                 </span>
                 <span class="vsub">{v.basis === 'avg' ? '7-day avg' : 'latest'}</span>
+                {#if flags[v.key]}
+                  <!-- Of the newest reading, not the average above it. -->
+                  <span class="vflag" data-testid="glance-flag-{v.key}">Latest: {flags[v.key].toLowerCase()}</span>
+                {/if}
               </button>
             {/each}
           </div>
@@ -485,6 +497,11 @@
     font-family: var(--font-body);
     font-size: var(--text-xs);
     color: var(--muted);
+  }
+
+  .vflag {
+    font-size: var(--text-xs);
+    color: var(--flare-ink);
   }
 
   .trend {

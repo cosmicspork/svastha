@@ -17,6 +17,7 @@ import {
   allNames,
   getRegimen,
   allRegimens,
+  allTargets,
   normalizeRegimen,
   regimenMapFrom,
   regimenChanged,
@@ -221,6 +222,14 @@ describe('curationCodec (cur-)', () => {
     // Dropped, not thrown (throwing would just retry the same bad blob).
     await curationCodec.remoteApply(blobId, new TextEncoder().encode(JSON.stringify(remote)))
     expect(await getCuration('hide:evt-drop')).toBeUndefined()
+  })
+
+  it('remoteApply drops a tampered target and keeps the one already here', async () => {
+    await writeCuration('target:glucose', { high: '130', unit: 'mg/dL' }, signAs(AUTHOR_A), 100)
+    mockVerify.mockReturnValue(false)
+    const tampered = signed({ key: 'target:glucose', value: { high: '400', unit: 'mg/dL' }, updated_at: 500 })
+    await curationCodec.remoteApply(await blobIdFor('target:glucose'), new TextEncoder().encode(JSON.stringify(tampered)))
+    expect((await allTargets()).get('glucose')).toEqual({ high: '130', unit: 'mg/dL' })
   })
 
   it('remoteApply GRANDFATHERS an unsigned remote record (no verify call)', async () => {

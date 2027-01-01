@@ -139,13 +139,14 @@ section.
 A share bundle also carries the owner's per-concept **curation** — the `status:`
 (current/past, active/resolved), `name:` (display overrides), `regimen:`
 (how a medication is actually taken), `allergy:` (an allergy's category, reaction,
-and severity), and `priority:` (pinned) records for the
-concepts its events fold into — as signed records alongside the events, so the
+and severity), `priority:` (pinned), and `target:` (the range the owner aims
+for) records for the concepts and measures its events fold into — as signed records alongside the events, so the
 recipient's clinician summary shows the owner's real current-vs-past list,
 display-name overrides, schedule/route/prescriber detail, allergy reactions and
-severity, and pinned problems leading the list, not a flat all-active guess. Only those five namespaces cross
+severity, pinned problems leading the list, and targets beside the readings they
+cover, not a flat all-active guess. Only those six namespaces cross
 the boundary (never tags, hides, notes, or favorites), and only for concepts
-actually in the bundle. A `priority:` record crosses only when its value is a
+and measures actually in the bundle. A cleared `target:` record is not carried. A `priority:` record crosses only when its value is a
 pin: a concept the owner *hid* never reaches the bundle at all — the sheet drops
 its events before the scope filter, alongside event-level hides — so neither it
 nor any record about it can be carried. The recipient **verifies each record against the same
@@ -273,6 +274,23 @@ author }` — plus a `signature`:
   to `status:` — a resolved history can be pinned — and is a presentation
   choice, not a redaction: a household grant, which never reads `cur-*`,
   still sees a hidden concept.
+  Last, `target:{measure}` (`{ low?, high?, unit? }` — the range the owner is
+  aiming for on one measure, which is theirs and not a lab's reference range).
+  Its suffix is a **measure key**, not a concept key, because one measure folds
+  several codes: a vital's key (`bp`, `glucose`, `weight`) or `{system}|{code}`
+  for any other coded number, as in `measureKey` (`web/src/lib/measure.ts`).
+  `#part` follows when a target covers only part of a measure:
+  `target:bp#systolic` and `target:bp#diastolic` are the two blood pressure
+  targets (there is no `target:bp`), and `target:glucose#fasting` and
+  `target:glucose#after-meal` cover the readings whose code records that
+  context. A reading taken in a context answers to that context's target when
+  there is one, else to the plain `target:glucose`, which is the only one that
+  covers a reading with no context. Readers build the keys they look for and
+  never parse one. `low` and `high` are decimal strings and are themselves
+  within the target; `unit` is a UCUM code, absent for a measure with none. At
+  least one limit is present, and a cleared target is the empty object, not a
+  delete. Readings are converted to the target's unit to compare, and one whose
+  unit does not convert is not judged.
   For a medication, `status:`, `name:`, `regimen:` and `priority:` key on the
   **standing** medication only: a
   `medication_dose` reads its statement's records through
@@ -283,7 +301,10 @@ author }` — plus a `signature`:
   wrong-typed field is dropped, never repaired, and an enum matches exactly
   (`'SEVERE'` is not `'severe'`) — so a value written by a newer build normalizes
   rather than crashing a render; a priority value that is not exactly
-  `'pinned'` or `'hidden'` reads as normal.
+  `'pinned'` or `'hidden'` reads as normal. A target is the exception to dropping
+  single fields: a malformed limit or unit, or a `low` above its `high`, voids
+  the whole value, since what was left would flag readings against a target
+  nobody set.
   `core` is namespace-agnostic — the key is an opaque string to the contract,
   so new namespaces need no contract change.
 
@@ -377,9 +398,9 @@ their own working state, not something to project onto someone reading their
 shared record. The one exception is the *doctor share*, which bundles the
 owner's `status:`/`name:` records for the shared concepts inside the sealed
 bundle (not via a `cur-*` pull) so the clinician summary reads correctly; tags,
-hides, notes, and favorites still never leave the vault. `regimen:` and pinned
-`allergy:` and pinned `priority:` records cross only inside a doctor-share bundle,
-verify-or-drop, for the concepts that bundle already carries — never through a `cur-*` pull and
+hides, notes, and favorites still never leave the vault. `regimen:`,
+`allergy:`, `target:` and pinned `priority:` records cross only inside a doctor-share bundle,
+verify-or-drop, for the concepts and measures that bundle already carries — never through a `cur-*` pull and
 never to a household grant.
 
 **Favorites migration.** Favorited quick-log templates used to live in a
@@ -680,7 +701,7 @@ by prefix:
 | `vault.key` | the vault **keyring** — each epoch key wrapped to the owner's own X25519 key, serialized into one blob (a legacy single wrapped key still reads as an epoch-0 keyring). See "Key epochs" in `spec/README.md`. |
 | `doc-{sha256_hex}` | one imported source document's verbatim bytes (name + base64 bytes, JSON), keyed by its own content hash |
 | `att-{sha256_hex}` | one captured document's bytes (mime + base64 bytes, JSON — a photographed paper record or an attached PDF), keyed by the plaintext content hash the event's `attachment` value carries |
-| `cur-{sha256_hex(key)}` | one sealed `SignedCurationRecord` (JSON — a tag, note, hide, favorite, or a concept-level status/name/regimen/allergy/priority record; see the Event model's "Curation overlay" subsection), keyed by the hash of its own app-level `key`. Unlike `ev-`/`doc-`/`att-`, this blob is **mutable**: a write `PUT`s over the existing id rather than minting a new one. |
+| `cur-{sha256_hex(key)}` | one sealed `SignedCurationRecord` (JSON — a tag, note, hide, favorite, a concept-level status/name/regimen/allergy/priority record, or a target on a measure; see the Event model's "Curation overlay" subsection), keyed by the hash of its own app-level `key`. Unlike `ev-`/`doc-`/`att-`, this blob is **mutable**: a write `PUT`s over the existing id rather than minting a new one. |
 
 **AAD = blob id (plus epoch marker).** Every blob sealed under an epoch key uses
 its blob id as the AEAD associated data, so the relay — which controls the routing

@@ -18,6 +18,7 @@
     regimenMapFrom,
     allergyMapFrom,
     priorityMapFrom,
+    targetMapFrom,
     hiddenConceptsFrom,
     type SignedCurationRecord,
   } from '../lib/curation'
@@ -187,6 +188,7 @@
   const previewRegimen = $derived(regimenMapFrom(carriedCuration))
   const previewAllergy = $derived(allergyMapFrom(carriedCuration))
   const previewPriority = $derived(priorityMapFrom(carriedCuration))
+  const previewTargets = $derived(targetMapFrom(carriedCuration))
   // Folded from the same scoped events and carried curation the bundle ships,
   // for the pharmacy branch of the preview below.
   const previewSummary = $derived(
@@ -356,7 +358,8 @@
         // Also the source of the hidden-concept filter above, not only of the
         // pinned records that ride along.
         allCurationByPrefix('priority:'),
-      ]).then(([s, n, r, a, p]) => [...s, ...n, ...r, ...a, ...p] as SignedCurationRecord[]),
+        allCurationByPrefix('target:'),
+      ]).then((namespaces) => namespaces.flat() as SignedCurationRecord[]),
       loadHiddenIds(),
     ])
   })
@@ -669,6 +672,7 @@
                 regimen={previewRegimen}
                 allergy={previewAllergy}
                 priority={previewPriority}
+                targets={previewTargets}
               />
             {/if}
           {/key}
