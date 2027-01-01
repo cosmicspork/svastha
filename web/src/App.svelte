@@ -31,6 +31,7 @@
   import Proposals from './routes/Proposals.svelte'
   import Medications from './routes/Medications.svelte'
   import MedicationsPharmacy from './routes/MedicationsPharmacy.svelte'
+  import Symptoms from './routes/Symptoms.svelte'
   import Import from './routes/Import.svelte'
   import Correlate from './routes/Correlate.svelte'
   import Measure from './routes/Measure.svelte'
@@ -189,6 +190,8 @@
       {#key route.params.key}<Measure key={route.params.key} />{/key}
     {:else if route.path === '/medications'}
       <Medications />
+    {:else if route.path === '/symptoms'}
+      <Symptoms />
     {:else if route.path === '/medications/pharmacy'}
       <MedicationsPharmacy />
     {:else}

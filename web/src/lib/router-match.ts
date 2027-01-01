@@ -18,6 +18,7 @@ export const KNOWN_PATTERNS: readonly string[] = [
   '/summary',
   '/medications',
   '/medications/pharmacy',
+  '/symptoms',
   '/search',
   '/log/:kind',
   '/onboard',
