@@ -46,6 +46,7 @@ export const KNOWN_PATTERNS: readonly string[] = [
   '/person/:ed/summary',
   '/import',
   '/correlate',
+  '/measure/:key',
 ]
 
 /** Split a path into its non-empty segments. */

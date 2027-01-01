@@ -179,6 +179,46 @@ const FAKE_LINK = `/s/${'0'.repeat(26)}.${'A'.repeat(43)}.${btoa('https://relay.
 /** A real file that is neither an export nor a share file. */
 const NOT_A_RECORD = '../fixtures/README.md'
 
+/** Put synthetic glucose readings straight in the local store, a few weeks
+ * apart and in alternating units, and take them out again afterwards. */
+async function storeGlucose(page: Page, count: number): Promise<Cleanup> {
+  const ids = await page.evaluate(async (count) => {
+    // Through a variable: the path is the dev server's, which the type checker
+    // would look for on disk.
+    const from = (path: string) => import(path)
+    const { put } = await from('/src/lib/db.ts')
+    const { toLocalIso } = await from('/src/lib/time.ts')
+    const ids: string[] = []
+    for (let i = 0; i < count; i++) {
+      const mmol = i % 4 === 3
+      // The oldest of a full set carries no unit, so it stands apart.
+      const unit = count > 1 && i === count - 1 ? null : { system: 'http://unitsofmeasure.org', code: mmol ? 'mmol/L' : 'mg/dL' }
+      const mgdl = 118 + ((i * 17) % 40)
+      const id = `sweep-glucose-${i}`
+      ids.push(id)
+      await put('events', {
+        event: {
+          id,
+          kind: 'observation',
+          code: { system: 'http://loinc.org', code: mmol ? '15074-8' : '2339-0' },
+          effective_at: toLocalIso(new Date(Date.now() - (i * 25 + 1) * 86_400_000)),
+          value: { quantity: { value: mmol ? (mgdl / 18).toFixed(1) : String(mgdl), unit } },
+          provenance: { source: ['self', 'import:Example Clinic.xml', 'ocr'][i % 3], source_doc: null },
+        },
+        author: '',
+        signature: '',
+      })
+    }
+    return ids
+  }, count)
+  return () =>
+    page.evaluate(async (ids) => {
+      const from = (path: string) => import(path)
+      const { del } = await from('/src/lib/db.ts')
+      for (const id of ids) await del('events', id)
+    }, ids)
+}
+
 const logState = (kind: string, title: string, note?: string): SweepState => ({
   id: `log-${kind}`,
   area: 'log',
@@ -555,6 +595,51 @@ export const STATES: SweepState[] = [
       await page.getByTestId('symptom-dot').and(page.getByLabel(/severity 7\//)).first().click()
       await shown(page, 'flare-panel')
     },
+  },
+
+  // --- one measure over time ---
+  {
+    id: 'measure',
+    area: 'measure',
+    route: '/measure/bp',
+    title: 'Measure: blood pressure',
+    act: (page) => shown(page, 'measure-chart'),
+  },
+  {
+    id: 'measure-reading',
+    area: 'measure',
+    route: '/measure/bp',
+    title: 'Measure: one reading, as stored',
+    act: async (page) => {
+      await byId(page, 'measure-reading-toggle').click()
+      await shown(page, 'measure-reading-detail')
+    },
+  },
+  {
+    id: 'measure-mixed-units',
+    area: 'measure',
+    route: '/measure/glucose',
+    title: 'Measure: mixed units, and one nothing converts',
+    context: 'empty',
+    arrange: (page) => storeGlucose(page, 14),
+    act: (page) => shown(page, 'measure-chart'),
+  },
+  {
+    id: 'measure-single',
+    area: 'measure',
+    route: '/measure/glucose',
+    title: 'Measure: one reading only',
+    context: 'empty',
+    arrange: (page) => storeGlucose(page, 1),
+    act: (page) => shown(page, 'measure-single'),
+  },
+  {
+    id: 'measure-empty',
+    area: 'measure',
+    route: '/measure/weight',
+    title: 'Measure: no readings',
+    context: 'empty',
+    act: (page) => shown(page, 'measure-empty'),
   },
 
   // --- inbox and import ---

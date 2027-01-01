@@ -3,6 +3,8 @@
   import { get, put } from '../lib/db'
   import { allEvents, type StoredEvent } from '../lib/events'
   import { buildTimeline, categoriesPresent } from '../lib/timeline'
+  import { buildCodeNameIndex } from '../lib/code-names'
+  import { measureName, measuresIn } from '../lib/measure'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { CATEGORIES, CATEGORY_META, categorize, type Category } from '../lib/category'
   import { allCurationByPrefix, allTags, setHidden } from '../lib/curation'
@@ -89,6 +91,16 @@
   })
 
   const days = $derived(buildTimeline(events, filter, dictionary))
+
+  const eventById = $derived(new Map(events.map(({ event }) => [event.id, event])))
+  const nameIndex = $derived(buildCodeNameIndex(events))
+  function measuresOf(entry: TimelineEntry): { key: string; name: string }[] {
+    return measuresIn(entry.eventIds.map((id) => eventById.get(id)!)).map((key) => ({
+      key,
+      name: measureName(key, nameIndex, dictionary),
+    }))
+  }
+
   const filteredDays = $derived.by(() => {
     if (selectedTags.size === 0) return days
     return days
@@ -432,6 +444,7 @@
               onToggleHidden={handleToggleHidden}
               onOpenViewer={(e) => (viewerEntry = e)}
               onOpenSourceDoc={() => openSourceDoc(entry)}
+              measures={readonly ? [] : measuresOf(entry)}
             />
           {/each}
         </section>

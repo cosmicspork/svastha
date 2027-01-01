@@ -15,6 +15,7 @@
     type SymptomGlance,
     type MedsGlance,
   } from '../lib/glance'
+  import { measureHref } from '../lib/measure'
   import {
     listShares,
     acceptInvite,
@@ -178,7 +179,7 @@
           <span class="k">Vitals</span>
           <div class="vitals">
             {#each vitals as v (v.key)}
-              <div class="vit">
+              <button type="button" class="vit" onclick={() => navigate(measureHref(v.key))} data-testid="glance-vital-{v.key}">
                 <span class="vk">{v.label}</span>
                 <span class="vv">
                   {v.value}{#if v.unit} <span class="vu">{v.unit}</span>{/if}
@@ -189,7 +190,7 @@
                   {/if}
                 </span>
                 <span class="vsub">{v.basis === 'avg' ? '7-day avg' : 'latest'}</span>
-              </div>
+              </button>
             {/each}
           </div>
         </div>
@@ -451,6 +452,12 @@
     gap: 2px;
     flex: 1 1 84px;
     max-width: calc((100% - 2 * var(--space-4)) / 3);
+    min-width: 0;
+    align-items: flex-start;
+    padding: 0;
+    border: none;
+    background: none;
+    text-align: left;
   }
 
   .vk {

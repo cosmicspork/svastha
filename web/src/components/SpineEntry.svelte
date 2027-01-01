@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { measureHref } from '../lib/measure'
   import { CATEGORY_META } from '../lib/category'
   import { formatTime } from '../lib/time'
   import type { TimelineEntry } from '../lib/timeline'
@@ -18,6 +19,7 @@
     onToggleHidden,
     onOpenViewer,
     onOpenSourceDoc,
+    measures = [],
   }: {
     entry: TimelineEntry
     /** Entrance animation runs only on the spine's first render. */
@@ -43,6 +45,9 @@
      * don't offer it (e.g. ShareView, which never bundles `doc-` blobs), in
      * which case the Document row stays today's plain sha256 text. */
     onOpenSourceDoc?: () => void
+    /** The measures this entry's readings belong to, each linking to its page.
+     * Empty on a shared spine: a measure page reads the owner's own record. */
+    measures?: { key: string; name: string }[]
   } = $props()
 
   const meta = $derived(CATEGORY_META[entry.category])
@@ -210,6 +215,13 @@
               {/if}
             </div>
           {/each}
+          {#if measures.length > 0}
+            <div class="measures">
+              {#each measures as m (m.key)}
+                <a class="measure-link" href={measureHref(m.key)} data-testid="spine-entry-measure">{m.name} over time</a>
+              {/each}
+            </div>
+          {/if}
         {/snippet}
       </EventDetail>
     </div>
@@ -257,6 +269,18 @@
     100% {
       box-shadow: 0 0 0 2px var(--action);
     }
+  }
+
+  .measures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-4);
+  }
+
+  .measure-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   /* The trigger resets the global button chrome; the 44px min-height is the
