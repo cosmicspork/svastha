@@ -1,5 +1,6 @@
 <script lang="ts">
   import { axisTicks, type Reading } from '../lib/measure'
+  import type { Band, Standing } from '../lib/targets'
 
   let {
     readings,
@@ -7,6 +8,8 @@
     unit,
     span,
     labelledby,
+    bands = [],
+    standings = new Map(),
   }: {
     /** Oldest first, all dated. */
     readings: Reading[]
@@ -16,6 +19,10 @@
     span: [number, number]
     /** The id of the text that says the same thing in words. */
     labelledby: string
+    /** The target to draw for each line, in the chart's unit. */
+    bands?: (Band | null)[]
+    /** Where each reading stands against its target, by reading id. */
+    standings?: Map<string, (Standing | null)[]>
   } = $props()
 
   const HEIGHT = 200
@@ -23,7 +30,8 @@
   let width = $state(340)
 
   const every = $derived(readings.flatMap((r) => r.values.filter((v) => v !== null)))
-  const ticks = $derived(axisTicks(Math.min(...every), Math.max(...every)))
+  const limits = $derived(bands.flatMap((b) => [b?.low, b?.high].filter((n) => typeof n === 'number')))
+  const ticks = $derived(axisTicks(Math.min(...every, ...limits), Math.max(...every, ...limits)))
 
   function x(ms: number): number {
     const [from, to] = span
@@ -35,11 +43,14 @@
     return PAD.top + ((high - value) / (high - low)) * (HEIGHT - PAD.top - PAD.bottom)
   }
 
+  const isOut = (s: Standing | null | undefined): boolean => s === 'above' || s === 'below'
+  const anyOut = $derived(readings.some((r) => standings.get(r.id)?.some(isOut)))
+
   const drawn = $derived(
     (lines.length > 0 ? lines : ['']).map((_, i) =>
       readings.flatMap((r) => {
         const value = r.values[i]
-        return value === null || value === undefined ? [] : [{ id: r.id, x: x(r.ms!), y: y(value) }]
+        return value === null || value === undefined ? [] : [{ id: r.id, x: x(r.ms!), y: y(value), out: isOut(standings.get(r.id)?.[i]) }]
       }),
     ),
   )
@@ -83,6 +94,24 @@
     onpointerleave={() => (pointed = null)}
     data-testid="measure-chart"
   >
+    {#each bands as band, i (i)}
+      {#if band}
+        {@const top = band.high === null ? PAD.top : y(band.high)}
+        {@const bottom = band.low === null ? HEIGHT - PAD.bottom : y(band.low)}
+        <g data-testid="measure-band">
+          <!-- Two filled bands would blend into one; with two lines, each
+               target is only its limits. -->
+          {#if lines.length < 2}
+            <rect class="band" x={PAD.left} y={top} width={Math.max(width - PAD.left - PAD.right, 0)} height={bottom - top} />
+          {/if}
+          {#each [band.low, band.high] as limit, j (j)}
+            {#if limit !== null}
+              <line class="limit" x1={PAD.left} x2={width - PAD.right} y1={y(limit)} y2={y(limit)} />
+            {/if}
+          {/each}
+        </g>
+      {/if}
+    {/each}
     {#each ticks as tick (tick)}
       <line class="grid" x1={PAD.left} x2={width - PAD.right} y1={y(tick)} y2={y(tick)} />
       <text x={PAD.left - 8} y={y(tick)} dy="0.32em" text-anchor="end">{tick}</text>
@@ -95,9 +124,9 @@
       <polyline class="line" class:second={i === 1} points={line.map((p) => `${p.x},${p.y}`).join(' ')} />
       {#each line as p, j (p.id)}
         {#if j === line.length - 1}
-          <circle class="dot" cx={p.x} cy={p.y} r="6" data-testid="measure-latest-dot" />
-        {:else if dots}
-          <circle class="dot" cx={p.x} cy={p.y} r="4" />
+          <circle class="dot" class:out={p.out} cx={p.x} cy={p.y} r="6" data-testid="measure-latest-dot" />
+        {:else if dots || p.out}
+          <circle class="dot" class:out={p.out} cx={p.x} cy={p.y} r="4" />
         {/if}
       {/each}
     {/each}
@@ -110,7 +139,7 @@
   {/if}
 </div>
 
-{#if lines.length > 1}
+{#if lines.length > 1 || limits.length > 0 || anyOut}
   <div class="legend" aria-hidden="true">
     {#each lines as line, i (line)}
       <span>
@@ -118,6 +147,21 @@
         {line}
       </span>
     {/each}
+    {#if limits.length > 0}
+      <span>
+        <svg width="24" height="12">
+          {#if lines.length < 2}<rect class="band" width="24" height="12" />{/if}
+          <line class="limit" x1="0" x2="24" y1="6" y2="6" />
+        </svg>
+        Target
+      </span>
+    {/if}
+    {#if anyOut}
+      <span>
+        <svg width="12" height="12"><circle class="dot out" cx="6" cy="6" r="4" /></svg>
+        Outside target
+      </span>
+    {/if}
   </div>
 {/if}
 
@@ -164,6 +208,20 @@
     stroke-width: 2;
   }
 
+  .dot.out {
+    fill: var(--bg);
+    stroke: var(--flare-ink);
+  }
+
+  .band {
+    fill: var(--band);
+  }
+
+  .limit {
+    stroke: var(--action);
+    stroke-dasharray: 2 4;
+  }
+
   .tip {
     position: absolute;
     top: 0;
@@ -186,7 +244,8 @@
 
   .legend {
     display: flex;
-    gap: var(--space-4);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
     font-size: var(--text-sm);
     color: var(--muted);
   }

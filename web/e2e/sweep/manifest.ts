@@ -181,8 +181,9 @@ const NOT_A_RECORD = '../fixtures/README.md'
 
 /** Put synthetic glucose readings straight in the local store, a few weeks
  * apart and in alternating units, and take them out again afterwards. */
-async function storeGlucose(page: Page, count: number): Promise<Cleanup> {
-  const ids = await page.evaluate(async (count) => {
+/** `fasting` marks every other reading as one. */
+async function storeGlucose(page: Page, count: number, fasting = false): Promise<Cleanup> {
+  const ids = await page.evaluate(async ({ count, fasting }) => {
     // Through a variable: the path is the dev server's, which the type checker
     // would look for on disk.
     const from = (path: string) => import(path)
@@ -200,7 +201,7 @@ async function storeGlucose(page: Page, count: number): Promise<Cleanup> {
         event: {
           id,
           kind: 'observation',
-          code: { system: 'http://loinc.org', code: mmol ? '15074-8' : '2339-0' },
+          code: { system: 'http://loinc.org', code: fasting && i % 2 === 0 ? (mmol ? '14770-2' : '41604-0') : mmol ? '15074-8' : '2339-0' },
           effective_at: toLocalIso(new Date(Date.now() - (i * 25 + 1) * 86_400_000)),
           value: { quantity: { value: mmol ? (mgdl / 18).toFixed(1) : String(mgdl), unit } },
           provenance: { source: ['self', 'import:Example Clinic.xml', 'ocr'][i % 3], source_doc: null },
@@ -210,7 +211,7 @@ async function storeGlucose(page: Page, count: number): Promise<Cleanup> {
       })
     }
     return ids
-  }, count)
+  }, { count, fasting })
   return () =>
     page.evaluate(async (ids) => {
       const from = (path: string) => import(path)
@@ -218,6 +219,32 @@ async function storeGlucose(page: Page, count: number): Promise<Cleanup> {
       for (const id of ids) await del('events', id)
     }, ids)
 }
+
+/** Targets by key, written straight to the store. */
+async function storeTargets(page: Page, targets: Record<string, object>): Promise<Cleanup> {
+  const keys = await page.evaluate(async (targets) => {
+    const from = (path: string) => import(path)
+    const { put } = await from('/src/lib/db.ts')
+    const keys = Object.keys(targets).map((k) => `target:${k}`)
+    for (const key of keys) {
+      await put('curation', { key, value: targets[key.slice('target:'.length)], updated_at: Date.now(), author: '', signature: '' })
+    }
+    return keys
+  }, targets)
+  return () =>
+    page.evaluate(async (keys) => {
+      const from = (path: string) => import(path)
+      const { del } = await from('/src/lib/db.ts')
+      for (const key of keys) await del('curation', key)
+    }, keys)
+}
+
+const both =
+  (a: Cleanup, b: Cleanup): Cleanup =>
+  async () => {
+    await a()
+    await b()
+  }
 
 const logState = (kind: string, title: string, note?: string): SweepState => ({
   id: `log-${kind}`,
@@ -454,6 +481,17 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'summary-target',
+    area: 'record',
+    route: '/summary',
+    title: 'Summary: a target beside its reading',
+    arrange: (page) => storeTargets(page, { 'bp#systolic': { high: '129', unit: 'mm[Hg]' } }),
+    act: async (page) => {
+      await byId(page, 'summary-section-latest-vitals').getByRole('button', { name: /pressure/i }).first().click()
+      await shown(page, 'summary-target')
+    },
+  },
+  {
     id: 'summary-row-actions',
     area: 'record',
     route: '/summary',
@@ -677,6 +715,75 @@ export const STATES: SweepState[] = [
     context: 'empty',
     arrange: (page) => storeGlucose(page, 14),
     act: (page) => shown(page, 'measure-chart'),
+  },
+  {
+    id: 'measure-target',
+    area: 'measure',
+    route: '/measure/glucose',
+    title: 'Measure: a target, and readings outside it',
+    context: 'empty',
+    arrange: async (page) => both(await storeGlucose(page, 13), await storeTargets(page, { glucose: { low: '80', high: '130', unit: 'mg/dL' } })),
+    act: (page) => shown(page, 'measure-band'),
+  },
+  {
+    id: 'measure-target-fasting',
+    area: 'measure',
+    route: '/measure/glucose',
+    title: 'Measure: fasting readings only, with their target',
+    context: 'empty',
+    arrange: async (page) =>
+      both(await storeGlucose(page, 13, true), await storeTargets(page, { 'glucose#fasting': { low: '80', high: '130', unit: 'mg/dL' } })),
+    act: async (page) => {
+      await byId(page, 'measure-context-fasting').click()
+      await shown(page, 'measure-band')
+    },
+  },
+  {
+    id: 'measure-target-bp',
+    area: 'measure',
+    route: '/measure/bp',
+    title: 'Measure: a target for each half of a blood pressure',
+    arrange: (page) =>
+      storeTargets(page, {
+        'bp#systolic': { high: '129', unit: 'mm[Hg]' },
+        'bp#diastolic': { high: '79', unit: 'mm[Hg]' },
+      }),
+    // A lone limit is a flat line, which Playwright calls invisible.
+    act: (page) => byId(page, 'measure-band').waitFor({ state: 'attached' }),
+  },
+  {
+    id: 'target-sheet',
+    area: 'measure',
+    route: '/measure/glucose',
+    title: 'Set a target, filled in from a starting point',
+    context: 'empty',
+    arrange: (page) => storeGlucose(page, 13),
+    act: async (page) => {
+      await byId(page, 'measure-target-edit').click()
+      await shown(page, 'target-suggested')
+    },
+  },
+  {
+    id: 'target-sheet-error',
+    area: 'measure',
+    route: '/measure/bp',
+    title: 'Change a target: limits the wrong way round',
+    arrange: (page) => storeTargets(page, { 'bp#systolic': { high: '129', unit: 'mm[Hg]' } }),
+    act: async (page) => {
+      await byId(page, 'measure-target-edit').click()
+      await byId(page, 'target-low-systolic').fill('140')
+      await byId(page, 'target-save').click()
+      await shown(page, 'target-error')
+    },
+  },
+  {
+    id: 'home-target',
+    area: 'home',
+    route: '/',
+    title: 'Home: the newest reading is outside its target',
+    context: 'empty',
+    arrange: async (page) => both(await storeGlucose(page, 13), await storeTargets(page, { glucose: { high: '100', unit: 'mg/dL' } })),
+    act: (page) => shown(page, 'glance-flag-glucose'),
   },
   {
     id: 'measure-single',

@@ -31,6 +31,7 @@
     onviewtimeline,
     onmeasure,
     hasMeasure = () => true,
+    targetOf = () => '',
   }: {
     title: string
     rows: SummaryRow[]
@@ -90,6 +91,8 @@
     onmeasure?: (row: SummaryRow) => void
     /** Whether a row holds numbers at all: a result can be words. */
     hasMeasure?: (row: SummaryRow) => boolean
+    /** The owner's target for what a row measures, in words, or ''. */
+    targetOf?: (row: SummaryRow) => string
   } = $props()
 
   // Curation is owner-only in v1 (see ClinicianSummary), so a recipient's rows
@@ -388,6 +391,12 @@
                     <div class="prow">
                       <dt>{detailLabel}</dt>
                       <dd class="data">{row.detail}</dd>
+                    </div>
+                  {/if}
+                  {#if targetOf(row)}
+                    <div class="prow" data-testid="summary-target">
+                      <dt>Target</dt>
+                      <dd>{targetOf(row)}</dd>
                     </div>
                   {/if}
                   {#if allergy && row.allergy}

@@ -8,17 +8,20 @@
     allRegimens,
     allAllergies,
     allPriorities,
+    allTargets,
     setPriority,
     type ConceptPriority,
     type ConceptStatus,
     type Regimen,
     type AllergyDetails,
+    type Target,
   } from '../lib/curation'
   import { buildSummary, splitProblems, allergyGroups, type SummaryRow, type WindowedSection } from '../lib/summary'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { shortenSystem } from '../lib/codes'
   import { focusedEventId } from '../lib/spine-focus'
   import { measureHref, measureKey } from '../lib/measure'
+  import { targetsText } from '../lib/targets'
   import { navigate } from '../lib/router.svelte'
   import SummarySection from './SummarySection.svelte'
   import RowActionSheet from './RowActionSheet.svelte'
@@ -28,9 +31,9 @@
   // own-vault fetch and all local curation reads. A read-only view never reads
   // the local `cur-*` store (curation is owner-only in v1 — see
   // docs/ARCHITECTURE.md, "Curation overlay"), but a doctor-share recipient MAY
-  // be handed the owner's `status:`/`name:`/`regimen:`/`allergy:`/`priority:` overlay for
-  // the shared concepts, already verified, via `status`/`names`/`regimen`/
-  // `priority` — so it renders the same Current/Past and Active/Resolved
+  // be handed the owner's `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:`
+  // overlay for the shared concepts, already verified, via `status`/`names`/
+  // `regimen`/`priority`/`targets` — so it renders the same Current/Past and Active/Resolved
   // grouping, name overrides, regimen detail, and pinned order the owner sees,
   // just inert (no action sheet, no hidden-concept list). Person-view
   // (no maps) shows a single current/active group, as before. A grant-based
@@ -44,6 +47,7 @@
     regimen: providedRegimen,
     allergy: providedAllergy,
     priority: providedPriority,
+    targets: providedTargets,
     heading,
     timelineHref,
   }: {
@@ -62,6 +66,9 @@
      * read-only mode — pins only, so the recipient's Problems and Allergies
      * lead with what the owner pinned. */
     priority?: Map<string, ConceptPriority>
+    /** The verified `target:` overlay a doctor-share bundle carried, in
+     * read-only mode: the owner's own targets, beside the readings they cover. */
+    targets?: Map<string, Target>
     /** When set, the summary owns its page title and renders it inline with the
      * Print action (the own Summary page). Left unset where the host already
      * has an h1 (the shared-person screen), so the Print action sits alone. */
@@ -80,6 +87,7 @@
   let regimenMap = $state<Map<string, Regimen>>(new Map())
   let allergyMap = $state<Map<string, AllergyDetails>>(new Map())
   let priorityMap = $state<Map<string, ConceptPriority>>(new Map())
+  let targetMap = $state<Map<string, Target>>(new Map())
   let loaded = $state(false)
 
   const events = $derived(readonly ? (providedEvents ?? []) : ownEvents)
@@ -91,6 +99,7 @@
   const effectiveRegimen = $derived(readonly ? (providedRegimen ?? new Map()) : regimenMap)
   const effectiveAllergy = $derived(readonly ? (providedAllergy ?? new Map()) : allergyMap)
   const effectivePriority = $derived(readonly ? (providedPriority ?? new Map()) : priorityMap)
+  const effectiveTargets = $derived(readonly ? (providedTargets ?? new Map()) : targetMap)
 
   // The offline code dictionary (see lib/dictionary.ts): empty unless enabled.
   // Hydrated once and re-hydrated when the Settings toggle bumps the version.
@@ -247,6 +256,10 @@
     readonly ? undefined : (row: SummaryRow) => navigate(measureHref(rowMeasure(row)!)),
   )
   const hasMeasure = (row: SummaryRow): boolean => rowMeasure(row) !== null
+  function targetOf(row: SummaryRow): string {
+    const measure = rowMeasure(row)
+    return measure === null ? '' : targetsText(measure, effectiveTargets)
+  }
 
   // The row-action sheet: which row was tapped and which section it belongs to
   // (meds vs. problems drives the status wording). Null when closed.
@@ -265,12 +278,13 @@
    * summary re-splits, re-labels, and re-doses — the same way the dictionary
    * effect re-hydrates. */
   async function reloadCuration() {
-    ;[statusMap, nameMap, regimenMap, allergyMap, priorityMap] = await Promise.all([
+    ;[statusMap, nameMap, regimenMap, allergyMap, priorityMap, targetMap] = await Promise.all([
       allStatuses(),
       allNames(),
       allRegimens(),
       allAllergies(),
       allPriorities(),
+      allTargets(),
     ])
   }
 
@@ -561,6 +575,7 @@
           {onviewtimeline}
           {onmeasure}
           {hasMeasure}
+              {targetOf}
         />
         {#if vitals.older.length > 0}
           <button
@@ -588,6 +603,7 @@
               {onviewtimeline}
               {onmeasure}
               {hasMeasure}
+              {targetOf}
             />
           </div>
         {/if}
@@ -608,6 +624,7 @@
           {onviewtimeline}
           {onmeasure}
           {hasMeasure}
+              {targetOf}
         />
         {#if results.older.length > 0}
           <button
@@ -635,6 +652,7 @@
               {onviewtimeline}
               {onmeasure}
               {hasMeasure}
+              {targetOf}
             />
           </div>
         {/if}

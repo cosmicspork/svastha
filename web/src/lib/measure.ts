@@ -9,7 +9,9 @@ import {
   shortenSystem,
   unitLabel,
   vitalCodes,
+  vitalContext,
   type Code,
+  type VitalContext,
 } from './codes'
 import { resolveDisplay } from './code-names'
 import type { StoredEvent } from './events'
@@ -33,6 +35,11 @@ export function measureKey(e: Ev): string | null {
   if (!e.code || !quantity(e)) return null
   const system = canonicalSystem(e.code.system)
   return (system === LOINC && VITAL_KEYS.get(e.code.code)) || `${system}|${e.code.code}`
+}
+
+/** The substance a measure's mass and amount units convert through, if any. */
+export function substanceOf(key: string): 'glucose' | null {
+  return key === 'glucose' ? 'glucose' : null
 }
 
 export function measureHref(key: string): string {
@@ -79,10 +86,19 @@ export interface Reading {
   shown: string
   /** Whether `shown` differs from what was stored. */
   converted: boolean
+  /** The stored numbers, one per line, and the unit they are in: what a target
+   * is checked against, so no conversion for display can move a reading across
+   * a limit. */
+  numbers: (string | null)[]
+  unit: Code | null
+  /** Fasting or after a meal, where the reading says so. */
+  context: VitalContext | null
 }
 
 export interface Series {
   unit: string
+  /** {@link unit} as stored, for converting a target to it. */
+  code: Code | null
   /** Newest first; undated readings last. */
   readings: Reading[]
 }
@@ -126,13 +142,18 @@ function pairBloodPressure(events: Ev[]): (Ev | null)[][] {
   )
 }
 
-/** Every reading of one measure. `hiddenIds` are the owner's hidden events. */
+/** Every reading of one measure. `hiddenIds` are the owner's hidden events;
+ * `context` keeps only the readings taken in it. */
 export function buildMeasure(
   key: string,
   events: StoredEvent[],
   hiddenIds: ReadonlySet<string> = new Set(),
+  context: VitalContext | null = null,
 ): Measure {
-  const mine = events.map((e) => e.event).filter((e) => !hiddenIds.has(e.id) && measureKey(e) === key)
+  const mine = events
+    .map((e) => e.event)
+    .filter((e) => !hiddenIds.has(e.id) && measureKey(e) === key)
+    .filter((e) => context === null || vitalContext(e.code) === context)
   const groups = key === 'bp' ? pairBloodPressure(mine) : mine.map((e) => [e])
 
   const raw: Raw[] = groups.map((group) => {
@@ -151,7 +172,7 @@ export function buildMeasure(
   raw.sort((a, b) => (b.ms ?? -Infinity) - (a.ms ?? -Infinity) || (idOf(a) < idOf(b) ? -1 : 1))
 
   const series: { unit: Code | null; readings: Reading[] }[] = []
-  const substance = key === 'glucose' ? 'glucose' : null
+  const substance = substanceOf(key)
   for (const r of raw) {
     const fits = (to: Code | null) => convert(0, r.unit, to, substance) !== null
     let home = series.find((s) => fits(s.unit))
@@ -173,13 +194,16 @@ export function buildMeasure(
       stored: `${storedNumbers} ${unitLabel(r.unit)}`.trim(),
       shown: converted ? values.map((v) => v ?? '–').join('/') : storedNumbers,
       converted,
+      numbers: r.numbers,
+      unit: r.unit,
+      context: vitalContext(first.code),
     })
   }
 
   return {
     key,
     lines: key === 'bp' ? ['Systolic', 'Diastolic'] : [],
-    series: series.map((s) => ({ unit: unitLabel(s.unit), readings: s.readings })),
+    series: series.map((s) => ({ unit: unitLabel(s.unit), code: s.unit, readings: s.readings })),
   }
 }
 

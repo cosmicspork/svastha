@@ -13,8 +13,10 @@
 import { WasmDataKey, type WasmIdentity } from './svastha'
 import type { RelayClient } from './relay'
 import type { StoredEvent } from './events'
-import { normalizePriority, type SignedCurationRecord, type ConceptStatus } from './curation'
+import { normalizePriority, normalizeTarget, type SignedCurationRecord, type ConceptStatus } from './curation'
 import { conceptKeysForEvents, curationKey, withoutHiddenConcepts } from './summary'
+import { measuresIn } from './measure'
+import { targetKeysOf } from './targets'
 import { categorize, isMedicationEvent, CATEGORIES, CATEGORY_META, type Category } from './category'
 import { isoToMillis } from './time'
 import { fromHex } from './hex'
@@ -182,7 +184,7 @@ export interface ShareBundle {
   events: StoredEvent[]
   attachments?: Record<string, string>
   documents?: Record<string, { name: string; bytes: string }>
-  /** The owner's `status:`/`name:`/`regimen:`/`allergy:`/`priority:` concept curation for the concepts
+  /** The owner's `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` concept curation for the concepts
    * these events fold into — signed records the recipient verifies-or-drops
    * against `signer`, exactly as it does the events. Only those namespaces
    * cross the vault boundary (never tags/hides/notes/favorites), and only for
@@ -219,10 +221,11 @@ export function referencedDocumentShas(events: StoredEvent[]): string[] {
   return [...shas].sort()
 }
 
-/** The only curation namespaces a share bundle may carry. All five are
- * *concept*-keyed, which is what makes the in-bundle-concept check below
- * meaningful: the suffix after the prefix is a concept key that either folds
- * out of an event in this bundle or does not exist here at all. Event-keyed and
+/** The only curation namespaces a share bundle may carry. All are
+ * keyed by what they describe, which is what makes the in-bundle check below
+ * meaningful: the suffix after the prefix is a concept key (for `target:`, one
+ * of a measure's target keys) that either folds out of an event in this bundle
+ * or does not exist here at all. Event-keyed and
  * device-local namespaces (`tag:`, `hide:`, `note:`, `fav:`) are deliberately
  * absent — they are the owner's private working state, not clinical content.
  *
@@ -230,9 +233,9 @@ export function referencedDocumentShas(events: StoredEvent[]): string[] {
  * DoctorShareSheet's curation read): this list narrows what is carried, it does
  * not fetch anything, so a namespace listed here but never loaded ships
  * nothing. */
-const BUNDLE_CURATION_PREFIXES = ['status:', 'name:', 'regimen:', 'allergy:', 'priority:'] as const
+const BUNDLE_CURATION_PREFIXES = ['status:', 'name:', 'regimen:', 'allergy:', 'priority:', 'target:'] as const
 
-/** The concept `status:`/`name:`/`regimen:`/`allergy:`/`priority:` curation records to carry alongside
+/** The concept `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` curation records to carry alongside
  * a bundle's events: only those namespaces
  * ({@link BUNDLE_CURATION_PREFIXES}), and only for a concept some event in the
  * bundle folds into. Tags, hides, notes, and favorites never leave the vault
@@ -250,6 +253,7 @@ export function curationForBundle(
   records: SignedCurationRecord[],
 ): SignedCurationRecord[] {
   const concepts = conceptKeysForEvents(events)
+  const targetKeys = new Set(measuresIn(events.map((se) => se.event)).flatMap(targetKeysOf))
   const carried: SignedCurationRecord[] = []
   for (const r of records) {
     const prefix = BUNDLE_CURATION_PREFIXES.find((p) => r.key.startsWith(p))
@@ -260,6 +264,11 @@ export function curationForBundle(
     // concept check below — this keeps a hide out even if some caller skipped
     // that filter, and a cleared (normal) record is simply nothing to carry.
     if (prefix === 'priority:' && normalizePriority(r.value) !== 'pinned') continue
+    if (prefix === 'target:') {
+      // A cleared target is nothing to carry.
+      if (targetKeys.has(r.key.slice(prefix.length)) && normalizeTarget(r.value)) carried.push(r)
+      continue
+    }
     if (concepts.has(r.key.slice(prefix.length))) carried.push(r)
   }
   return carried
@@ -311,7 +320,7 @@ export function applyMedScope(
  * every event's `author` (and every carried curation record's `author`) to the
  * one signer named by the bundle. `attachments` (sha256 → base64 plaintext
  * bytes), `documents` (sha256 → name + base64 plaintext bytes), and `curation`
- * (signed `status:`/`name:`/`regimen:`/`allergy:`/`priority:` records) are inlined only when
+ * (signed `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` records) are inlined only when
  * non-empty. */
 export function buildBundle(
   events: StoredEvent[],
@@ -427,7 +436,7 @@ export async function createDoctorShare(params: {
   relay: RelayClient
   identity: WasmIdentity
   events: StoredEvent[]
-  /** The signed `status:`/`name:`/`regimen:`/`allergy:`/`priority:` records to carry — already
+  /** The signed `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` records to carry — already
    * narrowed to the concepts in `events` (see {@link curationForBundle}). */
   curation?: SignedCurationRecord[]
   scopeDescription: string

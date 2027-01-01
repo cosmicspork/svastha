@@ -2,11 +2,11 @@
   import { onMount } from 'svelte'
   import { navigate } from '../lib/router.svelte'
   import { allEvents, type StoredEvent } from '../lib/events'
-  import { loadHiddenIds } from '../lib/curation'
+  import { allTargets, loadHiddenIds, type Target } from '../lib/curation'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { categorize } from '../lib/category'
   import { buildCodeNameIndex } from '../lib/code-names'
-  import { VITALS } from '../lib/codes'
+  import { VITALS, VITAL_CONTEXTS, vitalContext, type VitalContext } from '../lib/codes'
   import { friendlySource } from '../lib/provenance'
   import { focusedEventId } from '../lib/spine-focus'
   import { formatTime } from '../lib/time'
@@ -15,20 +15,35 @@
     buildMeasure,
     chartSpan,
     describeReadings,
+    measureKey,
     measureName,
     openingRange,
     readingsIn,
+    substanceOf,
     type MeasureRange,
     type Reading,
   } from '../lib/measure'
+  import {
+    bandIn,
+    describeStandings,
+    flagText,
+    readingStandings,
+    sharedTarget,
+    targetsText,
+  } from '../lib/targets'
   import EventDetail from '../components/EventDetail.svelte'
   import MeasureChart from '../components/MeasureChart.svelte'
+  import TargetSheet from '../components/TargetSheet.svelte'
 
   let { key }: { key: string } = $props()
 
   let events = $state.raw<StoredEvent[]>([])
   let hiddenIds = $state.raw<Set<string>>(new Set())
   let dictionary = $state.raw<Map<string, string>>(new Map())
+  let targets = $state.raw<Map<string, Target>>(new Map())
+  let settingTarget = $state(false)
+  /** Which readings the page shows; null for all of them. */
+  let context = $state<VitalContext | null>(null)
   let loaded = $state(false)
   /** What the person picked; until then the page opens on a range with a line
    * in it. */
@@ -36,7 +51,7 @@
   let openId = $state<string | null>(null)
 
   onMount(async () => {
-    ;[events, hiddenIds] = await Promise.all([allEvents(), loadHiddenIds()])
+    ;[events, hiddenIds, targets] = await Promise.all([allEvents(), loadHiddenIds(), allTargets()])
     loaded = true
   })
 
@@ -52,7 +67,16 @@
 
   const name = $derived(measureName(key, buildCodeNameIndex(events), dictionary))
   const isVital = $derived(VITALS.some((v) => v.key === key))
-  const measure = $derived(buildMeasure(key, events, hiddenIds))
+  /** The contexts this measure has readings in, in the entry form's order. */
+  const contexts = $derived.by(() => {
+    const found = new Set(
+      events.flatMap(({ event: e }) => (!hiddenIds.has(e.id) && measureKey(e) === key ? [vitalContext(e.code)] : [])),
+    )
+    return VITAL_CONTEXTS.filter((c) => found.has(c.key))
+  })
+  const measure = $derived(buildMeasure(key, events, hiddenIds, context))
+  const targetWords = $derived(targetsText(key, targets))
+  const standingsOf = (r: Reading) => readingStandings(r, key, targets)
   const latest = $derived(measure.series[0]?.readings[0])
   const range = $derived(picked ?? openingRange(measure.series[0], now))
 
@@ -69,11 +93,42 @@
     return time ? `${day}, ${time}` : day
   }
 
+  const contextLabel = (r: Reading): string => VITAL_CONTEXTS.find((c) => c.key === r.context)?.label ?? ''
+
+  async function targetSaved(savedFor: VitalContext | null): Promise<void> {
+    targets = await allTargets()
+    settingTarget = false
+    // Show the readings the new target covers, so its band is on the chart.
+    if (savedFor && contexts.some((c) => c.key === savedFor)) context = savedFor
+  }
+
   function openInTimeline(r: Reading): void {
     focusedEventId.set(r.id)
     navigate('#/timeline')
   }
 </script>
+
+{#snippet targetRow()}
+  <div class="target" data-testid="measure-target">
+    <p>
+      {#if targetWords}
+        <strong>Target</strong> {targetWords}
+        <span class="muted sub">Your own target, not a lab range.</span>
+      {:else}
+        <strong>No target set</strong>
+        <span class="muted sub">Set one to see a band on the chart and a flag on readings outside it.</span>
+      {/if}
+    </p>
+    <button type="button" onclick={() => (settingTarget = true)} data-testid="measure-target-edit">
+      {targetWords ? 'Change' : 'Set a target'}
+    </button>
+  </div>
+{/snippet}
+
+{#snippet flag(r: Reading)}
+  {@const text = flagText(standingsOf(r), measure.lines)}
+  {#if text}<span class="flag" data-testid="measure-flag">{text}</span>{/if}
+{/snippet}
 
 {#if loaded}
   <h1 data-testid="measure-name">{name}</h1>
@@ -82,8 +137,25 @@
     <p class="hero" data-testid="measure-latest">
       <span class="val">{latest.shown}</span>
       <span class="unit">{measure.series[0].unit}</span>
+      {@render flag(latest)}
       <span class="muted">{when(latest)}</span>
     </p>
+
+    {#if contexts.length > 0}
+      <div class="segments" role="radiogroup" aria-label="Which readings">
+        {#each [{ key: null, label: 'All readings' }, ...contexts] as c (c.key)}
+          <button
+            type="button"
+            role="radio"
+            aria-checked={context === c.key}
+            onclick={() => (context = c.key)}
+            data-testid="measure-context-{c.key ?? 'all'}"
+          >
+            {c.label}
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     {#if measure.series.some((s) => s.readings.length > 1)}
       <div class="segments" role="radiogroup" aria-label="Range">
@@ -124,17 +196,25 @@
             unit={series.unit}
             span={chartSpan(inRange, range, now)}
             labelledby="measure-words-{i}"
+            bands={(measure.lines.length > 0 ? measure.lines : ['']).map((_, line) =>
+              bandIn(sharedTarget(inRange, key, line, targets), series, substanceOf(key)),
+            )}
+            standings={new Map(inRange.map((r) => [r.id, standingsOf(r)]))}
           />
         {/if}
         <p class="muted words" id="measure-words-{i}" data-testid="measure-words">
           {describeReadings(inRange, measure.lines, series.unit, range)}
+          {describeStandings(inRange, key, targets)}
         </p>
       {/if}
 
-      {#if i === 0 && isVital}
-        <button type="button" class="tonal" onclick={() => navigate('#/log/vitals')} data-testid="measure-add">
-          Add a reading
-        </button>
+      {#if i === 0}
+        {@render targetRow()}
+        {#if isVital}
+          <button type="button" class="tonal" onclick={() => navigate('#/log/vitals')} data-testid="measure-add">
+            Add a reading
+          </button>
+        {/if}
       {/if}
 
       <h3>Every reading</h3>
@@ -149,9 +229,9 @@
               onclick={() => (openId = open ? null : r.id)}
               data-testid="measure-reading-toggle"
             >
-              <span class="num">{r.shown} <span class="unit">{series.unit}</span></span>
+              <span class="num">{r.shown} <span class="unit">{series.unit}</span> {@render flag(r)}</span>
               <span class="muted sub">
-                {when(r)} · {friendlySource(r.event.provenance.source)}{r.converted
+                {when(r)} · {contextLabel(r) ? `${contextLabel(r)} · ` : ''} {friendlySource(r.event.provenance.source)}{r.converted
                   ? ` · Stored as ${r.stored}`
                   : ''}
               </span>
@@ -183,12 +263,25 @@
       {/if}
     </section>
   {:else}
+    {@render targetRow()}
     {#if isVital}
       <button type="button" class="tonal" onclick={() => navigate('#/log/vitals')} data-testid="measure-add">
         Add a reading
       </button>
     {/if}
   {/each}
+
+  {#if settingTarget}
+    <TargetSheet
+      measure={key}
+      {name}
+      {targets}
+      {context}
+      readingUnits={measure.series.map((s) => s.code?.code ?? '')}
+      onclose={() => (settingTarget = false)}
+      onsaved={targetSaved}
+    />
+  {/if}
 {/if}
 
 <style>
@@ -249,6 +342,38 @@
   .words {
     font-size: var(--text-sm);
     margin: var(--space-2) 0 var(--space-4);
+  }
+
+  .target {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+    padding: var(--space-3) 0;
+    border-block: 1px solid var(--border);
+  }
+
+  .target p {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .target .sub {
+    display: block;
+  }
+
+  .target button {
+    flex: none;
+  }
+
+  .flag {
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-sm);
+    background: var(--flare-muted);
+    color: var(--flare-ink);
+    font-family: var(--font-body);
+    font-size: var(--text-sm);
   }
 
   ul {

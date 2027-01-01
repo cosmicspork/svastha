@@ -1,7 +1,7 @@
 // The curation overlay: the system's only mutable state, layered over the
 // otherwise append-only event log (see docs/ARCHITECTURE.md, "Event model").
 // Tags, notes, hides, favorite draft templates, and the concept-level
-// `status:`/`name:`/`regimen:`/`allergy:`/`priority:` overrides all live here as signed curation records,
+// `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` overrides all live here as signed curation records,
 // LWW-merged and synced through their own `cur-*` blob namespace — see
 // docs/ARCHITECTURE.md's "Curation overlay" section for the full design
 // (mutable-blob mapping, the signing rationale, owner-only v1 scope).
@@ -758,6 +758,83 @@ export function hiddenConceptsFrom(priorities: Map<string, ConceptPriority>): Se
   const keys = new Set<string>()
   for (const [concept, priority] of priorities) if (priority === 'hidden') keys.add(concept)
   return keys
+}
+
+// --- helpers: targets ---
+//
+// `target:` is the range the owner is aiming for on one measure. Its suffix is
+// a measure key (see targets.ts), not a concept key: one measure folds several
+// codes, and the owner sets one target for all of them.
+
+/** What the owner aims to stay within, limits included. The limits are decimal
+ * strings, like an event's quantity, so a limit reads back exactly as typed. */
+export interface Target {
+  low?: string
+  high?: string
+  /** UCUM code the limits are in; absent for a measure that has no unit. */
+  unit?: string
+}
+
+const DECIMAL = /^-?\d{1,9}(\.\d{1,9})?$/
+
+/**
+ * Shape-check on read. Unlike a regimen, a target is all or nothing: dropping
+ * one bad field would leave a different target (a range with one end missing,
+ * or numbers in no unit), and readings would be flagged against something the
+ * owner never set. An unknown sibling field is ignored. `undefined` also for
+ * the empty object, which is how a cleared target is stored.
+ */
+export function normalizeTarget(value: unknown): Target | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { low, high, unit } = value as Record<string, unknown>
+  const target: Target = {}
+  for (const [name, limit] of [['low', low], ['high', high]] as const) {
+    if (limit === undefined) continue
+    if (typeof limit !== 'string' || !DECIMAL.test(limit)) return undefined
+    target[name] = limit
+  }
+  if (target.low === undefined && target.high === undefined) return undefined
+  if (target.low !== undefined && target.high !== undefined && Number(target.low) > Number(target.high)) return undefined
+  if (unit !== undefined) {
+    if (typeof unit !== 'string' || unit === '' || unit !== unit.trim()) return undefined
+    target.unit = unit
+  }
+  return target
+}
+
+/** Whether two targets differ once normalized: the diff-before-write test, for
+ * the same reason as {@link regimenChanged}. */
+export function targetChanged(before: Target | undefined, after: Target | undefined): boolean {
+  const a = normalizeTarget(before)
+  const b = normalizeTarget(after)
+  if (!a || !b) return a !== b
+  return a.low !== b.low || a.high !== b.high || a.unit !== b.unit
+}
+
+/** `{}` clears it (the sync model has no delete). */
+export async function setTarget(targetKey: string, target: Target): Promise<void> {
+  await setCuration(`target:${targetKey}`, normalizeTarget(target) ?? {})
+}
+
+/** Target key -> target, cleared and malformed ones dropped. Two records for
+ * one key resolve by {@link lwwMerge}, like {@link priorityMapFrom}. */
+export function targetMapFrom(records: CurationRecord[]): Map<string, Target> {
+  const winners = new Map<string, CurationRecord>()
+  for (const r of records) {
+    if (!r.key.startsWith('target:')) continue
+    const key = r.key.slice('target:'.length)
+    winners.set(key, lwwMerge(winners.get(key), r))
+  }
+  const map = new Map<string, Target>()
+  for (const [key, record] of winners) {
+    const target = normalizeTarget(record.value)
+    if (target) map.set(key, target)
+  }
+  return map
+}
+
+export async function allTargets(): Promise<Map<string, Target>> {
+  return targetMapFrom(await allCurationByPrefix('target:'))
 }
 
 // --- favorites migration ---
