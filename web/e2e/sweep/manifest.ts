@@ -499,6 +499,14 @@ export const STATES: SweepState[] = [
 
   // --- logging: one per bloom kind (the coverage test checks LOG_KINDS) ---
   logState('vitals', 'Log vitals'),
+  {
+    ...logState('vitals', 'Log vitals: glucose, with when it was taken'),
+    id: 'log-vitals-glucose',
+    act: async (page) => {
+      await byId(page, 'vital-glucose').click()
+      await byId(page, 'vital-context-fasting').click()
+    },
+  },
   logState('med', 'Log a medication'),
   logState('food', 'Log food'),
   logState('mind', 'Log mood'),

@@ -5,6 +5,8 @@
 import {
   VITALS,
   vitalCodes,
+  vitalContext,
+  vitalLabel,
   BP_SYSTOLIC,
   BP_DIASTOLIC,
   EXERCISE_DURATION,
@@ -125,7 +127,12 @@ function attachmentRefs(events: Ev[]): AttachmentRef[] {
     .sort((a, b) => a.sha256.localeCompare(b.sha256))
 }
 
-const VITAL_LABELS = new Map(VITALS.flatMap((v) => vitalCodes(v).map((code) => [code, v.label] as const)))
+const VITAL_BY_CODE = new Map(VITALS.flatMap((v) => vitalCodes(v).map((code) => [code, v] as const)))
+
+function vitalName(code: Code | null | undefined): string | null {
+  const vital = VITAL_BY_CODE.get(code?.code ?? '')
+  return vital ? vitalLabel(vital, vitalContext(code)) : null
+}
 
 function formatVitals(
   events: Ev[],
@@ -147,7 +154,7 @@ function formatVitals(
     if (!q) continue
     parts.push({
       label:
-        VITAL_LABELS.get(e.code?.code ?? '') ??
+        vitalName(e.code) ??
         e.code?.display ??
         resolveDisplay(nameIndex, e.code, dictionary) ??
         'Vital',

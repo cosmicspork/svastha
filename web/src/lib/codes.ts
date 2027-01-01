@@ -126,6 +126,17 @@ export function unitLabel(unit: Code | null | undefined): string {
 
 // --- vitals ---
 
+/** What was going on when a reading was taken, for a vital whose number means
+ * little without it. Carried by the reading's LOINC code, so it needs no slot
+ * of its own on the event. */
+export type VitalContext = 'fasting' | 'after-meal'
+
+/** The contexts an entry form offers, in order. */
+export const VITAL_CONTEXTS: { key: VitalContext; label: string }[] = [
+  { key: 'fasting', label: 'Fasting' },
+  { key: 'after-meal', label: '2 hours after a meal' },
+]
+
 /** A selectable unit plus its soft plausibility range (used for warnings only,
  * never to block a save — real readings can be extreme). */
 export interface VitalUnit {
@@ -135,6 +146,8 @@ export interface VitalUnit {
   /** The code a reading in this unit is stored under, when the vital's own
    * `loinc` names a different kind of quantity (moles against mass). */
   loinc?: Code
+  /** The codes that also say when the reading was taken. */
+  contexts?: Record<VitalContext, Code>
 }
 
 export interface VitalDef {
@@ -210,28 +223,70 @@ export const VITALS: VitalDef[] = [
     label: 'Glucose',
     loinc: loinc('15074-8', 'Glucose [Moles/volume] in Blood'),
     units: [
-      { unit: ucum('mmol/L'), min: 1, max: 35 },
+      // LOINC has no matched set across units and specimens: these are the
+      // closest pairs, so the specimen differs from row to row.
+      {
+        unit: ucum('mmol/L'),
+        min: 1,
+        max: 35,
+        contexts: {
+          fasting: loinc('14770-2', 'Fasting glucose [Moles/volume] in Capillary blood by Glucometer'),
+          'after-meal': loinc('14760-3', 'Glucose [Moles/volume] in Capillary blood --2 hours post meal'),
+        },
+      },
       {
         unit: ucum('mg/dL'),
         min: 20,
         max: 630,
         loinc: loinc('2339-0', 'Glucose [Mass/volume] in Blood'),
+        contexts: {
+          fasting: loinc('41604-0', 'Fasting glucose [Mass/volume] in Capillary blood by Glucometer'),
+          'after-meal': loinc('6689-4', 'Glucose [Mass/volume] in Blood --2 hours post meal'),
+        },
       },
     ],
     decimals: 1,
   },
 ]
 
-/** The code to store a new reading under, by the unit it was entered in. */
-export function vitalCode(vital: VitalDef, unit: Code): Code {
-  return vital.units.find((u) => u.unit.code === unit.code)?.loinc ?? vital.loinc
+/** The code to store a new reading under, by the unit it was entered in and,
+ * where the vital has them, the context it was taken in. */
+export function vitalCode(vital: VitalDef, unit: Code, context: VitalContext | null = null): Code {
+  const entry = vital.units.find((u) => u.unit.code === unit.code)
+  return (context && entry?.contexts?.[context]) || entry?.loinc || vital.loinc
+}
+
+const CONTEXT_BY_CODE = new Map(
+  VITALS.flatMap((v) => v.units).flatMap((u) =>
+    VITAL_CONTEXTS.flatMap(({ key }) => (u.contexts ? [[u.contexts[key].code, key] as const] : [])),
+  ),
+)
+
+/** The context a reading's code records, or null when it records none. */
+export function vitalContext(code: Code | null | undefined): VitalContext | null {
+  if (!code || canonicalSystem(code.system) !== LOINC) return null
+  return CONTEXT_BY_CODE.get(code.code) ?? null
+}
+
+/** {@link vitalContext} in the words the entry form uses, or ''. */
+export function vitalContextLabel(code: Code | null | undefined): string {
+  const context = vitalContext(code)
+  return VITAL_CONTEXTS.find((c) => c.key === context)?.label ?? ''
+}
+
+/** A vital's name with its context: "Fasting glucose". */
+export function vitalLabel(vital: VitalDef, context: VitalContext | null): string {
+  if (context === 'fasting') return `Fasting ${vital.label.toLowerCase()}`
+  if (context === 'after-meal') return `${vital.label} 2 hours after a meal`
+  return vital.label
 }
 
 /** Every LOINC code one vital's readings are found under. Read by code alone,
  * never by code and unit together: mg/dL glucose was once stored under the
  * moles code, and signed events are never rewritten. */
 export function vitalCodes(vital: VitalDef): string[] {
-  return [vital.loinc.code, ...vital.units.flatMap((u) => (u.loinc ? [u.loinc.code] : []))]
+  const codes = vital.units.flatMap((u) => [u.loinc, ...Object.values(u.contexts ?? {})])
+  return [vital.loinc.code, ...codes.flatMap((c) => (c ? [c.code] : []))]
 }
 
 /** Every LOINC code that classifies an observation as a vital — includes the

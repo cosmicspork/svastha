@@ -18,6 +18,7 @@
     type Draft,
     type DraftTemplate,
   } from '../../lib/drafts'
+  import VitalContextPicker from './VitalContextPicker.svelte'
   import LogShell from './LogShell.svelte'
 
   const DOSE_UNITS = ['mg', 'mcg', 'g', 'mL', 'IU']
@@ -31,7 +32,7 @@
   // untouched section must emit nothing.
   function newVitalRow(): VisitVitalRow {
     const bp = VITALS[0]
-    return { vital: bp, systolic: '', diastolic: '', single: '', unit: bp.units[0].unit }
+    return { vital: bp, systolic: '', diastolic: '', single: '', unit: bp.units[0].unit, context: null }
   }
 
   let vitalsOpen = $state(false)
@@ -40,6 +41,7 @@
   function pickVital(row: VisitVitalRow, vital: VitalDef) {
     row.vital = vital
     row.unit = vital.units[0].unit
+    row.context = null
     row.systolic = ''
     row.diastolic = ''
     row.single = ''
@@ -310,6 +312,9 @@
                 <span class="unit muted">{row.unit.code}</span>
               {/if}
             </div>
+            {#if row.vital.units.some((u) => u.contexts)}
+              <VitalContextPicker bind:value={row.context} testid="visit-vital-{i}-context" />
+            {/if}
           {/if}
 
           {#if vitalRows.length > 1}

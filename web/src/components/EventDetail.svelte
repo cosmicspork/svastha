@@ -3,7 +3,7 @@
   import type { Code } from '../lib/codes'
   import type { EventKind } from '../lib/drafts'
   import type { Category } from '../lib/category'
-  import { shortenSystem } from '../lib/codes'
+  import { shortenSystem, vitalContextLabel } from '../lib/codes'
   import { formatTime, formatDay, dayKey } from '../lib/time'
   import { friendlySource } from '../lib/provenance'
 
@@ -39,6 +39,7 @@
   const recordedDay = $derived(effectiveAt ? formatDay(dayKey(effectiveAt)) : '')
   const recordedTime = $derived(effectiveAt ? formatTime(effectiveAt) : '')
   const humanKind = $derived(kind.replace(/_/g, ' '))
+  const context = $derived(vitalContextLabel(code))
   const source_ = $derived(friendlySource(source))
 
   // First 8 + last 4 hex: enough to eyeball-match a document sha without
@@ -83,6 +84,12 @@
     <div class="row">
       <dt>Result</dt>
       <dd class="data">{value}</dd>
+    </div>
+  {/if}
+  {#if context}
+    <div class="row">
+      <dt>Context</dt>
+      <dd>{context}</dd>
     </div>
   {/if}
   <div class="row">

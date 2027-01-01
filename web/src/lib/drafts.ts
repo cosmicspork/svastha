@@ -1,12 +1,13 @@
 // Unsigned event drafts and the pure per-form builders. No wasm, no session,
 // no storage — signing and persistence live in ./events.ts (logEvent), so
 // these builders stay unit testable in plain node.
-import type { Code, VitalDef } from './codes'
+import type { Code, VitalContext, VitalDef } from './codes'
 import {
   BP_SYSTOLIC,
   BP_DIASTOLIC,
   vitalCode,
   vitalCodes,
+  vitalContext,
   VITALS,
   LOINC,
   MMHG,
@@ -121,7 +122,7 @@ export function recodeVitalTemplate(template: DraftTemplate): DraftTemplate {
   if (code?.system !== LOINC || !value || !('quantity' in value) || !value.quantity.unit) return template
   const vital = VITALS.find((v) => vitalCodes(v).includes(code.code))
   // A pair's diastolic half has no entry of its own, so it falls through here.
-  return vital ? { ...template, code: vitalCode(vital, value.quantity.unit) } : template
+  return vital ? { ...template, code: vitalCode(vital, value.quantity.unit, vitalContext(code)) } : template
 }
 
 // --- symptoms ---
@@ -424,6 +425,8 @@ export interface VisitVitalRow {
   diastolic: string
   single: string
   unit: Code
+  /** Kept only by a vital whose unit has a code for it. */
+  context: VitalContext | null
 }
 
 /** Drafts for one row, `[]` if blank, or `null` if malformed. */
@@ -435,7 +438,7 @@ function visitVitalRowDrafts(row: VisitVitalRow, effectiveAt: string): Draft[] |
   }
   if (!row.single.trim()) return []
   if (!validNumber(row.single, row.vital.decimals)) return null
-  return [vitalDraft(vitalCode(row.vital, row.unit), row.single.trim(), row.unit, effectiveAt)]
+  return [vitalDraft(vitalCode(row.vital, row.unit, row.context), row.single.trim(), row.unit, effectiveAt)]
 }
 
 /** All vitals-section rows for one visit, sharing `effectiveAt`. `null` if
