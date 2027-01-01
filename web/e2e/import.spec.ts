@@ -87,3 +87,19 @@ test('opens an imported source document from the entry detail panel', async ({ p
   await page.getByTestId('viewer-close').click()
   await expect(sourceDocButton).toBeFocused()
 })
+
+test('a file that is not a record export is named in plain words, with the parser text behind Details', async ({
+  page,
+}) => {
+  await onboardViaUI(page)
+  await goToImport(page)
+  await page
+    .getByTestId('import-file-input')
+    .setInputFiles({ name: 'holiday.xml', mimeType: 'text/xml', buffer: Buffer.from('not a record') })
+
+  await expect(page.getByTestId('import-error')).toContainText('“holiday.xml” is not a record export')
+  const parserText = page.getByText(/malformed XML/)
+  await expect(parserText).toBeHidden()
+  await page.getByTestId('import-error-details').getByText('Details').click()
+  await expect(parserText).toBeVisible()
+})
