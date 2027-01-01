@@ -532,6 +532,8 @@
 
   .link-btn {
     flex: 1;
+    min-width: 0;
+    padding-inline: var(--space-1);
     border: 1px solid var(--border);
     color: var(--text);
   }
