@@ -62,6 +62,18 @@ interface RawImportResult {
   skipped: SkippedEntry[]
 }
 
+/** A dropped file that is not a record export this app can read. `message` is the
+ * parser's own text, for a bug report; the screen words it from `fileName`. */
+export class UnreadableFileError extends Error {
+  constructor(
+    readonly fileName: string,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause })
+    this.name = 'UnreadableFileError'
+  }
+}
+
 /** One source document found in the dropped files, ready to analyze. */
 interface SourceDoc {
   /** Display name: the zip entry path for an XDM document, or the file's own
@@ -195,6 +207,8 @@ export function totalsOf(docs: DocPlan[]): ImportTotals {
 const DRY_RUN_PROVENANCE = { source: '', source_doc: null }
 
 /**
+ * @param fileName The file the person dropped, which for a zip is not the
+ *   document's own name.
  * @param seenInBatch Ids already counted "new" by an earlier document in this
  *   same `analyzeFiles` call, so a fact repeated across documents in one
  *   drop — the exact overlap a 70-document Epic export is full of — counts as
@@ -203,12 +217,21 @@ const DRY_RUN_PROVENANCE = { source: '', source_doc: null }
  *   document, an earlier one in the same commit has already stored it).
  *   Mutated in place: a draft counted new here is added before returning.
  */
-async function analyzeDoc(doc: SourceDoc, seenInBatch: Set<string>): Promise<DocPlan> {
+async function analyzeDoc(
+  doc: SourceDoc,
+  fileName: string,
+  seenInBatch: Set<string>,
+): Promise<DocPlan> {
   if (!backend) throw new Error('Import backend not configured.')
 
   const sha256 = await sha256Hex(doc.bytes)
   const text = new TextDecoder().decode(doc.bytes)
-  const resultJson = doc.kind === 'ccda' ? backend.import_ccda(text) : backend.import_fhir(text)
+  let resultJson: string
+  try {
+    resultJson = doc.kind === 'ccda' ? backend.import_ccda(text) : backend.import_fhir(text)
+  } catch (err) {
+    throw new UnreadableFileError(fileName, err)
+  }
   const result = JSON.parse(resultJson) as RawImportResult
 
   const draftIds: string[] = []
@@ -257,15 +280,19 @@ export async function analyzeFiles(
   files: File[],
   onProgress?: (done: number, total: number) => void,
 ): Promise<ImportPlan> {
-  const sourceDocs: SourceDoc[] = []
+  const sourceDocs: { doc: SourceDoc; fileName: string }[] = []
   for (const file of files) {
-    sourceDocs.push(...(await docsFromFile(file)))
+    try {
+      for (const doc of await docsFromFile(file)) sourceDocs.push({ doc, fileName: file.name })
+    } catch (err) {
+      throw new UnreadableFileError(file.name, err)
+    }
   }
 
   const docs: DocPlan[] = []
   const seenInBatch = new Set<string>()
-  for (const doc of sourceDocs) {
-    docs.push(await analyzeDoc(doc, seenInBatch))
+  for (const { doc, fileName } of sourceDocs) {
+    docs.push(await analyzeDoc(doc, fileName, seenInBatch))
     onProgress?.(docs.length, sourceDocs.length)
   }
 

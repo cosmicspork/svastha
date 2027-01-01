@@ -1,7 +1,14 @@
 <script lang="ts">
   import { navigate } from '../lib/router.svelte'
   import { event_id, import_ccda, import_fhir } from '../lib/svastha'
-  import { analyzeFiles, commitImport, configureImportBackend, type DocPlan, type ImportPlan } from '../lib/import'
+  import {
+    analyzeFiles,
+    commitImport,
+    configureImportBackend,
+    UnreadableFileError,
+    type DocPlan,
+    type ImportPlan,
+  } from '../lib/import'
   import { categorize, CATEGORY_META, type Category } from '../lib/category'
 
   // Idempotent (see sync.ts's `configure` for the same pattern) — cheap to
@@ -12,12 +19,19 @@
   type Stage = 'pick' | 'analyzing' | 'review' | 'importing' | 'done'
   let stage = $state<Stage>('pick')
   let error = $state('')
+  /** What the parser or the browser said, shown only when asked for. */
+  let errorDetail = $state('')
   let analyzeProgress = $state({ done: 0, total: 0 })
   let importProgress = $state({ index: 0, total: 0 })
   let plan = $state<ImportPlan | null>(null)
   let importedCount = $state(0)
   let expandedWarnings = $state<Set<string>>(new Set())
   let expandedSkipped = $state<Set<string>>(new Set())
+
+  function fail(message: string, err: unknown): void {
+    error = message
+    errorDetail = err instanceof Error ? err.message : String(err)
+  }
 
   async function handleFiles(files: FileList | null): Promise<void> {
     if (!files || files.length === 0) return
@@ -30,7 +44,13 @@
       })
       stage = 'review'
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Could not read those files.'
+      fail(
+        err instanceof UnreadableFileError
+          ? `“${err.fileName}” is not a record export this app can read. Nothing was imported. ` +
+              'Choose a .zip or .xml export from a patient portal, or a FHIR .json file.'
+          : 'Those files could not be checked against your record. Nothing was imported. Try again.',
+        err,
+      )
       stage = 'pick'
     }
   }
@@ -74,7 +94,11 @@
       importedCount = ids.length
       stage = 'done'
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Import failed partway through — nothing further was changed.'
+      fail(
+        'The import stopped before it finished. What was already saved stays in your record. ' +
+          'Import the same files again to add the rest.',
+        err,
+      )
       stage = 'review'
     }
   }
@@ -85,6 +109,18 @@
     stage = 'pick'
   }
 </script>
+
+{#snippet failure()}
+  {#if error}
+    <div role="alert">
+      <p class="error" data-testid="import-error">{error}</p>
+      <details data-testid="import-error-details">
+        <summary>Details</summary>
+        <p class="data muted">{errorDetail}</p>
+      </details>
+    </div>
+  {/if}
+{/snippet}
 
 <h1>Import records</h1>
 
@@ -115,9 +151,7 @@
       />
     </label>
   </div>
-  {#if error}
-    <p class="error" data-testid="import-error">{error}</p>
-  {/if}
+  {@render failure()}
 {:else if stage === 'analyzing'}
   <p class="muted" data-testid="import-analyzing">
     Analyzing… {analyzeProgress.done} of {analyzeProgress.total || '?'} document{analyzeProgress.total === 1
@@ -189,9 +223,7 @@
       </div>
     {/each}
 
-    {#if error}
-      <p class="error" data-testid="import-error">{error}</p>
-    {/if}
+    {@render failure()}
 
     <div class="row">
       <button type="button" onclick={startOver} data-testid="import-cancel">Cancel</button>
@@ -244,6 +276,11 @@
 
   .doc-row span + span {
     margin-left: var(--space-3);
+  }
+
+  .error,
+  details p {
+    overflow-wrap: anywhere;
   }
 
   .row {

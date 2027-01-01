@@ -2,17 +2,20 @@
 // path-filtering (against the committed fixture), the sha256 helper, and the
 // plan-aggregation math. commitImport/analyzeDoc need a wasm backend and a
 // real session, so those are exercised by e2e/import.spec.ts instead.
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import {
+  analyzeFiles,
+  configureImportBackend,
   docsFromFile,
   docsFromZip,
   projectedDocBlobBytes,
   RELAY_MAX_BLOB_BYTES,
   sha256Hex,
   totalsOf,
+  UnreadableFileError,
   type DocPlan,
 } from '../import'
 // Ambient types for the Node builtins below — see ./node-builtins.d.ts.
@@ -130,5 +133,32 @@ describe('totalsOf', () => {
 
   it('is all zeros for no documents', () => {
     expect(totalsOf([])).toEqual({ newCount: 0, dupCount: 0, warnings: 0, skipped: 0 })
+  })
+})
+
+describe('a file that cannot be read', () => {
+  const malformed = () => {
+    throw new Error('malformed XML: unknown token at 1:1')
+  }
+  beforeEach(() => {
+    configureImportBackend({ import_ccda: malformed, import_fhir: malformed, event_id: () => 'id' })
+  })
+
+  it('names the file, and keeps the parser text beside it', async () => {
+    const err = await analyzeFiles([new File(['hi'], 'holiday.xml')]).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(UnreadableFileError)
+    expect(err).toMatchObject({ fileName: 'holiday.xml', message: 'malformed XML: unknown token at 1:1' })
+  })
+
+  it('names the zip that was dropped, not the document inside it', async () => {
+    const zip = new File([readFileSync(xdmZipPath) as BlobPart], 'export.zip')
+    await expect(analyzeFiles([zip])).rejects.toMatchObject({ fileName: 'export.zip' })
+  })
+
+  it('names a zip that is not a zip', async () => {
+    await expect(analyzeFiles([new File(['hi'], 'broken.zip')])).rejects.toMatchObject({
+      name: 'UnreadableFileError',
+      fileName: 'broken.zip',
+    })
   })
 })
