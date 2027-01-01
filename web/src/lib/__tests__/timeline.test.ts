@@ -511,3 +511,32 @@ describe('buildTimeline: glucose', () => {
     expect(buildTimeline([e], 'all')[0].entries[0]).toMatchObject({ label: 'Glucose', value: '105 mg/dL' })
   })
 })
+
+describe('buildTimeline: results off one report', () => {
+  const result = (display: string, value: string) =>
+    ev({
+      effective_at: '2026-12-12',
+      code: { system: LOINC, code: display, display },
+      value: { quantity: { value, unit: { system: UCUM, code: 'mg/dL' } } },
+    })
+  const entriesOf = (events: StoredEvent[]) => buildTimeline(events, 'all')[0].entries
+
+  it('names every one of a few', () => {
+    expect(entriesOf([result('B', '2'), result('A', '1')])).toMatchObject([
+      { label: '2 results', value: 'A 1 mg/dL · B 2 mg/dL' },
+    ])
+  })
+
+  it('counts the ones it does not name', () => {
+    const entries = entriesOf(['A', 'B', 'C', 'D', 'E', 'F'].map((n) => result(n, '1')))
+    expect(entries).toMatchObject([{ label: '6 results' }])
+    expect(entries[0].value).toMatch(/D 1 mg\/dL · and 2 more$/)
+  })
+
+  it('never hides a result behind a diagnosis dated the same day', () => {
+    const diagnosis = ev({ kind: 'condition', effective_at: '2026-12-12', code: { system: 's', code: 'c', display: 'Asthma' } })
+    for (const events of [[diagnosis, result('A', '1')], [result('A', '1'), diagnosis]]) {
+      expect(entriesOf(events).map((e) => e.label).sort()).toEqual(['A', 'Asthma'])
+    }
+  })
+})

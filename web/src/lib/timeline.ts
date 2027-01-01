@@ -271,6 +271,31 @@ function formatMedOrFood(
   return { label, value: q ? renderQuantity(q) : '', hint, flare: false }
 }
 
+/** Results named on one timeline row before the rest are counted. */
+const RESULTS_NAMED = 4
+
+/** Several results off one report share its date, so they share a row: name
+ * them, where the single-event format below would show only the first. */
+function formatResults(
+  events: Ev[],
+  nameIndex: Map<string, string>,
+  dictionary: Map<string, string>,
+): { label: string; value: string; flare: false } | null {
+  if (events.length < 2) return null
+  const parts: string[] = []
+  for (const e of events) {
+    const q = quantityOf(e)
+    if (e.kind !== 'observation' || !q) return null
+    const name = e.code?.display ?? resolveDisplay(nameIndex, e.code, dictionary) ?? 'Result'
+    parts.push(`${name} ${renderQuantity(q)}`)
+  }
+  // The store returns hash order, so sort for a row that stays put.
+  parts.sort((a, b) => a.localeCompare(b))
+  const rest = parts.length - RESULTS_NAMED
+  const named = parts.slice(0, RESULTS_NAMED).join(' · ')
+  return { label: `${parts.length} results`, value: rest > 0 ? `${named} · and ${rest} more` : named, flare: false }
+}
+
 function formatGroup(
   category: Category,
   events: Ev[],
@@ -302,6 +327,8 @@ function formatGroup(
       // observations. The source often sends no display name, so the label can
       // degrade to the bare kind word — the hint then carries the coding or
       // provenance the label dropped.
+      const results = formatResults(events, nameIndex, dictionary)
+      if (results) return results
       const first = events[0]
       const coded = first.value && 'coded' in first.value ? first.value.coded : null
       const humanKind = first.kind.replace(/_/g, ' ')
@@ -467,7 +494,9 @@ export function buildTimeline(
     if (filter !== 'all' && category !== filter) continue
     // A dose and a statement logged in the same minute are different facts
     // ("I took this" / "I take this") and get a row each.
-    const key = `${event.effective_at}|${category}${event.kind === 'medication_dose' ? '|dose' : ''}`
+    // Likewise a result and the diagnosis or visit a source dated the same day.
+    const own = event.kind === 'medication_dose' ? '|dose' : category === 'clinical' && quantityOf(event) ? '|result' : ''
+    const key = `${event.effective_at}|${category}${own}`
     const group = groups.get(key) ?? { effective_at: event.effective_at, category, events: [] }
     group.events.push(event)
     groups.set(key, group)
