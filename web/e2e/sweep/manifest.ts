@@ -457,6 +457,33 @@ export const STATES: SweepState[] = [
     act: (page) => shown(page, 'pharmacy-empty'),
   },
 
+  // --- symptom log ---
+  {
+    id: 'symptoms',
+    area: 'symptoms',
+    route: '/symptoms',
+    title: 'Symptom log, 14 days',
+    act: (page) => shown(page, 'symptoms-counts'),
+  },
+  {
+    id: 'symptoms-one',
+    area: 'symptoms',
+    route: '/symptoms',
+    title: 'Symptom log, one symptom',
+    act: async (page) => {
+      await page.getByTestId('symptoms-count').first().click()
+      await shown(page, 'symptoms-one')
+    },
+  },
+  {
+    id: 'symptoms-empty',
+    area: 'symptoms',
+    route: '/symptoms',
+    title: 'Symptom log, nothing logged',
+    context: 'empty',
+    act: (page) => shown(page, 'symptoms-empty'),
+  },
+
   // --- logging: one per bloom kind (the coverage test checks LOG_KINDS) ---
   logState('vitals', 'Log vitals'),
   logState('med', 'Log a medication'),

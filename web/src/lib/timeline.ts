@@ -159,6 +159,11 @@ function formatVitals(
   return { label: 'Vitals', value: parts.map((p) => `${p.label} ${p.value}`).join(' · ') }
 }
 
+/** What a symptom is called, here and in the symptom log. */
+export function symptomName(e: Ev, nameIndex: Map<string, string>, dictionary: Map<string, string>): string {
+  return e.code?.display ?? resolveDisplay(nameIndex, e.code, dictionary) ?? textOf(e) ?? 'Symptom'
+}
+
 function formatSymptoms(
   events: Ev[],
   nameIndex: Map<string, string>,
@@ -167,7 +172,7 @@ function formatSymptoms(
   const names: string[] = []
   let maxSeverity: number | null = null
   for (const e of events) {
-    names.push(e.code?.display ?? resolveDisplay(nameIndex, e.code, dictionary) ?? textOf(e) ?? 'Symptom')
+    names.push(symptomName(e, nameIndex, dictionary))
     const q = quantityOf(e)
     if (q) {
       const n = Number(q.value)

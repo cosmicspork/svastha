@@ -144,6 +144,9 @@
 
 <section>
   <div class="links">
+    <button class="ghost link-btn" onclick={() => navigate('#/symptoms')} data-testid="nav-symptoms">
+      <span aria-hidden="true">✱</span> Symptoms
+    </button>
     <button class="ghost link-btn" onclick={() => navigate('#/correlate')} data-testid="nav-correlate">
       <span aria-hidden="true">◈</span> Patterns
     </button>
@@ -198,7 +201,7 @@
       {#if symptoms.length > 0}
         <button
           class="card wide tappable"
-          onclick={() => navigate('#/correlate')}
+          onclick={() => navigate('#/symptoms')}
           data-testid="glance-symptoms"
         >
           <span class="k">Recent symptoms · 14 days</span>
