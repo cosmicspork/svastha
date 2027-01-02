@@ -212,6 +212,13 @@
         {onOpenSourceDoc}
       >
         {#snippet children()}
+          {#if isPaper && beside}
+            <div>
+              <button type="button" class="tonal" onclick={() => onOpenViewer?.(entry)} data-testid="spine-entry-open-pages">
+                Open
+              </button>
+            </div>
+          {/if}
           {#each entry.notes as note, i (note.eventIds[0])}
             <div class="note" data-testid="spine-entry-note">
               <p class="note-title">{note.label}</p>
