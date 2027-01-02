@@ -804,6 +804,17 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'medications-add-taken',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, adding one from its logged doses',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'taken-add').first().click()
+      await shown(page, 'add-med-taken')
+    },
+  },
+  {
     id: 'medications-pharmacy',
     area: 'medications',
     route: '/medications/pharmacy',

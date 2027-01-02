@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI } from './helpers'
+import { onboardViaUI, openLog } from './helpers'
 
 // "Add something I take" on the Medications page: one self-sourced statement
 // carrying the name, the regimen beside it, and no duplicate for a name already
@@ -64,4 +64,40 @@ test('add a supplement and an as-needed inhaler, and refuse a duplicate', async 
   await page.evaluate(() => (window.location.hash = '#/summary'))
   await expect(page.getByTestId('summary-section-medications')).toContainText('Magnesium glycinate')
   await expect(page.getByTestId('summary-section-as-needed')).toContainText('Albuterol inhaler')
+})
+
+test('add a medication from its logged doses, which link to it', async ({ page }) => {
+  await onboardViaUI(page)
+  await openLog(page, 'med')
+  await page.getByTestId('med-name').fill('Ibuprofen')
+  await page.getByTestId('save').click()
+  await page.waitForURL(/#\/timeline$/)
+  await page.evaluate(async () => {
+    const { logEvent } = await import('/src/lib/events.ts')
+    const { toLocalIso } = await import('/src/lib/time.ts')
+    await logEvent([
+      {
+        kind: 'medication_dose',
+        effective_at: toLocalIso(new Date(Date.now() - 2 * 86_400_000)),
+        value: { text: 'Ibuprofen' },
+      },
+    ])
+  })
+  await page.evaluate(() => (window.location.hash = '#/medications'))
+  const taken = page.getByTestId('summary-section-taken-recently')
+  await expect(taken.getByTestId('summary-usage')).toHaveText('2 doses in 30 days · last today')
+
+  await taken.getByRole('button', { name: 'Add to my list: Ibuprofen' }).click()
+  await expect(page.getByTestId('add-med-taken')).toContainText('Ibuprofen')
+  // The name is the doses' own, so there is no field to retype it in.
+  await expect(page.getByTestId('add-med-name')).toHaveCount(0)
+  await page.getByTestId('add-med-route').selectOption('mouth')
+  await page.getByTestId('add-med-save').click()
+  await expect(page.getByTestId('add-med-sheet')).toHaveCount(0)
+
+  await expect(taken).toHaveCount(0)
+  await expect(page.getByTestId('summary-row')).toHaveCount(1)
+  await expect(page.getByTestId('summary-section-by-mouth').getByTestId('summary-usage')).toHaveText(
+    'Used 2× in the last 30 days · last today',
+  )
 })
