@@ -370,7 +370,7 @@
   {/if}
 </div>
 
-<div class="composer" class:ai={aiOn}>
+<div class="composer dock" class:ai={aiOn}>
   <div class="bar">
     {#if aiOn}
       <textarea

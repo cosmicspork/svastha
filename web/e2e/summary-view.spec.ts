@@ -118,8 +118,12 @@ test('summary: alphabetical dosed meds, a windowed immunization list, and a row 
   await trigger.click()
   await expect(trigger).toHaveAttribute('aria-expanded', 'true')
   await expect(lisinopril.getByTestId('summary-coding')).toContainText('RxNorm 29046')
+  // A second press closes it on a phone; beside a wide list one is always open.
+  const wide = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
   await trigger.click()
   await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  await page.setViewportSize(wide)
 
   // --- immunizations: the last year leads, older sits behind a toggle ---
   const immunizations = page.getByTestId('summary-section-immunizations')

@@ -32,6 +32,7 @@
   import { navigate } from '../lib/router.svelte'
   import { recordHere } from '../lib/record'
   import { sharedEventsFor } from '../lib/shared'
+  import { DetailPane } from '../lib/detail-pane.svelte'
   import SummarySection from './SummarySection.svelte'
   import RowActionSheet from './RowActionSheet.svelte'
 
@@ -60,6 +61,7 @@
     medicationsFirst = false,
     heading,
     timelineHref,
+    beside = false,
   }: {
     events?: StoredEvent[]
     readonly?: boolean
@@ -91,6 +93,9 @@
      * entirely, which is what a doctor-share preview (no route to leave to)
      * wants. */
     timelineHref?: string
+    /** Open rows beside the list on a wide screen. Off where the host gives the
+     * summary less than a page (the doctor-share preview, in a sheet). */
+    beside?: boolean
   } = $props()
 
   // A co-managed record is not `readonly`: see Spine.svelte.
@@ -233,6 +238,27 @@
   const showOlderImmunizations = $derived(olderImmunizationsOpen || searching)
   const showOlderVitals = $derived(olderVitalsOpen || searching)
   const showOlderResults = $derived(olderResultsOpen || searching)
+
+  /** Every row on screen, in the order it is drawn. */
+  const listed = $derived(
+    [
+      allergyGroupsShown ? allergyGroupsShown.flatMap((g) => g.rows) : allergies,
+      activeProblems,
+      showResolved ? resolvedProblems : [],
+      scheduledMeds,
+      prnMeds,
+      takenRecently,
+      showStoppedMeds ? stoppedMeds : [],
+      vitals.recent,
+      showOlderVitals ? vitals.older : [],
+      results.recent,
+      showOlderResults ? results.older : [],
+      work,
+      immunizations.recent,
+      showOlderImmunizations ? immunizations.older : [],
+    ].flatMap((rows) => rows.map((r) => r.key)),
+  )
+  const detail = new DetailPane(() => (beside ? listed : null))
 
   /** The systems the installed dictionary actually carries, shortened to match
    * a row's `coding.system`. Drives the honest third hint state in
@@ -385,6 +411,7 @@
       </button>
     </div>
 
+    <div class:md={detail.beside}>
     <div class="filter-row">
       <input
         type="search"
@@ -407,6 +434,7 @@
          and "None recorded" is itself the answer they came for. -->
     <div class="split-group">
       <SummarySection
+        {detail}
         title="Allergies"
         rows={allergies}
         hueClass="cat-symptom"
@@ -437,6 +465,7 @@
          carried a resolved-problem status record. -->
     <div class="split-group">
       <SummarySection
+        {detail}
         title="Problems"
         rows={activeProblems}
         hueClass="cat-clinical"
@@ -463,6 +492,7 @@
         </button>
         {#if showResolved}
           <SummarySection
+        {detail}
             title="Resolved"
             rows={resolvedProblems}
             hueClass="cat-clinical"
@@ -489,6 +519,7 @@
     {#snippet medications()}
     <div class="split-group">
       <SummarySection
+        {detail}
         title="Medications"
         rows={scheduledMeds}
         hueClass="cat-med"
@@ -505,6 +536,7 @@
       />
       {#if prnMeds.length > 0}
         <SummarySection
+        {detail}
           title="As needed"
           rows={prnMeds}
           hueClass="cat-med"
@@ -521,6 +553,7 @@
       {/if}
       {#if takenRecently.length > 0}
         <SummarySection
+        {detail}
           title="Taken recently"
           rows={takenRecently}
           hueClass="cat-med"
@@ -545,6 +578,7 @@
         </button>
         {#if showStoppedMeds}
           <SummarySection
+        {detail}
             title="Stopped"
             rows={stoppedMeds}
             hueClass="cat-med"
@@ -584,6 +618,7 @@
     {#if vitals.recent.length > 0 || vitals.older.length > 0}
       <div class="split-group">
         <SummarySection
+        {detail}
           title="Latest vitals"
           rows={vitals.recent}
           hueClass="cat-vital"
@@ -613,6 +648,7 @@
                has no toggle, so a printed handoff must carry these rows. -->
           <div class="older" class:open={showOlderVitals}>
             <SummarySection
+        {detail}
               title="Earlier vitals"
               rows={vitals.older}
               hueClass="cat-vital"
@@ -633,6 +669,7 @@
     {#if results.recent.length > 0 || results.older.length > 0}
       <div class="split-group">
         <SummarySection
+        {detail}
           title="Recent results"
           rows={results.recent}
           hueClass="cat-clinical"
@@ -662,6 +699,7 @@
                has no toggle, so a printed handoff must carry these rows. -->
           <div class="older" class:open={showOlderResults}>
             <SummarySection
+        {detail}
               title="Earlier results"
               rows={results.older}
               hueClass="cat-clinical"
@@ -683,6 +721,7 @@
          history, like vitals, rather than claiming "None recorded". -->
     {#if work.length > 0}
       <SummarySection
+        {detail}
         title="Work & exposures"
         rows={work}
         hueClass="cat-work"
@@ -702,6 +741,7 @@
     {#if immunizations.recent.length > 0 || immunizations.older.length > 0}
       <div class="split-group">
         <SummarySection
+        {detail}
           title="Immunizations"
           rows={immunizations.recent}
           hueClass="cat-clinical"
@@ -729,6 +769,7 @@
                has no toggle, so a printed handoff must carry these rows. -->
           <div class="older" class:open={showOlderImmunizations}>
             <SummarySection
+        {detail}
               title="Earlier immunizations"
               rows={immunizations.older}
               hueClass="cat-clinical"
@@ -789,6 +830,7 @@
       Summary of structured records imported from source documents. Narrative notes and entries the
       source left uncoded are not included.
     </p>
+    </div>
   </div>
 
   {#if action && !readonly}

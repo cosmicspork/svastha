@@ -129,6 +129,14 @@
     animation: rise var(--duration-base) ease;
   }
 
+  @media screen and (min-width: 720px) {
+    .panel {
+      left: var(--rail-inset);
+      max-width: 40rem;
+      margin: 0 auto;
+    }
+  }
+
   @keyframes rise {
     from {
       transform: translateY(100%);

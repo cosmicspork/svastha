@@ -10,6 +10,7 @@
   import { ensureCurationSigned } from './lib/curation'
   import { again, route } from './lib/router.svelte'
   import { loadTheme, applyTheme } from './lib/theme'
+  import { isWide } from './lib/page-width'
   import { refreshDictionaryStatus } from './lib/dictionary'
   import Onboard from './routes/Onboard.svelte'
   import Unlock from './routes/Unlock.svelte'
@@ -133,7 +134,7 @@
 
 <div class="app" class:railed={inApp}>
 {#if inApp}<AppNav />{/if}
-<main>
+<main class:wide={isShare || inApp}>
   {#if isShare}
     {#if ready}
       <ShareView />
@@ -151,6 +152,7 @@
       <AppHeader showBack={route.path !== '/'} />
     {/if}
 
+    <div class="page" class:read={!isWide(route.path)}>
     {#if route.path === '/log/:kind'}
       {#key again.count}<Log kind={route.params.kind} />{/key}
     {:else if route.path === '/person/:ed/log/:kind'}
@@ -214,6 +216,7 @@
     {:else}
       <Today />
     {/if}
+    </div>
   {/if}
 </main>
 </div>
@@ -252,6 +255,28 @@
        fallback for browsers without dvh. */
     min-height: 100vh;
     min-height: 100dvh;
+  }
+
+  /* One width for every page, so the header stays put between them; a page that
+     is a form or a list of settings holds its content to a reading width. */
+  @media screen and (min-width: 720px) {
+    main.wide {
+      max-width: var(--page);
+      padding-left: var(--space-5);
+      padding-right: var(--space-5);
+    }
+    .railed main {
+      margin: 0;
+    }
+    .page.read {
+      max-width: var(--read);
+    }
+  }
+  @media screen and (min-width: 1100px) {
+    main.wide {
+      padding-left: var(--space-6);
+      padding-right: var(--space-6);
+    }
   }
 
   /* The mark floats over the corner of every screen; without this the last

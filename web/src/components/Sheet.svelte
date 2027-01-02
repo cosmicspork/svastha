@@ -154,4 +154,20 @@
   .sheet.dragging .grab::before {
     background: var(--muted);
   }
+
+  /* A dialog in the middle of a wide screen, where the bottom edge is far from
+     the hand and there is nothing to drag. */
+  @media screen and (min-width: 720px) {
+    .sheet {
+      top: 0;
+      height: fit-content;
+      margin: auto;
+      border-radius: var(--radius-lg);
+      padding-top: var(--space-5);
+    }
+
+    .grab {
+      display: none;
+    }
+  }
 </style>

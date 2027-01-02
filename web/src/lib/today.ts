@@ -4,7 +4,16 @@ import { buildCodeNameIndex } from './code-names'
 import { VITALS, type Code } from './codes'
 import type { ConceptPriority, Target } from './curation'
 import type { StoredEvent } from './events'
-import { buildMeasure, measureKey, measureName, substanceOf, type Reading } from './measure'
+import {
+  buildMeasure,
+  chartSpan,
+  measureKey,
+  measureName,
+  openingRange,
+  readingsIn,
+  substanceOf,
+  type Reading,
+} from './measure'
 import { conceptKey } from './summary'
 import { isoToMillis } from './time'
 import { bandIn, flagText, readingStandings, sharedTarget, targetsText, type Band, type Standing } from './targets'
@@ -55,6 +64,16 @@ export interface Tile {
   /** One line per value (two for blood pressure), oldest first. */
   spark: (number | null)[][]
   bands: (Band | null)[]
+  /** The measure page's opening chart, for a screen with room for it. Null
+   * until there are two readings to join. */
+  chart: {
+    readings: Reading[]
+    lines: string[]
+    unit: string
+    span: [number, number]
+    bands: (Band | null)[]
+    standings: Map<string, (Standing | null)[]>
+  } | null
 }
 
 function bandsOf(readings: Reading[], key: string, unit: Code | null, targets: ReadonlyMap<string, Target>) {
@@ -71,9 +90,10 @@ export function measureTile(
     targets?: ReadonlyMap<string, Target>
     nameIndex?: Map<string, string>
     dictionary?: Map<string, string>
+    now?: Date
   } = {},
 ): Tile | null {
-  const { hiddenIds = new Set<string>(), targets = new Map<string, Target>(), dictionary } = opts
+  const { hiddenIds = new Set<string>(), targets = new Map<string, Target>(), dictionary, now = new Date() } = opts
   const { series, lines } = buildMeasure(key, events, hiddenIds)
   const latest = series[0]?.readings[0]
   if (!latest) return null
@@ -81,6 +101,8 @@ export function measureTile(
     .filter((r) => r.ms !== null)
     .slice(0, SPARK_READINGS)
     .reverse()
+  const range = openingRange(series[0], now)
+  const charted = readingsIn(series[0], range, now)
   const standings: (Standing | null)[] = readingStandings(latest, key, targets)
   return {
     key,
@@ -93,6 +115,17 @@ export function measureTile(
     target: targetsText(key, targets),
     spark: latest.values.map((_, line) => recent.map((r) => r.values[line])),
     bands: recent.length > 0 ? bandsOf(recent, key, series[0].code, targets) : [],
+    chart:
+      charted.length > 1
+        ? {
+            readings: charted,
+            lines,
+            unit: series[0].unit,
+            span: chartSpan(charted, range, now),
+            bands: bandsOf(charted, key, series[0].code, targets),
+            standings: new Map(charted.map((r) => [r.id, readingStandings(r, key, targets)])),
+          }
+        : null,
   }
 }
 
