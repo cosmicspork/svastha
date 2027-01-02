@@ -120,6 +120,22 @@
     padding: var(--space-3) var(--space-5) calc(var(--space-5) + env(safe-area-inset-bottom));
   }
 
+  /* A dialog in the middle of a wide screen, where the bottom edge is far from
+     the hand and there is nothing to drag. */
+  @media screen and (min-width: 720px) {
+    .sheet {
+      top: 0;
+      height: fit-content;
+      margin: auto;
+      border-radius: var(--radius-lg);
+      padding-top: var(--space-5);
+    }
+
+    .grab {
+      display: none;
+    }
+  }
+
   /* Spring-back is a transform transition; while the finger is down the sheet
      tracks the pointer with no transition. Reduced-motion strips it globally
      (base.css), so spring-back is instant there. */

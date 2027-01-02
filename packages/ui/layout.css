@@ -1,0 +1,106 @@
+/* Page layouts for the two wider sizes: tablet from 720px, desktop from 1100px
+   (breakpoints.ts has the same numbers for scripts). Below 720px none of this
+   applies and every page is one column. `screen` only, so paper stays one
+   column whatever the window was. */
+
+/* A list with its open item beside it. The item's markup stays inside the list,
+   right after the row that opens it, and only its box is moved: Tab goes from a
+   row into what it opened and on to the next row, as on a phone. Nothing
+   between `.md` and `.md-pane` may be positioned, or the pane lands there. */
+@media screen and (min-width: 720px) {
+  .md {
+    --md-pane: 52%;
+    --md-gap: var(--space-5);
+    position: relative;
+    min-height: min(36rem, 75vh);
+    padding-right: calc(var(--md-pane) + var(--md-gap));
+  }
+
+  .md.md .md-pane.md-pane {
+    display: none;
+  }
+
+  .md.md .md-pane.md-pane.open {
+    display: block;
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--md-pane);
+  }
+
+  .md.md .md-pane > .md-card {
+    position: sticky;
+    top: var(--space-5);
+    max-height: calc(100vh - 2 * var(--space-5));
+    max-height: calc(100dvh - 2 * var(--space-5));
+    overflow-y: auto;
+    padding: var(--space-5);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+
+  /* The details already sit in a card here, so they drop their own. */
+  .md.md .md-card > dl {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  .md .md-row.picked {
+    background: var(--action-muted);
+    box-shadow: inset 3px 0 0 var(--action);
+    padding-left: var(--space-3);
+  }
+}
+
+/* Names the item, which the row above it does on a phone. */
+.md-title {
+  display: none;
+}
+
+@media screen and (min-width: 720px) {
+  .md .md-title {
+    display: block;
+    margin: 0 0 var(--space-4);
+    font-family: var(--font-display);
+    font-size: var(--text-xl);
+    font-weight: 400;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media screen and (min-width: 1100px) {
+  .md {
+    --md-gap: var(--space-6);
+  }
+}
+
+/* Two columns that read as one page: the second is the longer, and the first
+   stays in view beside it. */
+@media screen and (min-width: 720px) {
+  .split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--space-5);
+    align-items: start;
+  }
+
+  .split > .keep {
+    position: sticky;
+    top: var(--space-5);
+  }
+}
+
+@media screen and (min-width: 1100px) {
+  .split {
+    gap: var(--space-6);
+  }
+
+  .split.lead {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}

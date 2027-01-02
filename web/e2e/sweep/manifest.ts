@@ -10,11 +10,12 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import type { Cleanup } from './stage'
 
-export type Size = 'phone' | 'desktop'
+export type Size = 'phone' | 'tablet' | 'desktop'
 export type Scheme = 'light' | 'dark'
 
 export const SIZES: Record<Size, { width: number; height: number }> = {
   phone: { width: 390, height: 844 },
+  tablet: { width: 820, height: 1180 },
   desktop: { width: 1280, height: 800 },
 }
 export const SCHEMES: Scheme[] = ['light', 'dark']
