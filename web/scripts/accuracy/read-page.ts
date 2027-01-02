@@ -85,8 +85,8 @@ const ASSET_MIME: Record<string, string> = {
 const ENTRY = `
 import { recognizeImage } from ${JSON.stringify(join(WEB, 'src/lib/ocr-engine.ts'))}
 import { enableAssets } from ${JSON.stringify(join(WEB, 'src/lib/ocr-assets.ts'))}
-import { renderPages } from ${JSON.stringify(join(WEB, 'src/lib/ocr-layout.ts'))}
-globalThis.__accuracy = { recognizeImage, enableAssets, renderPages }
+import { readsConfidently, renderPages } from ${JSON.stringify(join(WEB, 'src/lib/ocr-layout.ts'))}
+globalThis.__accuracy = { recognizeImage, enableAssets, readsConfidently, renderPages }
 `
 
 async function bundleReader(work: string): Promise<string> {
@@ -167,11 +167,13 @@ async function main(): Promise<void> {
       const transcript: { lines: string[]; prompt: string } = await withTimeout(
         page.evaluate(
         `(async () => {
-           const { recognizeImage, enableAssets, renderPages } = globalThis.__accuracy
+           const { recognizeImage, enableAssets, readsConfidently, renderPages } = globalThis.__accuracy
            // The real opt-in, hashes and all — not a flag flipped past it.
            await enableAssets()
            const bytes = new Uint8Array(await (await fetch('/page')).arrayBuffer())
            const read = await recognizeImage(bytes, ${JSON.stringify(mime)})
+           // The app refuses such a page, so there is no transcript to score.
+           if (!readsConfidently(read)) return { lines: [], prompt: '' }
            return { lines: read.map((l) => l.text), prompt: renderPages([read]) }
          })()`,
         ),

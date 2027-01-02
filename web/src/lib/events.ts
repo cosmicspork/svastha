@@ -7,6 +7,7 @@ import { session } from './session.svelte'
 import type { Code } from './codes'
 import type { Draft, DraftTemplate, EventKind, EventValue } from './drafts'
 import { categorize, type Category } from './category'
+import { isTranscript } from './transcripts'
 
 /** The JSON form of core's `SignedEvent`, as stored in the `events` store
  * (keyed on `event.id`). */
@@ -180,6 +181,8 @@ export function recentTemplates(events: StoredEvent[], category: Category, limit
     // A coded dose with no amount has a null value and is still a recent.
     if (category === 'med' && event.kind !== 'medication_dose') continue
     if ((event.value === null && event.kind !== 'medication_dose') || categorize(event) !== category) continue
+    // The words on one page, not something to write again.
+    if (isTranscript(event)) continue
     const template: DraftTemplate = {
       kind: event.kind,
       ...(event.code ? { code: event.code } : {}),

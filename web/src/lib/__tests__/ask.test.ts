@@ -40,6 +40,7 @@ vi.mock('../events', () => ({ allEvents: vi.fn(async () => []) }))
 vi.mock('../curation', () => ({
   allStatuses: vi.fn(async () => new Map()),
   allNames: vi.fn(async () => new Map()),
+  loadHiddenIds: vi.fn(async () => new Set()),
 }))
 // Real, not stubbed: the vault-wide name index is prompt-shaping input, so a
 // stub could not show a display crossing from an excluded event into an

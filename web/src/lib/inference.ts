@@ -17,6 +17,7 @@
 import { get, put, del } from './db'
 import { session } from './session.svelte'
 import { toHex, fromHex } from './hex'
+import { bytesToBase64 } from './base64'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -29,10 +30,15 @@ const API_KEY_NAME = 'inference-api-key'
 const PREF_URL = 'inferenceUrl'
 const PREF_MODEL = 'inferenceModel'
 const PREF_CONSENT = 'inferenceConsentAt'
+const PREF_VISION_MODEL = 'inferenceVisionModel'
+const PREF_IMAGE_CONSENT = 'inferenceImageConsent'
 
 export interface InferenceConfig {
   endpoint: string
   model: string
+  /** The model that reads page images, on the same endpoint. Empty until the
+   * owner names one: a text model cannot be assumed to take an image. */
+  visionModel?: string
   /** Absent when no key is configured, or when a stored one could not be
    * unsealed — see {@link loadApiKey}. */
   apiKey?: string
@@ -115,19 +121,27 @@ export function endpointHost(endpoint: string): string {
 // --- config storage -------------------------------------------------------
 
 export async function loadConfig(): Promise<InferenceConfig | null> {
-  const [endpoint, model] = await Promise.all([
+  const [endpoint, model, visionModel] = await Promise.all([
     get<string>('prefs', PREF_URL),
     get<string>('prefs', PREF_MODEL),
+    get<string>('prefs', PREF_VISION_MODEL),
   ])
   if (!endpoint) return null
-  return { endpoint, model: model ?? '', apiKey: (await loadApiKey()) ?? undefined }
+  return { endpoint, model: model ?? '', visionModel: visionModel ?? '', apiKey: (await loadApiKey()) ?? undefined }
 }
 
 export async function saveConfig(endpoint: string, model: string): Promise<void> {
+  // Going back to an endpoint later asks again, rather than reviving a yes the
+  // owner last saw switched off.
+  if (!(await hasImageConsent(endpoint))) await revokeImageConsent()
   await Promise.all([
     put('prefs', normalizeEndpoint(endpoint), PREF_URL),
     put('prefs', model.trim(), PREF_MODEL),
   ])
+}
+
+export async function saveVisionModel(model: string): Promise<void> {
+  await put('prefs', model.trim(), PREF_VISION_MODEL)
 }
 
 /**
@@ -160,6 +174,8 @@ export async function forgetConfig(): Promise<void> {
     del('prefs', PREF_URL),
     del('prefs', PREF_MODEL),
     del('prefs', PREF_CONSENT),
+    del('prefs', PREF_VISION_MODEL),
+    del('prefs', PREF_IMAGE_CONSENT),
     del('secrets', API_KEY_NAME),
   ])
 }
@@ -266,6 +282,35 @@ export async function recordConsent(endpoint: string): Promise<void> {
   )
 }
 
+// --- consent to page images -----------------------------------------------
+//
+// Separate from the consent above, which covers text. A picture of a page shows
+// everything on it, so a yes to one is never read as a yes to the other.
+
+/** When the owner allowed page images to go to `endpoint`'s origin, or null. */
+export async function imageConsentAt(endpoint: string): Promise<string | null> {
+  const origin = endpointOrigin(endpoint)
+  if (!origin) return null
+  const stored = await get<ConsentRecord>('prefs', PREF_IMAGE_CONSENT)
+  return stored?.origin === origin ? stored.at : null
+}
+
+export async function hasImageConsent(endpoint: string): Promise<boolean> {
+  return (await imageConsentAt(endpoint)) !== null
+}
+
+export async function recordImageConsent(endpoint: string): Promise<void> {
+  await put(
+    'prefs',
+    { at: new Date().toISOString(), origin: endpointOrigin(endpoint) } satisfies ConsentRecord,
+    PREF_IMAGE_CONSENT,
+  )
+}
+
+export async function revokeImageConsent(): Promise<void> {
+  await del('prefs', PREF_IMAGE_CONSENT)
+}
+
 // --- reachability ---------------------------------------------------------
 
 export class InferenceError extends Error {}
@@ -356,6 +401,12 @@ export function parseModelIds(body: unknown): string[] {
  */
 export const COMPLETION_TIMEOUT_MS = 30_000
 
+/** The same limit for a page image. A vision model on a home machine spends most
+ * of a minute on the picture before it writes the first line. */
+export const IMAGE_TIMEOUT_MS = 180_000
+
+type Message = { role: 'system' | 'user'; content: unknown }
+
 /**
  * One synchronous chat completion. The single network call every AI feature on
  * this device makes, so the failure messages are written once and read the same
@@ -369,35 +420,77 @@ export async function chatComplete(
   system: string,
   user: string,
 ): Promise<string> {
+  return complete(config, config.model, COMPLETION_TIMEOUT_MS, {}, [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ])
+}
+
+/** A page image was about to go to an endpoint the owner has not allowed to
+ * receive one. */
+export class ImageConsentError extends InferenceError {}
+
+/**
+ * One completion over one page image. No page image is sent without the image
+ * consent for this endpoint: the check is here, at the only call that can send
+ * one, and not in the screens that lead to it.
+ */
+export async function completeWithImage(
+  config: InferenceConfig,
+  model: string,
+  system: string,
+  user: string,
+  image: { bytes: Uint8Array; mime: string },
+): Promise<string> {
+  if (!(await hasImageConsent(config.endpoint))) {
+    throw new ImageConsentError(
+      `You haven't allowed page images to go to ${endpointHost(config.endpoint)}, so nothing was sent.`,
+    )
+  }
+  const url = `data:${image.mime};base64,${bytesToBase64(image.bytes)}`
+  // A followed redirect would repeat the image to a host nobody consented to.
+  return complete(config, model, IMAGE_TIMEOUT_MS, { redirect: 'error' }, [
+    { role: 'system', content: system },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: user },
+        { type: 'image_url', image_url: { url } },
+      ],
+    },
+  ])
+}
+
+async function complete(
+  config: InferenceConfig,
+  model: string,
+  timeoutMs: number,
+  init: RequestInit,
+  messages: Message[],
+): Promise<string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`
 
   const host = endpointHost(config.endpoint)
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), COMPLETION_TIMEOUT_MS)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   // Names the host and the limit, because the two things worth knowing are
   // which machine went quiet and that the app — not the endpoint — decided to
   // stop waiting.
   const timedOut = () =>
     new InferenceError(
-      `${host} didn't answer within 30 seconds, so the app stopped waiting. It may be overloaded, or the model may be too large for it.`,
+      `${host} didn't answer within ${timeoutMs / 1000} seconds, so the app stopped waiting. It may be overloaded, or the model may be too large for it.`,
     )
 
   try {
     let response: Response
     try {
       response = await fetch(`${normalizeEndpoint(config.endpoint)}/chat/completions`, {
+        ...init,
         method: 'POST',
         headers,
         signal: controller.signal,
-        body: JSON.stringify({
-          model: config.model,
-          temperature: 0,
-          messages: [
-            { role: 'system', content: system },
-            { role: 'user', content: user },
-          ],
-        }),
+        body: JSON.stringify({ model, temperature: 0, messages }),
       })
     } catch {
       // An abort and a network/CORS failure arrive here identically; only the

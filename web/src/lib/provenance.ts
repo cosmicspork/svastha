@@ -97,6 +97,7 @@ export function friendlySource(source: string | null | undefined): string {
   if (!source) return 'Unknown source'
   if (source === 'self') return 'Entered by hand'
   if (source === 'ocr') return 'Read from a page'
+  if (source === 'transcript') return 'Transcript of a page'
   if (source.startsWith('import:')) {
     const name = withoutExtension(fileName(source.slice('import:'.length)))
     if (!name) return 'Imported'
