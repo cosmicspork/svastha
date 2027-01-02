@@ -1749,9 +1749,80 @@ export const STATES: SweepState[] = [
     area: 'share',
     route: '/share/people',
     title: 'Your people: a malformed code',
+    full: false,
     act: async (page) => {
+      await byId(page, 'add-someone').click()
       await byId(page, 'enroll-paste').fill('svastha1:not-a-real-code')
       await shown(page, 'enroll-parse-error')
+    },
+  },
+  {
+    id: 'share-people-empty',
+    area: 'share',
+    route: '/share/people',
+    title: 'Your people: nobody yet',
+    context: 'empty',
+    arrange: async (page) => {
+      const setRelay = (url: string | null) =>
+        page.evaluate(async ([module, url]) => {
+          const { put, del } = await import(module!)
+          await (url ? put('prefs', url, 'relayUrl') : del('prefs', 'relayUrl'))
+        }, ['/src/lib/db.ts', url])
+      const undo = await intercept(
+        page,
+        (url) => url.pathname === '/v0/grants',
+        (route) => route.fulfill({ status: 200, headers: CORS, json: { grantees: [] } }),
+      )
+      await setRelay('http://relay.invalid')
+      return async () => {
+        await setRelay(null)
+        await undo()
+      }
+    },
+    act: (page) => shown(page, 'no-people'),
+  },
+  {
+    id: 'share-people-add',
+    area: 'share',
+    route: '/share/people',
+    title: 'Your people: add someone',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'add-someone').click()
+      await shown(page, 'my-qr')
+    },
+  },
+  {
+    id: 'share-role-choose',
+    area: 'share',
+    route: '/share/people',
+    title: 'Share with someone new: role and categories',
+    act: async (page) => {
+      await byId(page, 'add-someone').click()
+      await byId(page, 'enroll-paste').fill(`svastha1:${'ab12'.repeat(16)}:${'cd34'.repeat(16)}:Devi`)
+      await shown(page, 'role-effect')
+    },
+  },
+  {
+    id: 'share-role-change',
+    area: 'share',
+    route: '/share/people',
+    title: 'Change what someone can see',
+    act: async (page) => {
+      await page.locator('[data-testid^="grant-change-"]').first().click()
+      await shown(page, 'role-save')
+    },
+  },
+  {
+    id: 'share-role-revoke',
+    area: 'share',
+    route: '/share/people',
+    title: 'Revoke: confirm',
+    full: false,
+    act: async (page) => {
+      await page.locator('[data-testid^="grant-change-"]').first().click()
+      await page.locator('[data-testid^="grant-revoke-"]').first().click()
+      await shown(page, 'rotate-confirm')
     },
   },
   { id: 'share-doctor', area: 'share', route: '/share/doctor', title: 'Doctor links', note: 'With a live link and a revoked one.' },

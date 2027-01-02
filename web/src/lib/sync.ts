@@ -14,7 +14,7 @@
 // a dynamic import, touched only by real app code, never by a test that
 // imports this module to exercise the diff/queue functions below.
 import { get, put, getAll } from './db'
-import { verify_event } from './svastha'
+import { verify_event, verify_role } from './svastha'
 import type { StoredEvent } from './events'
 import type { ConditionalBlob } from './relay'
 import { RelayError } from './relay-error'
@@ -266,6 +266,29 @@ const attachmentsCodec: Codec = {
 }
 registerCodec(attachmentsCodec)
 
+// --- role statements ('role-') ---
+//
+// What the owner lets each person do (see `roles.ts`). Append-only and
+// content-addressed like `ev-`. `roles.ts` drops any not signed by the owner
+// when it reads them, so this only checks that the blob is what it says it is.
+registerCodec({
+  prefix: 'role-',
+  async localHas(id) {
+    return (await get('roles', id.slice('role-'.length))) !== undefined
+  },
+  async localLoad(id) {
+    const statement = await get('roles', id.slice('role-'.length))
+    return statement ? new TextEncoder().encode(JSON.stringify(statement)) : null
+  },
+  async remoteApply(id, plaintext) {
+    const json = new TextDecoder().decode(plaintext)
+    if (!verify_role(json)) throw new Error(`role- blob ${id}: signature does not verify`)
+    const statement = JSON.parse(json) as { id: string }
+    if (`role-${statement.id}` !== id) throw new Error(`role- blob ${id}: embedded id does not match`)
+    await put('roles', statement)
+  },
+})
+
 // --- pure diff functions (unit tested without wasm or a browser) ---
 
 /** Blob ids on the relay this device should pull: known to a registered
@@ -328,7 +351,7 @@ export async function sealLocalBlob(id: string, key: SealKey): Promise<Uint8Arra
 
 /** Every blob id representable from this device's local data: an `ev-` per
  * event, a `doc-` per provenance record, an `att-` per captured attachment, a
- * `cur-` per curation key. `vault.key` is deliberately excluded — it is not a
+ * `cur-` per curation key, a `role-` per role statement. `vault.key` is deliberately excluded — it is not a
  * codec (it is the wrapped key itself, carried separately by the export
  * container). */
 export async function listLocalBlobIds(): Promise<string[]> {
@@ -341,7 +364,8 @@ export async function listLocalBlobIds(): Promise<string[]> {
   const { curationBlobIdForKey } = await import('./curation')
   const curationRecords = await getAll<{ key: string }>('curation')
   const curation = await Promise.all(curationRecords.map((r) => curationBlobIdForKey(r.key)))
-  return [...events, ...docs, ...attachments, ...curation]
+  const roles = (await getAll<{ id: string }>('roles')).map((r) => `role-${r.id}`)
+  return [...events, ...docs, ...attachments, ...curation, ...roles]
 }
 
 // --- status surface ---
@@ -983,6 +1007,12 @@ export function syncInit(relay: BlobClient, key: SealKey): void {
   void pullAll()
   pullTimer = setInterval(() => void pullAll(), PULL_INTERVAL_MS)
   startEventStream(relay)
+}
+
+/** Seal and open through `key` from now on: a rotation has replaced the keyring
+ * the running engine was started with. */
+export function rekey(key: SealKey): void {
+  if (relayClient) vaultKey = key
 }
 
 /** Stop the engine and forget the relay/vault key — called on lock/logout. */

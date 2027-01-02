@@ -1,0 +1,104 @@
+{
+  "contract_version": 3,
+  "statements": [
+    {
+      "canon_hex": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc00000000676696577657200000003000000036d65640000000773796d70746f6d00000005766974616c01000000000000018bcfe56800",
+      "note": "a viewer of three categories",
+      "signer_seed_hex": "0102030405060708090a0b0c0d0e0f10",
+      "statement": {
+        "author": "0b1b59fe721ec4f782ea1343e7a6db66a84289de7d626838f24571b389384f5e",
+        "categories": [
+          "med",
+          "symptom",
+          "vital"
+        ],
+        "grantee": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc0",
+        "id": "8bf26aaac1de30af7fcd41084b13942406e87b1b034820a5ec16e57f113c1c53",
+        "issued_at": 1700000000000,
+        "open": true,
+        "role": "viewer",
+        "signature": "0137b4c4a4a5dc4a881b0afbbc5e7c7e1ce58e393006235701b28b878305d09749405b5931d4d598acc1487395470c6ee28bd923689783fe83ca62eef500cb00"
+      },
+      "valid": true
+    },
+    {
+      "canon_hex": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc00000000a636f5f6d616e6167657200000003000000036d65640000000773796d70746f6d00000005766974616c0000000002111111111111111111111111111111111111111111111111111111111111111122222222222222222222222222222222222222222222222222222222222222220000018bcfe6eea0",
+      "note": "a closing statement that keeps two accepted entries",
+      "signer_seed_hex": "0102030405060708090a0b0c0d0e0f10",
+      "statement": {
+        "accepted": [
+          "1111111111111111111111111111111111111111111111111111111111111111",
+          "2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "author": "0b1b59fe721ec4f782ea1343e7a6db66a84289de7d626838f24571b389384f5e",
+        "categories": [
+          "med",
+          "symptom",
+          "vital"
+        ],
+        "grantee": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc0",
+        "id": "1db95f57bc8670c0edc2971cb8395691a7476f21b95cf1ca9078d66bc4798e83",
+        "issued_at": 1700000100000,
+        "open": false,
+        "role": "co_manager",
+        "signature": "436191c032410e76228fbc7e453828bcba6217fa61651ac46fe24035e5b04d4f87a9e7cd0c02f43c5f0a2f5925bfffda0c983c6a74fbc8f1f0c729cf5962780f"
+      },
+      "valid": true
+    },
+    {
+      "note": "a raised role",
+      "statement": {
+        "author": "0b1b59fe721ec4f782ea1343e7a6db66a84289de7d626838f24571b389384f5e",
+        "categories": [
+          "med",
+          "symptom",
+          "vital"
+        ],
+        "grantee": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc0",
+        "id": "8bf26aaac1de30af7fcd41084b13942406e87b1b034820a5ec16e57f113c1c53",
+        "issued_at": 1700000000000,
+        "open": true,
+        "role": "co_manager",
+        "signature": "0137b4c4a4a5dc4a881b0afbbc5e7c7e1ce58e393006235701b28b878305d09749405b5931d4d598acc1487395470c6ee28bd923689783fe83ca62eef500cb00"
+      },
+      "valid": false
+    },
+    {
+      "note": "an added category",
+      "statement": {
+        "author": "0b1b59fe721ec4f782ea1343e7a6db66a84289de7d626838f24571b389384f5e",
+        "categories": [
+          "cycle",
+          "med",
+          "symptom",
+          "vital"
+        ],
+        "grantee": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc0",
+        "id": "8bf26aaac1de30af7fcd41084b13942406e87b1b034820a5ec16e57f113c1c53",
+        "issued_at": 1700000000000,
+        "open": true,
+        "role": "viewer",
+        "signature": "0137b4c4a4a5dc4a881b0afbbc5e7c7e1ce58e393006235701b28b878305d09749405b5931d4d598acc1487395470c6ee28bd923689783fe83ca62eef500cb00"
+      },
+      "valid": false
+    },
+    {
+      "note": "a wrong author",
+      "statement": {
+        "author": "8498df7c8ba334e8886592e33f574408312111d54149955b15cf9fb9eed44aaa",
+        "categories": [
+          "med",
+          "symptom",
+          "vital"
+        ],
+        "grantee": "43a25cb2076b94b4d7f9fa16e4a48e0dcbb4a0bc0c8ce13eb3d644826dd91bc0",
+        "id": "8bf26aaac1de30af7fcd41084b13942406e87b1b034820a5ec16e57f113c1c53",
+        "issued_at": 1700000000000,
+        "open": true,
+        "role": "viewer",
+        "signature": "0137b4c4a4a5dc4a881b0afbbc5e7c7e1ce58e393006235701b28b878305d09749405b5931d4d598acc1487395470c6ee28bd923689783fe83ca62eef500cb00"
+      },
+      "valid": false
+    }
+  ]
+}

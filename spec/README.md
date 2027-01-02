@@ -12,7 +12,7 @@ This directory holds the written spec and language-neutral test vectors, so a
 non-Rust reimplementation or an auditor can validate against the same bytes.
 
 Status: key derivation, the encryption envelope, the vault-key keyring (key
-epochs), the event schema, the curation record, the typed mailbox message
+epochs), the event schema, the curation record, the role statement, the typed mailbox message
 envelope, and the relay wire protocol (auth handshake, blob endpoints, grants,
 mailbox, and shares) are specified below.
 
@@ -492,6 +492,62 @@ cases (a mutated `value`, a mutated `key`, and a signature re-attributed to a
 wrong `author`) each pin `valid: false`, the outcome a correct verifier must
 produce. Regenerate with `cargo run -p svastha-core --example curation_vectors`
 (only on a deliberate, version-bumped contract change).
+
+## Role statement
+
+A grant tells the relay who may fetch ciphertext. A **role statement** tells
+every reader what that person may do with it: the owner signs "this key has this
+role, for these categories". It is stored, sealed like any other blob, under
+`role-{id}`, and is never replaced.
+
+- `grantee`: the person's 32-byte Ed25519 public key (hex).
+- `role`: a UTF-8 string, one of `viewer`, `contributor`, `co_manager`.
+- `categories`: the category names the role covers, sorted bytewise and unique.
+  A category that is not listed is not covered.
+- `open`: false when the statement ends the role.
+- `accepted`: event ids (hex), sorted and unique, omitted when empty. When a
+  statement narrows or ends a role that could write, these are the entries by
+  that person the owner had accepted. Reserved until a role can write.
+- `issued_at`: the owner's clock in Unix milliseconds (`i64`).
+- `id`, `author` (the owner's Ed25519 key) and `signature`, all hex.
+
+```
+canon = grantee                          // 32 bytes
+  ‖ len(role) ‖ role                     // len is u32 big-endian
+  ‖ count(categories) ‖ ( len(c) ‖ c )*  // count is u32 big-endian
+  ‖ open                                 // 0x01 or 0x00
+  ‖ count(accepted) ‖ ( id )*            // 32 bytes each
+  ‖ issued_at                            // i64 big-endian
+id   = SHA-256( "svastha/role-id\0" ‖ author ‖ canon )
+sign( "svastha/v{MAJOR}/role" ‖ id )
+```
+
+A verifier recomputes the id, checks the signature against `author`, and then
+checks that `author` **is the owner** of the record the statement was found in.
+The last check is the caller's: everyone a record is shared with holds its key
+and could seal a statement of their own.
+
+**Which one is in force.** Of the owner's statements about one person, the one
+with the highest `issued_at`, then the greatest `id`. A writer makes a new
+statement later than the one it replaces, whatever its clock says. No statement
+at all means a grant from before roles: a viewer of every category.
+
+**Readers.** One that does not know the `role` treats it as `viewer`, in the
+stated categories, and never falls back to an earlier statement. One that sees a
+statement listed but cannot fetch or decode it stops there, rather than read on
+under the previous one.
+
+**What this does not do.** The record has one key, so a person given any role
+can technically open all of it. Categories are kept by the reading app, not by
+the encryption, and a build from before roles does not know to keep them. The
+relay cannot check them either. Statements can be read by everyone the record is
+shared with.
+
+This adds a blob and a signing label and changes no existing bytes, and the relay
+takes no part in it, so `CONTRACT_VERSION` does not move. Test vectors:
+[`vectors/role.json`](vectors/role.json), two valid statements and three
+tampered ones. Regenerate with
+`cargo run -p svastha-core --example role_vectors`.
 
 ## Mailbox message envelope
 

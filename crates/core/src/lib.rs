@@ -59,3 +59,4 @@ pub mod keyring;
 pub mod keys;
 pub mod mailbox;
 pub mod relay;
+pub mod role;

@@ -18,6 +18,7 @@ use svastha_core::keyring::Keyring;
 use svastha_core::keys::Identity;
 use svastha_core::mailbox::{MailboxMessage, MessageKind};
 use svastha_core::relay::{sign_request as relay_sign_request, AuthRequest};
+use svastha_core::role::{RoleStatement, SignedRoleStatement};
 use x25519_dalek::PublicKey;
 
 /// Install a panic hook so a Rust panic shows a real message in the browser
@@ -141,6 +142,14 @@ impl WasmIdentity {
             .identity
             .sign_curation(content.key, content.value, content.updated_at);
         serde_json::to_string(&signed).map_err(to_js)
+    }
+
+    /// Sign a role statement (`{ grantee, role, categories, open, accepted?,
+    /// issued_at }`) as the owner. Returns the flat `SignedRoleStatement` JSON,
+    /// which adds `id`, `author` and `signature`.
+    pub fn sign_role(&self, statement_json: &str) -> Result<String, JsError> {
+        let statement: RoleStatement = serde_json::from_str(statement_json).map_err(to_js)?;
+        serde_json::to_string(&self.identity.sign_role(statement)).map_err(to_js)
     }
 
     /// Unwrap a data key that was wrapped to this identity's X25519 public key
@@ -421,6 +430,15 @@ pub fn verify_event(signed_json: &str) -> Result<bool, JsError> {
 #[wasm_bindgen]
 pub fn verify_curation(signed_json: &str) -> Result<bool, JsError> {
     let signed: SignedCurationRecord = serde_json::from_str(signed_json).map_err(to_js)?;
+    Ok(signed.verify())
+}
+
+/// Verify a `SignedRoleStatement` JSON string: is its id the one its fields hash
+/// to, signed by its `author`? The caller still checks that `author` is the owner
+/// of the record it was found in.
+#[wasm_bindgen]
+pub fn verify_role(signed_json: &str) -> Result<bool, JsError> {
+    let signed: SignedRoleStatement = serde_json::from_str(signed_json).map_err(to_js)?;
     Ok(signed.verify())
 }
 

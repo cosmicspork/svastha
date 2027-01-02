@@ -36,6 +36,7 @@
     type PendingInvite,
     type Share,
   } from '../lib/shared'
+  import ShareScope from '../components/ShareScope.svelte'
   import InstallSheet from '../components/InstallSheet.svelte'
   import MeasureTile from '../components/MeasureTile.svelte'
   import { shouldNudgeInstall, dismissInstallNudge } from '../lib/install'
@@ -368,6 +369,7 @@
     </div>
     {/if}
     </div>
+    {#if share}<ShareScope {share} />{/if}
   </div>
 {/if}
 
