@@ -59,6 +59,9 @@ export interface OpenedBundle {
    * counted and surfaced like {@link dropped}, so a tampered status/name record
    * is visibly rejected rather than silently rendered. */
   droppedCuration: number
+  /** Set when the owner's devices keep this bundle current; `createdAt` is then
+   * when it was last updated. */
+  live?: { ends: string }
 }
 
 /** Each maps to one specific, honest error state in the UI. `expired` and
@@ -163,6 +166,7 @@ export function validateBundle(json: string): {
   attachments: Record<string, string>
   documents: Record<string, { name: string; bytes: string }>
   curation: SignedCurationRecord[]
+  live?: { ends: string }
 } | null {
   let parsed: unknown
   try {
@@ -225,7 +229,11 @@ export function validateBundle(json: string): {
     curation = b.curation as SignedCurationRecord[]
   }
 
-  return { createdAt: b.created_at, signerHex, events: b.events as StoredEvent[], attachments, documents, curation }
+  // A value of the wrong shape reads as a snapshot, which promises less.
+  const ends = (b.live as { ends?: unknown } | null | undefined)?.ends
+  const live = typeof ends === 'string' && !Number.isNaN(Date.parse(ends)) ? { ends } : undefined
+
+  return { ...(live && { live }), createdAt: b.created_at, signerHex, events: b.events as StoredEvent[], attachments, documents, curation }
 }
 
 /**
@@ -328,6 +336,7 @@ export function openBundlePlaintext(plaintext: Uint8Array): OpenedBundle | null 
     documents: validated.documents,
     curation: curation.records,
     droppedCuration: curation.dropped,
+    live: validated.live,
   }
 }
 

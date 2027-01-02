@@ -45,9 +45,8 @@
      * both the owner spine and the read-only share view. */
     onOpenViewer?: (entry: TimelineEntry) => void
     /** Open the viewer on this entry's imported source document (the `doc-`
-     * provenance blob its facts were mapped from). Undefined on callers that
-     * don't offer it (e.g. ShareView, which never bundles `doc-` blobs), in
-     * which case the Document row stays today's plain sha256 text. */
+     * provenance blob its facts were mapped from). Without it the panel
+     * leaves the Document row out: a bare hash tells the reader nothing. */
     onOpenSourceDoc?: () => void
     /** The measures this entry's readings belong to, each linking to its page.
      * Empty on a shared spine: a measure page reads the owner's own record. */
@@ -163,6 +162,9 @@
         {/if}
         {#if entry.value}
           <span class="value data">{entry.value}</span>
+        {/if}
+        {#if entry.frequency}
+          <span class="frequency muted" data-testid="spine-entry-frequency">{entry.frequency}</span>
         {/if}
       </span>
       <span class="trail">
@@ -390,6 +392,15 @@
     min-width: 0;
     word-break: normal;
     overflow-wrap: anywhere;
+  }
+
+  /* A line of its own: a sig is a sentence, and beside the name it would push
+     the dose around. */
+  .frequency {
+    flex: 1 0 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
   }
 
   .time {

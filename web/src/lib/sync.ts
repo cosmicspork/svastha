@@ -647,11 +647,20 @@ export type PullTrigger = 'refresh' | 'poke'
 let pulling: Promise<void> | null = null
 let rerunRequested = false
 
+let onCaughtUp: (() => void) | null = null
+
+/** Run `fn` after each pull that reached everything the relay holds for this
+ * device, so that what it does next is not done from an older record. */
+export function setOnCaughtUp(fn: (() => void) | null): void {
+  onCaughtUp = fn
+}
+
 async function pullUntilQuiet(): Promise<void> {
+  let caughtUp = false
   try {
     for (;;) {
       rerunRequested = false
-      await pullOnce()
+      caughtUp = await pullOnce()
       // Nothing may run between reading the flag and going idle below. A poke
       // is one bit with no queue behind it, so one landing in such a gap would
       // set a flag with no loop left to read it, and the cleanup would then
@@ -664,6 +673,7 @@ async function pullUntilQuiet(): Promise<void> {
   } finally {
     pulling = null
     rerunRequested = false
+    if (caughtUp) onCaughtUp?.()
   }
 }
 
@@ -776,8 +786,11 @@ function shouldBatchPull(missing: number, total: number): boolean {
   return missing >= BATCH_PULL_THRESHOLD && missing >= total * BATCH_PULL_MIN_RATIO
 }
 
-async function pullOnce(): Promise<void> {
-  if (!relayClient || !vaultKey) return
+/** Resolves to whether everything the relay listed was fetched. A blob that was
+ * fetched and does not open is not a reason to say no: it never will. */
+async function pullOnce(): Promise<boolean> {
+  if (!relayClient || !vaultKey) return false
+  let caughtUp = false
 
   let remoteIds: string[]
   try {
@@ -785,7 +798,7 @@ async function pullOnce(): Promise<void> {
     noteContact()
   } catch (err) {
     noteFailure(err)
-    return
+    return false
   }
 
   // Everything past the relay listing is guarded as one region, and the pull is
@@ -812,6 +825,7 @@ async function pullOnce(): Promise<void> {
       // GET one round trip after the batch already applied it.
       toPull = toPull.filter((id) => !handled.has(id))
     }
+    let missed = false
     for (const id of toPull) {
       const codec = codecFor(id)! // idsToPull only returns ids with a registered codec
       try {
@@ -855,8 +869,10 @@ async function pullOnce(): Promise<void> {
         // Left un-done on failure (bad open, failed verify, network hiccup) —
         // retried on the next pull rather than dropped.
         noteFailure(err)
+        if (isNetworkError(err) || err instanceof RelayError) missed = true
       }
     }
+    caughtUp = !missed
 
     const localEventIds = (await getAll<StoredEvent>('events')).map((e) => e.event.id)
     const toPush = idsToPush(localEventIds, new Set(remoteIds), doneIds)
@@ -875,6 +891,7 @@ async function pullOnce(): Promise<void> {
   } finally {
     patchStatus({ lastPullAt: new Date().toISOString() })
   }
+  return caughtUp
 }
 
 const PULL_INTERVAL_MS = 5 * 60 * 1000
@@ -972,6 +989,7 @@ export function syncInit(relay: BlobClient, key: SealKey): void {
 export function syncTeardown(): void {
   relayClient = null
   vaultKey = null
+  onCaughtUp = null
   draining = false
   patchStatus({ configured: false })
   teardownSharing()
