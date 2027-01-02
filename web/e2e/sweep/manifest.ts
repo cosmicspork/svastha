@@ -731,7 +731,8 @@ export const STATES: SweepState[] = [
       // The sweep's vault has no dictionary, so give it just these entries. The
       // module caches its index until the page reloads.
       await page.evaluate(async () => {
-        const { loadDictionaryIndex } = await import('/src/lib/dictionary.ts')
+        const from = (path: string) => import(path)
+        const { loadDictionaryIndex } = await from('/src/lib/dictionary.ts')
         const index = await loadDictionaryIndex()
         for (const [code, name] of [
           ['G62.9', 'Polyneuropathy, unspecified'],
