@@ -145,7 +145,7 @@ recipient's clinician summary shows the owner's real current-vs-past list,
 display-name overrides, schedule/route/prescriber detail, allergy reactions and
 severity, pinned problems leading the list, and targets beside the readings they
 cover, not a flat all-active guess. Only those six namespaces cross
-the boundary (never tags, hides, notes, or favorites), and only for concepts
+the boundary (never tags, hides, notes, favorites, or reminders), and only for concepts
 and measures actually in the bundle. A cleared `target:` record is not carried. A `priority:` record crosses only when its value is a
 pin: a concept the owner *hid* never reaches the bundle at all — the sheet drops
 its events before the scope filter, alongside event-level hides — so neither it
@@ -274,7 +274,7 @@ author }` — plus a `signature`:
   to `status:` — a resolved history can be pinned — and is a presentation
   choice, not a redaction: a household grant, which never reads `cur-*`,
   still sees a hidden concept.
-  Last, `target:{measure}` (`{ low?, high?, unit? }` — the range the owner is
+  Next, `target:{measure}` (`{ low?, high?, unit? }` — the range the owner is
   aiming for on one measure, which is theirs and not a lab's reference range).
   Its suffix is a **measure key**, not a concept key, because one measure folds
   several codes: a vital's key (`bp`, `glucose`, `weight`) or `{system}|{code}`
@@ -291,6 +291,24 @@ author }` — plus a `signature`:
   least one limit is present, and a cleared target is the empty object, not a
   delete. Readings are converted to the target's unit to compare, and one whose
   unit does not convert is not judged.
+  Last, `reminder:{id}` (`{ log, measure?, repeat, days?, every?, start, at,
+  paused?, skipped? }` — something the owner wants to be reminded to log, and
+  when). The `id` is random, because one measure can have several reminders.
+  `log` is a log kind (`web/src/lib/log-kinds.ts`) and `measure` narrows it to
+  one measure, as a measure key with the same `#context` a target uses. `repeat`
+  is `daily`, `weekdays` (on `days`, ISO weekday numbers from 1 for Monday),
+  `interval` (each `every` days, 1 to 365), `weekly` or `monthly` (on the
+  weekday or the day of the month of `start`, the last day where a month is
+  shorter). `start` is the first day, `YYYY-MM-DD`, and `at` is `HH:MM` by the
+  clock of whichever device shows it: no time zone is stored, so 8:00 stays 8:00
+  after a flight or a clock change. `skipped` is the day of the last occurrence
+  the owner skipped, kept here so that a skip reaches every device; two devices
+  writing one reminder at once resolve by last writer, like any record. A
+  deleted reminder is the empty object, not a delete. What is due is never
+  stored: an occurrence is cleared by a matching entry dated on or after the
+  start of its day, and one that is neither logged nor skipped waits until the
+  next takes its place. A reminder never leaves the vault, in a doctor share or
+  a grant, and the relay holds it as one more sealed `cur-*` blob.
   For a medication, `status:`, `name:`, `regimen:` and `priority:` key on the
   **standing** medication only: a
   `medication_dose` reads its statement's records through
@@ -304,7 +322,8 @@ author }` — plus a `signature`:
   `'pinned'` or `'hidden'` reads as normal. A target is the exception to dropping
   single fields: a malformed limit or unit, or a `low` above its `high`, voids
   the whole value, since what was left would flag readings against a target
-  nobody set.
+  nobody set. A reminder is read the same way: half a schedule is a different
+  schedule.
   `core` is namespace-agnostic — the key is an opaque string to the contract,
   so new namespaces need no contract change.
 
@@ -393,12 +412,12 @@ curation costs a round trip, not a re-open-and-merge (see
 **Owner-only in v1.** Shared read-only pulls fetch only `ev-*` and
 `att-*` blobs (the record and the captured documents its events point at) — a
 household grant (the code's name for a person-kind grant) never touches
-`cur-*`. The owner's tags, hides, and notes are
+`cur-*`. The owner's tags, hides, notes, and reminders are
 their own working state, not something to project onto someone reading their
 shared record. The one exception is the *doctor share*, which bundles the
 owner's `status:`/`name:` records for the shared concepts inside the sealed
 bundle (not via a `cur-*` pull) so the clinician summary reads correctly; tags,
-hides, notes, and favorites still never leave the vault. `regimen:`,
+hides, notes, favorites, and reminders still never leave the vault. `regimen:`,
 `allergy:`, `target:` and pinned `priority:` records cross only inside a doctor-share bundle,
 verify-or-drop, for the concepts and measures that bundle already carries — never through a `cur-*` pull and
 never to a household grant.
@@ -701,7 +720,7 @@ by prefix:
 | `vault.key` | the vault **keyring** — each epoch key wrapped to the owner's own X25519 key, serialized into one blob (a legacy single wrapped key still reads as an epoch-0 keyring). See "Key epochs" in `spec/README.md`. |
 | `doc-{sha256_hex}` | one imported source document's verbatim bytes (name + base64 bytes, JSON), keyed by its own content hash |
 | `att-{sha256_hex}` | one captured document's bytes (mime + base64 bytes, JSON — a photographed paper record or an attached PDF), keyed by the plaintext content hash the event's `attachment` value carries |
-| `cur-{sha256_hex(key)}` | one sealed `SignedCurationRecord` (JSON — a tag, note, hide, favorite, a concept-level status/name/regimen/allergy/priority record, or a target on a measure; see the Event model's "Curation overlay" subsection), keyed by the hash of its own app-level `key`. Unlike `ev-`/`doc-`/`att-`, this blob is **mutable**: a write `PUT`s over the existing id rather than minting a new one. |
+| `cur-{sha256_hex(key)}` | one sealed `SignedCurationRecord` (JSON — a tag, note, hide, favorite, a concept-level status/name/regimen/allergy/priority record, a target on a measure, or a reminder; see the Event model's "Curation overlay" subsection), keyed by the hash of its own app-level `key`. Unlike `ev-`/`doc-`/`att-`, this blob is **mutable**: a write `PUT`s over the existing id rather than minting a new one. |
 
 **AAD = blob id (plus epoch marker).** Every blob sealed under an epoch key uses
 its blob id as the AEAD associated data, so the relay — which controls the routing

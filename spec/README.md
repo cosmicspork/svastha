@@ -1207,7 +1207,7 @@ owner aims for on a measure):
 
 - Only the `status:`, `name:`, `regimen:`, `allergy:`, `priority:`, and
   `target:` namespaces cross the vault boundary — never
-  `tag:`/`hide:`/`note:`/`fav:` (the owner's private working state) — and only
+  `tag:`/`hide:`/`note:`/`fav:`/`reminder:` (the owner's private working state) — and only
   for a concept (for `target:`, a measure) some event in the same bundle folds
   into. A record for an excluded concept is never carried, so the array cannot
   leak the shape of what the scope left out.

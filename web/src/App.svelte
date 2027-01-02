@@ -18,6 +18,7 @@
   import Search from './routes/Search.svelte'
   import Log from './routes/Log.svelte'
   import Settings from './routes/Settings.svelte'
+  import SettingsReminders from './routes/settings/Reminders.svelte'
   import SettingsAppearance from './routes/settings/Appearance.svelte'
   import SettingsSecurity from './routes/settings/Security.svelte'
   import SettingsSync from './routes/settings/Sync.svelte'
@@ -158,6 +159,8 @@
       <Search />
     {:else if route.path === '/settings'}
       <Settings />
+    {:else if route.path === '/settings/reminders'}
+      <SettingsReminders />
     {:else if route.path === '/settings/appearance'}
       <SettingsAppearance />
     {:else if route.path === '/settings/security'}

@@ -25,6 +25,7 @@ export const KNOWN_PATTERNS: readonly string[] = [
   '/unlock',
   '/settings',
   '/settings/appearance',
+  '/settings/reminders',
   '/settings/security',
   '/settings/sync',
   '/settings/notifications',

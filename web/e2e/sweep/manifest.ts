@@ -263,6 +263,34 @@ async function storeWatched(page: Page, measures: string[]): Promise<Cleanup> {
     }, keys)
 }
 
+/** A weekly one left waiting, one due today, one already skipped and one paused:
+ * every line the due list and the Reminders screen can show. */
+async function storeReminders(page: Page): Promise<Cleanup> {
+  await page.evaluate(async () => {
+    const from = (path: string) => import(path)
+    const { put } = await from('/src/lib/db.ts')
+    const { toLocalIso, dayKey } = await from('/src/lib/time.ts')
+    const { addDays } = await from('/src/lib/reminders.ts')
+    const today = dayKey(toLocalIso(new Date()))
+    const base = { log: 'vitals', repeat: 'daily', start: addDays(today, -30), at: '08:00' }
+    const all = [
+      { ...base, measure: 'weight', repeat: 'weekly', start: addDays(today, -9) },
+      { ...base, measure: 'glucose#fasting', at: '07:00' },
+      { ...base, log: 'med', at: '21:00', skipped: today },
+      { ...base, measure: 'glucose#after-meal', at: '21:30', paused: true },
+    ]
+    for (const [i, value] of all.entries()) {
+      await put('curation', { key: `reminder:sweep-${i}`, value, updated_at: Date.now(), author: '', signature: '' })
+    }
+  })
+  return () =>
+    page.evaluate(async () => {
+      const from = (path: string) => import(path)
+      const { del } = await from('/src/lib/db.ts')
+      for (let i = 0; i < 4; i++) await del('curation', `reminder:sweep-${i}`)
+    })
+}
+
 /** Set this device's navigation, through the app's own store so it shows at
  * once; anything left out goes back to its default. */
 async function navChoices(
@@ -427,6 +455,14 @@ export const STATES: SweepState[] = [
     title: 'Today, with measures watched',
     arrange: (page) => storeWatched(page, ['bp', 'hr']),
     act: (page) => shown(page, 'today-tile-bp'),
+  },
+  {
+    id: 'home-due',
+    area: 'home',
+    route: '/',
+    title: 'Today, with reminders due',
+    arrange: storeReminders,
+    act: (page) => shown(page, 'today-due'),
   },
   {
     id: 'home-switch-record',
@@ -963,6 +999,47 @@ export const STATES: SweepState[] = [
       return () => navChoices(page, {})
     },
     act: (page) => shown(page, 'nav-hidden-patterns'),
+  },
+  {
+    id: 'settings-reminders',
+    area: 'settings',
+    route: '/settings/reminders',
+    title: 'Reminders',
+    arrange: storeReminders,
+    act: (page) => shown(page, 'reminders-list'),
+  },
+  {
+    id: 'settings-reminders-empty',
+    area: 'settings',
+    route: '/settings/reminders',
+    title: 'Reminders: none yet',
+    context: 'empty',
+    act: (page) => shown(page, 'reminders-empty'),
+  },
+  {
+    id: 'settings-reminders-edit',
+    area: 'settings',
+    route: '/settings/reminders',
+    title: 'Reminders: changing one',
+    arrange: storeReminders,
+    act: async (page) => {
+      await page.getByTestId('reminder-row').first().click()
+      await byId(page, 'reminder-repeat').selectOption('weekdays')
+    },
+  },
+  {
+    id: 'settings-reminders-error',
+    area: 'settings',
+    route: '/settings/reminders',
+    title: 'Reminders: no day chosen',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'reminder-add').click()
+      await byId(page, 'reminder-repeat').selectOption('weekdays')
+      for (const day of [1, 2, 3, 4, 5]) await byId(page, `reminder-day-${day}`).click()
+      await byId(page, 'reminder-save').click()
+      await shown(page, 'reminder-error')
+    },
   },
   { id: 'settings-security', area: 'settings', route: '/settings/security', title: 'Security' },
   { id: 'settings-sync', area: 'settings', route: '/settings/sync', title: 'Sync & devices' },
