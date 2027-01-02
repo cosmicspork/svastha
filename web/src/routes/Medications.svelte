@@ -287,6 +287,7 @@
   {#if adding}
     <AddMedicationSheet
       medications={summary.medications}
+      {dictionary}
       taken={addingTaken}
       onclose={() => (adding = false)}
       onsaved={reloadAll}

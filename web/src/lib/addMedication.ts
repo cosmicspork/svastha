@@ -2,14 +2,17 @@
 // what the sheet's fields become, and whether they would duplicate a medication
 // already on the list. Kept apart from the sheet so the duplicate rule is tested
 // without a browser.
-import { doseIdentityOf, standingMedDraft, standingMedFromDose, type DoseIdentity, type Draft } from './drafts'
+import { doseIdentityOf, standingMedDraft, standingMedOf, type DoseIdentity, type Draft } from './drafts'
 import type { StoredEvent } from './events'
 import { conceptKey, type SummaryRow } from './summary'
 import { normalizeRegimen, type Regimen, type RegimenRoute } from './curation'
+import { shortenSystem, type Code } from './codes'
 import { toLocalIso } from './time'
 
 export interface AddMedicationFields {
   name: string
+  /** The code `name` was picked with, or null when it was typed. */
+  code?: Code | null
   dose: string
   schedule: string
   route: RegimenRoute | ''
@@ -51,6 +54,12 @@ export type AddMedicationPlan =
       reactivate: boolean
     }
 
+/** An import can record RxNorm under its OID, which keys apart from the same
+ * code under its URL. */
+function sameCode(row: SummaryRow, code: Code | undefined): boolean {
+  return !!code && row.coding?.code === code.code && shortenSystem(row.coding.system) === shortenSystem(code.system)
+}
+
 function localDay(d: Date): string {
   return toLocalIso(d).slice(0, 10)
 }
@@ -62,7 +71,8 @@ function localDay(d: Date): string {
  * check is an exact concept-key match — "Magnesium" and "magnesium" are two
  * medications here exactly as they are two rows on the summary (no fuzzy
  * matching anywhere a free-text key is compared). Dated by the start date when
- * one is given (local midnight), else `now`.
+ * one is given (local midnight), else `now`. A picked code is the whole identity
+ * instead, and its duplicate is any current row with that code.
  *
  * With `taken`, the statement copies the logged doses' identity and the typed
  * name is ignored. Its doses already read the curation under that key, so a
@@ -84,10 +94,12 @@ export function planAddMedication(
   }
 
   const effectiveAt = started ? toLocalIso(new Date(`${started}T00:00:00`)) : toLocalIso(now)
-  const draft = taken ? standingMedFromDose(taken.identity, effectiveAt) : standingMedDraft(name, effectiveAt)
+  const identity = taken?.identity ?? (fields.code ? { code: fields.code } : null)
+  const draft = identity ? standingMedOf(identity, effectiveAt) : standingMedDraft(name, effectiveAt)
   const key = conceptKey(draft)
-  const existing = medications.find((row) => row.key === key)
-  if (existing && existing.status === 'active') return { kind: 'existing', row: existing }
+  const same = medications.filter((row) => row.key === key || sameCode(row, draft.code))
+  const current = same.find((row) => row.status === 'active')
+  if (current) return { kind: 'existing', row: current }
 
   const saved = taken?.row.regimen
   return {
@@ -104,6 +116,6 @@ export function planAddMedication(
       started,
       // Empty rather than absent over saved details, so clearing them sticks.
     }) ?? (saved && {}),
-    reactivate: existing !== undefined || taken?.row.status === 'inactive',
+    reactivate: same.some((row) => row.key === key) || taken?.row.status === 'inactive',
   }
 }
