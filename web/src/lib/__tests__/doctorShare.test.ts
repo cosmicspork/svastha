@@ -770,3 +770,54 @@ describe('curationForBundle: allergy:', () => {
     expect(curationForBundle(visible, records).map((r) => r.key)).toEqual([`allergy:${kPen}`])
   })
 })
+
+describe('curationForBundle: documents and providers', () => {
+  const page = (id: string) =>
+    ev(id, 'document', '2026-03-14', null, { attachment: { sha256: id, mime: 'image/jpeg', size: 1 } })
+  const visit = (id: string, text: string) => ev(id, 'encounter', '2026-03-14', null, { text })
+  const keys = (events: StoredEvent[], records: SignedCurationRecord[]) =>
+    curationForBundle(events, records).map((r) => r.key)
+  const rao = { type: 'prescription', provider: 'Dr. Rao', date: '2026-03-14' }
+
+  it('carries a description only with its own page', () => {
+    const records = [rec('doc:p1', rao), rec('doc:p2', rao), rec('doc:n1', rao)]
+    expect(keys([page('p1'), ev('n1', 'document', '2026-03-14', null, { text: 'a note' })], records)).toEqual(['doc:p1'])
+    expect(keys([], records)).toEqual([])
+  })
+
+  it('carries no cleared, empty or unsigned description', () => {
+    expect(keys([page('p1')], [rec('doc:p1', {})])).toEqual([])
+    expect(keys([page('p1')], [rec('doc:p1', { provider: 7 })])).toEqual([])
+    expect(keys([page('p1')], [rec('doc:p1', rao, '')])).toEqual([])
+  })
+
+  it('carries a provider only for a name already in the share', () => {
+    const providers = [
+      rec('provider:a', { name: 'Dr. Rao', display: 'Dr. Anita Rao' }),
+      rec('provider:b', { name: 'Dr. Sen', kind: 'doctor' }),
+      rec('provider:c', { name: 'Oncology Centre', kind: 'hospital' }),
+    ]
+    const described = [rec('doc:p1', rao), rec('doc:left-out', { provider: 'Oncology Centre' })]
+    expect(keys([page('p1'), visit('v1', 'Dr. Sen — follow-up')], [...providers, ...described])).toEqual([
+      'provider:a',
+      'provider:b',
+      'doc:p1',
+    ])
+    // Described, but the page stayed behind.
+    expect(keys([visit('v2', 'Somebody else')], [...providers, ...described])).toEqual([])
+  })
+
+  it('does not let a visit reason or a shown name pull a provider in', () => {
+    const providers = [
+      rec('provider:a', { name: 'Oncology Centre' }),
+      rec('provider:b', { name: 'Secret clinic', display: 'Dr. Sen' }),
+    ]
+    expect(keys([visit('v1', 'Dr. Sen — Oncology Centre')], providers)).toEqual([])
+  })
+
+  it('carries only the provider record that wins, not the name it replaced', () => {
+    const old = { ...rec('provider:a', { name: 'Dr. Sen', display: 'Old name' }), updated_at: 1 }
+    const now = { ...rec('provider:b', { name: 'Dr. Sen', display: 'New name' }), updated_at: 2 }
+    expect(keys([visit('v1', 'Dr. Sen')], [old, now])).toEqual(['provider:b'])
+  })
+})

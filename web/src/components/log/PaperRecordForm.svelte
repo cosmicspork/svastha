@@ -1,10 +1,15 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { navigate } from '../../lib/router.svelte'
   import { toLocalIso } from '../../lib/time'
   import { logEvent } from '../../lib/events'
   import { enqueue, drain } from '../../lib/sync'
   import { storeAttachment, type PendingAttachment } from '../../lib/attachments'
   import { paperRecordDrafts } from '../../lib/drafts'
+  import { loadDocuments, saveDescriptionForm } from '../../lib/document-store'
+  import { descriptionForm, isPage, readDescriptionForm } from '../../lib/documents'
+  import type { ProviderInUse, ProviderNames } from '../../lib/providers'
+  import DescribeFields from '../DescribeFields.svelte'
   import AttachmentPicks from './AttachmentPicks.svelte'
   import BulkReadSheet from '../BulkReadSheet.svelte'
   import Sheet from '../Sheet.svelte'
@@ -12,6 +17,15 @@
 
   let photos = $state<PendingAttachment[]>([])
   let caption = $state('')
+  let description = $state(descriptionForm(undefined, new Map()))
+  let providers = $state.raw<ProviderInUse[]>([])
+  let names = $state.raw<ProviderNames>(new Map())
+  onMount(async () => {
+    ;({ providers, names } = await loadDocuments())
+  })
+  // Kept so that trying again after a failed description does not log the
+  // capture a second time.
+  let loggedPages: string[] | null = null
   let processing = $state(false)
   let saving = $state(false)
   let error = $state('')
@@ -50,20 +64,25 @@
     photos.length <= 1 ? 'Save' : hasPdf ? `Save ${photos.length} items` : `Save ${photos.length} pages`,
   )
 
+  async function logCapture(): Promise<string[]> {
+    // Store the bytes first so a device that pulls the events can already
+    // fetch their att- blobs; then enqueue those blobs (logEvent only handles
+    // the ev- ones), then create the events.
+    const captured = []
+    for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
+    await enqueue(captured.map((c) => `att-${c.sha256}`))
+    void drain()
+    const logged = await logEvent(paperRecordDrafts(captured, caption, effectiveAt()))
+    return logged.filter(({ event }) => isPage(event)).map(({ event }) => event.id)
+  }
+
   async function save() {
     if (!canSave || saving) return
     saving = true
     error = ''
     try {
-      // Store the bytes first so a device that pulls the events can already
-      // fetch their att- blobs; then enqueue those blobs (logEvent only handles
-      // the ev- ones), then create the events.
-      const captured = []
-      for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
-      await enqueue(captured.map((c) => `att-${c.sha256}`))
-      void drain()
-
-      await logEvent(paperRecordDrafts(captured, caption, effectiveAt()))
+      loggedPages ??= await logCapture()
+      if (readDescriptionForm(description, names)) await saveDescriptionForm(loggedPages, description)
       unreadPages = await unreadAttachmentPages()
       if (unreadPages.length > 0) showReadOffer = true
       else navigate('#/timeline')
@@ -100,6 +119,11 @@
 
 <div class="stack">
   <AttachmentPicks bind:items={photos} bind:processing bind:error testid="paper" />
+
+  {#if photos.length > 0}
+    <DescribeFields bind:form={description} {providers} {names} />
+    <p class="muted hint">You can skip this and describe it later from Documents.</p>
+  {/if}
 
   <label class="field">
     Caption
@@ -186,6 +210,10 @@
     gap: var(--space-2);
   }
 
+
+  .hint {
+    font-size: var(--text-sm);
+  }
 
   .head h1 {
     font-size: var(--text-xl);

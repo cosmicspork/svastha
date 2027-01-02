@@ -123,3 +123,18 @@ describe('searchEvents', () => {
     expect(searchEvents(events, 'bedtime').hits).toHaveLength(1)
   })
 })
+
+describe('searchEvents over described documents', () => {
+  const page = ev({ kind: 'document', value: { attachment: { sha256: 'a', mime: 'image/jpeg', size: 1 } } })
+  const said = new Map([[page.event.id, 'Prescription · Dr. Rao']])
+
+  it('finds a page by its description and shows that', () => {
+    expect(searchEvents([page], 'rao prescription', new Map(), said).hits.map((h) => h.label)).toEqual([
+      'Prescription · Dr. Rao',
+    ])
+  })
+
+  it('does not find it without one', () => {
+    expect(searchEvents([page], 'rao').hits).toEqual([])
+  })
+})

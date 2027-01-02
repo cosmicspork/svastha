@@ -4,6 +4,8 @@
   import { getAll } from '../lib/db'
   import type { StoredEvent } from '../lib/events'
   import { getShare, sharedEventsFor } from '../lib/shared'
+  import { allDescriptions, describedPages } from '../lib/documents'
+  import { allProviderNames, withShownProviders } from '../lib/providers'
   import { searchEvents, type SearchHit } from '../lib/search'
   import { CATEGORY_META } from '../lib/category'
   import { categorize } from '../lib/category'
@@ -27,6 +29,7 @@
   const initialQuery = params.get('q') ?? ''
 
   let events = $state<StoredEvent[]>([])
+  let pagesSaid = $state.raw<Map<string, string>>(new Map())
   let scopeLabel = $state<string | null>(null)
   let query = $state(initialQuery)
   // The hit whose detail is expanded in place (null = all collapsed).
@@ -51,7 +54,7 @@
   })
 
   const result = $derived(
-    aiOn ? { hits: [] as SearchHit[], truncated: false } : searchEvents(events, query, dictionary),
+    aiOn ? { hits: [] as SearchHit[], truncated: false } : searchEvents(events, query, dictionary, pagesSaid),
   )
   const convoState = $derived(conversationState($chatTurns))
   // "On-device" is true only with AI off, where nothing leaves at all. With AI
@@ -66,7 +69,13 @@
       scopeLabel = share ? share.label : null
       events = share ? await sharedEventsFor(person) : []
     } else {
-      events = await getAll<StoredEvent>('events')
+      const [stored, names, descriptions] = await Promise.all([
+        getAll<StoredEvent>('events'),
+        allProviderNames(),
+        allDescriptions(),
+      ])
+      events = withShownProviders(stored, names)
+      pagesSaid = describedPages(descriptions, names)
     }
     // AI answers only ever run against your own record, so the toggle is offered
     // only there.

@@ -8,6 +8,8 @@
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { CATEGORIES, CATEGORY_META, categorize, type Category } from '../lib/category'
   import { allCurationByPrefix, allTags, setHidden } from '../lib/curation'
+  import { allDescriptions, describeTimeline, type Description } from '../lib/documents'
+  import { allProviderNames, withShownProviders, type ProviderNames } from '../lib/providers'
   import { attachmentBytes } from '../lib/attachments'
   import { getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
   import type { AttachmentRef, TimelineEntry } from '../lib/timeline'
@@ -90,7 +92,16 @@
     void loadDictionaryIndex().then((d) => (dictionary = d))
   })
 
-  const days = $derived(buildTimeline(events, filter, dictionary))
+  let descriptions = $state.raw<Map<string, Description>>(new Map())
+  let providerNames = $state.raw<ProviderNames>(new Map())
+
+  const days = $derived(
+    describeTimeline(
+      buildTimeline(withShownProviders(events, providerNames), filter, dictionary),
+      descriptions,
+      providerNames,
+    ),
+  )
 
   const eventById = $derived(new Map(events.map(({ event }) => [event.id, event])))
   const nameIndex = $derived(buildCodeNameIndex(events))
@@ -154,11 +165,15 @@
   })
 
   async function loadCuration() {
-    const [tagRecords, hideRecords, tags] = await Promise.all([
+    const [tagRecords, hideRecords, tags, described, names] = await Promise.all([
       allCurationByPrefix('tag:'),
       allCurationByPrefix('hide:'),
       allTags(),
+      allDescriptions(),
+      allProviderNames(),
     ])
+    descriptions = described
+    providerNames = names
     tagsByEvent = new Map(
       tagRecords.map((r) => [
         r.key.slice('tag:'.length),
@@ -465,7 +480,7 @@
   {#if viewerEntry?.attachments}
     <AttachmentViewer
       pages={viewerEntry.attachments}
-      caption={viewerEntry.label}
+      caption={[viewerEntry.label, viewerEntry.value].filter(Boolean).join(' · ')}
       recordedIso={viewerEntry.effective_at}
       source={viewerEntry.detail.source}
       loadBytes={attachmentBytes}

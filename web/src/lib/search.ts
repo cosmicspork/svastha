@@ -83,6 +83,8 @@ export function searchEvents(
   // display of its own — every quick-logged symptom since SNOMED names moved to
   // the dictionary — would be findable only by its raw code.
   dictionary: Map<string, string> = new Map(),
+  /** What the owner said a captured page is, by event id. */
+  described: ReadonlyMap<string, string> = new Map(),
 ): { hits: SearchHit[]; truncated: boolean } {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return { hits: [], truncated: false }
@@ -91,11 +93,12 @@ export function searchEvents(
   const matched: SearchHit[] = []
   for (const e of events) {
     const ev = e.event
-    const blob = haystack(ev, index, dictionary)
+    const said = described.get(ev.id)
+    const blob = `${haystack(ev, index, dictionary)} ${said?.toLowerCase() ?? ''}`
     if (!terms.every((t) => blob.includes(t))) continue
     matched.push({
       event: e,
-      label: labelFor(ev, index, dictionary),
+      label: said ?? labelFor(ev, index, dictionary),
       coding: ev.code ? `${shortenSystem(ev.code.system)} ${ev.code.code}` : '',
       category: CATEGORY_META[categorize(ev)].label,
     })

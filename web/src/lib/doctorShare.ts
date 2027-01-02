@@ -15,7 +15,9 @@ import type { RelayClient } from './relay'
 import type { StoredEvent } from './events'
 import { normalizePriority, normalizeTarget, type SignedCurationRecord, type ConceptStatus } from './curation'
 import { conceptKeysForEvents, curationKey, withoutHiddenConcepts } from './summary'
+import { isPage, normalizeDescription } from './documents'
 import { measuresIn } from './measure'
+import { providerNamesFrom, visitProvider } from './providers'
 import { targetKeysOf } from './targets'
 import { categorize, isMedicationEvent, CATEGORIES, CATEGORY_META, type Category } from './category'
 import { isoToMillis } from './time'
@@ -228,6 +230,8 @@ export function referencedDocumentShas(events: StoredEvent[]): string[] {
  * or does not exist here at all. Event-keyed and
  * device-local namespaces (`tag:`, `hide:`, `note:`, `fav:`) are deliberately
  * absent — they are the owner's private working state, not clinical content.
+ * A page's `doc:` and a `provider:` cross too, under their own rule
+ * ({@link documentCurationFor}).
  *
  * The caller must actually *load* records for each of these (see
  * DoctorShareSheet's curation read): this list narrows what is carried, it does
@@ -254,7 +258,7 @@ export function curationForBundle(
 ): SignedCurationRecord[] {
   const concepts = conceptKeysForEvents(events)
   const targetKeys = new Set(measuresIn(events.map((se) => se.event)).flatMap(targetKeysOf))
-  const carried: SignedCurationRecord[] = []
+  const carried: SignedCurationRecord[] = documentCurationFor(events, records)
   for (const r of records) {
     const prefix = BUNDLE_CURATION_PREFIXES.find((p) => r.key.startsWith(p))
     if (!prefix) continue
@@ -272,6 +276,23 @@ export function curationForBundle(
     if (concepts.has(r.key.slice(prefix.length))) carried.push(r)
   }
   return carried
+}
+
+/** The descriptions of the pages in a bundle, and the `provider:` records for the
+ * names those descriptions and the bundle's visits hold. A provider record is
+ * matched on the name as typed, which is in the bundle already, and only the one
+ * that decides how the name shows is carried: an earlier one would give away
+ * what it used to be called. */
+function documentCurationFor(events: StoredEvent[], records: SignedCurationRecord[]): SignedCurationRecord[] {
+  const signed = records.filter((r) => typeof r.signature === 'string' && r.signature.length > 0)
+  const pages = new Set(events.flatMap(({ event }) => (isPage(event) ? [`doc:${event.id}`] : [])))
+  const descriptions = signed.filter((r) => pages.has(r.key) && normalizeDescription(r.value))
+  const named = new Set([
+    ...descriptions.map((r) => normalizeDescription(r.value)!.provider),
+    ...events.map(({ event }) => visitProvider(event)),
+  ])
+  const providers = [...providerNamesFrom(signed)].flatMap(([name, { record }]) => (named.has(name) ? [record] : []))
+  return [...providers, ...descriptions]
 }
 
 /** The events a share may draw from at all: everything minus the owner's

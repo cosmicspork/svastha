@@ -401,6 +401,9 @@ function formatNote(
   return { label: preview, value: '', hint: undefined, flare: false }
 }
 
+/** What a captured record with no caption is called. */
+export const UNTITLED_RECORD = 'Paper record'
+
 /** A captured paper record: N photo events (attachment values) plus an
  * optional caption sibling (a text document). The caption is the label; the
  * camera hint carries the page count and the presence of `attachments` is
@@ -422,7 +425,7 @@ function formatPaperRecord(
     ? `📷 ${count} ${count === 1 ? 'page' : 'pages'}`
     : `📎 ${count} ${count === 1 ? 'item' : 'items'}`
   return {
-    label: caption || 'Paper record',
+    label: caption || UNTITLED_RECORD,
     value: '',
     hint,
     attachments,

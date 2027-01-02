@@ -349,7 +349,7 @@
       // Every namespace a share may carry must be loaded here: `curationForBundle`
       // narrows this list, it does not fetch, so a namespace missing from this
       // read is silently carried as nothing. Keep it in step with
-      // doctorShare.ts's `BUNDLE_CURATION_PREFIXES`.
+      // doctorShare.ts's `BUNDLE_CURATION_PREFIXES` and `documentCurationFor`.
       Promise.all([
         allCurationByPrefix('status:'),
         allCurationByPrefix('name:'),
@@ -359,6 +359,8 @@
         // pinned records that ride along.
         allCurationByPrefix('priority:'),
         allCurationByPrefix('target:'),
+        allCurationByPrefix('doc:'),
+        allCurationByPrefix('provider:'),
       ]).then((namespaces) => namespaces.flat() as SignedCurationRecord[]),
       loadHiddenIds(),
     ])

@@ -32,6 +32,9 @@
   import Proposals from './routes/Proposals.svelte'
   import Medications from './routes/Medications.svelte'
   import MedicationsPharmacy from './routes/MedicationsPharmacy.svelte'
+  import Documents from './routes/Documents.svelte'
+  import DescribeDocuments from './routes/DescribeDocuments.svelte'
+  import DocumentPage from './routes/DocumentPage.svelte'
   import Symptoms from './routes/Symptoms.svelte'
   import Import from './routes/Import.svelte'
   import Correlate from './routes/Correlate.svelte'
@@ -199,6 +202,12 @@
       <Medications />
     {:else if route.path === '/symptoms'}
       <Symptoms />
+    {:else if route.path === '/documents'}
+      <Documents />
+    {:else if route.path === '/documents/describe'}
+      <DescribeDocuments />
+    {:else if route.path === '/documents/:id'}
+      {#key route.params.id}<DocumentPage id={route.params.id} />{/key}
     {:else if route.path === '/medications/pharmacy'}
       <MedicationsPharmacy />
     {:else}
