@@ -139,6 +139,83 @@ const isRelayApi = (url: URL) => url.pathname.startsWith('/v0/')
 const isShare = (url: URL) => url.pathname.startsWith('/v0/share/')
 const isCompletion = (url: URL) => url.pathname.endsWith('/chat/completions')
 
+const TRANSCRIPT = [
+  'Dr. Example Writer, Banyan Family Practice',
+  'Synthetic Test 21/12/26',
+  'Tab Telmisartan 40 mg 1-0-0 x 30 days',
+  'Tab Metformin 500 mg 1-0-1 after food',
+  'Tab [illegible] 5 mg 0-0-1 x 10 days',
+  'Review after 4 weeks with BP chart',
+]
+
+/** Name a vision model on the seeded endpoint, which transcribes the seeded
+ * prescription and then finds one medication in it. */
+async function visionModel(page: Page, { allowed = false }): Promise<Cleanup> {
+  const set = (on: boolean, images: boolean) =>
+    page.evaluate(
+      async ([module, on, images]) => {
+        const { loadConfig, recordImageConsent, revokeImageConsent, saveVisionModel } = await import(module)
+        await saveVisionModel(on ? 'vision-model' : '')
+        if (images) await recordImageConsent((await loadConfig()).endpoint)
+        else await revokeImageConsent()
+      },
+      // A path argument for the same reason as in `home-install-sheet`.
+      ['/src/lib/inference.ts', on, images] as const,
+    )
+  await set(true, allowed)
+  const undo = await intercept(page, isCompletion, (route) => {
+    const transcribing = (route.request().postData() ?? '').includes('image_url')
+    const content = transcribing
+      ? TRANSCRIPT.map((line, i) => `[${i + 1}] ${line}`).join('\n')
+      : JSON.stringify({
+          findings: [
+            {
+              kind: 'medication_statement',
+              source_line: 4,
+              system: 'rxnorm',
+              code: '6809',
+              display: 'Metformin',
+              value_quantity: '500',
+              unit: 'mg',
+            },
+          ],
+        })
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      headers: CORS,
+      body: JSON.stringify({ choices: [{ message: { content } }] }),
+    })
+  })
+  return async () => {
+    await undo()
+    await set(false, false)
+  }
+}
+
+/** Open the seeded prescription and ask this device to read it. */
+async function readHandwriting(page: Page): Promise<void> {
+  await page
+    .getByTestId('spine-entry')
+    .filter({ hasText: 'Handwritten prescription' })
+    .first()
+    .getByTestId('spine-entry-trigger')
+    .click()
+  await byId(page, 'viewer-read').click()
+  await shown(page, 'read-notice-detail')
+}
+
+async function chooseVision(page: Page): Promise<void> {
+  await readHandwriting(page)
+  await page.getByRole('button', { name: 'Read with your vision model' }).click()
+}
+
+async function saveHandwriting(page: Page): Promise<void> {
+  await chooseVision(page)
+  await byId(page, 'transcript-save').click()
+  await shown(page, 'transcript-found')
+}
+
 /** Sync once more after the relay is back: the engine keeps its last error until
  * a pull succeeds, and the next state would show it. */
 async function resync(page: Page): Promise<void> {
@@ -1393,6 +1470,22 @@ export const STATES: SweepState[] = [
   { id: 'settings-notifications', area: 'settings', route: '/settings/notifications', title: 'Notifications' },
   { id: 'settings-ai', area: 'settings', route: '/settings/ai', title: 'AI' },
   {
+    id: 'settings-ai-images',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: a vision model, page images allowed',
+    arrange: (page) => visionModel(page, { allowed: true }),
+    act: (page) => page.locator('[data-testid="image-consent-toggle"][aria-checked="true"]').waitFor(),
+  },
+  {
+    id: 'settings-ai-none',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI, no endpoint',
+    context: 'empty',
+    act: (page) => shown(page, 'vision-needs-endpoint'),
+  },
+  {
     id: 'settings-ai-meaning-on',
     area: 'settings',
     route: '/settings/ai',
@@ -1769,6 +1862,109 @@ export const STATES: SweepState[] = [
     act: async (page) => {
       await byId(page, 'file-share-input').setInputFiles(NOT_A_RECORD)
       await shown(page, 'file-share-damaged')
+    },
+  },
+
+  // --- handwriting ---
+  // Last, because saving a transcript leaves it and its proposals in the vault.
+  {
+    id: 'handwriting-no-model',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'A page this device could not read, no vision model',
+    full: false,
+    act: readHandwriting,
+  },
+  {
+    id: 'handwriting-offer',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'A page this device could not read: the offer',
+    full: false,
+    arrange: (page) => visionModel(page, {}),
+    act: readHandwriting,
+  },
+  {
+    id: 'handwriting-consent',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'Allowing page images',
+    full: false,
+    arrange: (page) => visionModel(page, {}),
+    act: async (page) => {
+      await chooseVision(page)
+      await shown(page, 'image-consent')
+    },
+  },
+  {
+    id: 'handwriting-waiting',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'Waiting for the vision model',
+    full: false,
+    arrange: async (page) => {
+      const undo = [await visionModel(page, { allowed: true }), await hold(page, isCompletion)]
+      return async () => {
+        for (const step of undo.reverse()) await step()
+      }
+    },
+    expected: [/^POST \S+\/chat\/completions \(/],
+    act: async (page) => {
+      await chooseVision(page)
+      await shown(page, 'transcript-reading')
+    },
+  },
+  {
+    id: 'handwriting-failed',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'The vision model failed',
+    full: false,
+    arrange: async (page) => {
+      const undo = [await visionModel(page, { allowed: true }), await intercept(page, isCompletion, answer(503))]
+      return async () => {
+        for (const step of undo.reverse()) await step()
+      }
+    },
+    expected: [/^503 POST \S+\/chat\/completions$/],
+    act: async (page) => {
+      await chooseVision(page)
+      await shown(page, 'transcript-error')
+    },
+  },
+  {
+    id: 'handwriting-review',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'Checking the transcript beside the page',
+    full: false,
+    arrange: (page) => visionModel(page, { allowed: true }),
+    act: async (page) => {
+      await chooseVision(page)
+      await shown(page, 'transcript-save')
+    },
+  },
+  {
+    id: 'handwriting-saved',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'Transcript saved',
+    full: false,
+    arrange: (page) => visionModel(page, { allowed: true }),
+    act: saveHandwriting,
+  },
+  {
+    id: 'handwriting-transcript',
+    area: 'handwriting',
+    route: '/timeline',
+    title: 'Reading a saved transcript',
+    full: false,
+    arrange: (page) => visionModel(page, { allowed: true }),
+    act: async (page) => {
+      await saveHandwriting(page)
+      await byId(page, 'transcript-close').click()
+      await byId(page, 'viewer-transcript').click()
+      await shown(page, 'transcript-view')
     },
   },
 ]

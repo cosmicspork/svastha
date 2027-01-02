@@ -12,6 +12,12 @@
     endpointOrigin,
     probeTarget,
     testConnection,
+    endpointHost,
+    imageConsentAt,
+    recordImageConsent,
+    revokeImageConsent,
+    saveVisionModel,
+    type InferenceConfig,
   } from '../../lib/inference'
   import {
     pageReadingEnabled,
@@ -29,7 +35,9 @@
   import { indexOwnRecord } from '../../lib/ask'
   import { OPT_IN_CATEGORIES, loadOptIns, saveOptIns } from '../../lib/answerScope'
   import { CATEGORY_META, type Category } from '../../lib/category'
+  import ImageConsentSheet from '../../components/ImageConsentSheet.svelte'
   import Sheet from '../../components/Sheet.svelte'
+  import { formatDay, dayKey } from '../../lib/time'
   import BulkReadSheet from '../../components/BulkReadSheet.svelte'
   import { readingBacklog, type BulkPage } from '../../lib/bulk-read'
   import { MAX_UNUSABLE_REPLIES } from '../../lib/read-attempts'
@@ -41,6 +49,43 @@
   let keyStoredButUnreadable = $state(false)
 
   let showConsent = $state(false)
+
+  // Handwriting works against the saved endpoint, not the one being typed above:
+  // the image consent names where pages go, so it has to be a place that exists.
+  let saved = $state<InferenceConfig | null>(null)
+  let visionModel = $state('')
+  let visionStatus = $state('')
+  let imagesSince = $state<string | null>(null)
+  let showImageConsent = $state(false)
+
+  async function loadSaved(): Promise<void> {
+    saved = await loadConfig()
+    visionModel = saved?.visionModel ?? ''
+    imagesSince = saved ? await imageConsentAt(saved.endpoint) : null
+  }
+
+  async function saveVision(e: SubmitEvent) {
+    e.preventDefault()
+    await saveVisionModel(visionModel)
+    await loadSaved()
+    visionStatus = 'Saved.'
+  }
+
+  async function toggleImages() {
+    if (imagesSince === null) {
+      showImageConsent = true
+      return
+    }
+    await revokeImageConsent()
+    await loadSaved()
+  }
+
+  async function allowImages() {
+    if (!saved) return
+    await recordImageConsent(saved.endpoint)
+    showImageConsent = false
+    await loadSaved()
+  }
 
   let error = $state('')
   let status = $state('')
@@ -122,7 +167,8 @@
     ocrOn = await pageReadingEnabled()
     meaning = await modelState()
     meaningIndexed = await indexedCount()
-    const config = await loadConfig()
+    await loadSaved()
+    const config = saved
     if (config) {
       endpoint = config.endpoint
       model = config.model
@@ -166,6 +212,7 @@
       await saveInferenceConfig(endpoint, model, apiKey)
       // A different model gets a fresh try at the pages the last one failed.
       await loadBacklog()
+      await loadSaved()
       apiKey = ''
       keyStoredButUnreadable = false
       endpoint = normalizeEndpoint(endpoint)
@@ -259,6 +306,7 @@
 
   async function disconnect() {
     await forgetConfig()
+    await loadSaved()
     endpoint = ''
     model = ''
     apiKey = ''
@@ -411,13 +459,13 @@
 <section class="stack">
   <h2>Reading pages on this device</h2>
   <p class="muted intro">
-    Reads text out of a photographed or scanned page here, so the image itself never leaves this
-    device — only the text it contains is sent for coding. Digital PDFs are read exactly and need
+    Reads text out of a photographed page here. The image stays on this device, and only the text it
+    contains is sent for coding. Digital PDFs are read exactly and need
     none of this; the reader is for pages that are pictures.
   </p>
   <p class="muted intro">
-    It does not read handwriting. A handwritten page comes back as "couldn't read this" rather than
-    a guess, which is the honest answer for a medical record.
+    It reads print, not handwriting. A page it isn't sure of comes back as "couldn't read this page"
+    instead of a guess, and you can then type it in or use a vision model (below).
   </p>
 
   <div class="swatches">
@@ -460,6 +508,63 @@
 </section>
 
 <section class="stack">
+  <h2>Handwriting</h2>
+  <p class="muted intro">
+    A vision model can transcribe a handwritten page for you to check. That means sending the picture
+    of the page, which is a separate permission from sending text.
+  </p>
+  {#if saved}
+    <form class="stack" onsubmit={saveVision}>
+      <label>
+        Vision model <span class="muted">(at {endpointHost(saved.endpoint)})</span>
+        <input
+          bind:value={visionModel}
+          oninput={() => (visionStatus = '')}
+          placeholder="a model id that accepts images"
+          list="vision-models"
+          data-testid="vision-model"
+        />
+        <datalist id="vision-models">
+          {#each modelOptions as id (id)}<option value={id}></option>{/each}
+        </datalist>
+      </label>
+      {#if visionStatus}<p class="ok" role="status" data-testid="vision-status">{visionStatus}</p>{/if}
+      <div class="swatches">
+        <button type="submit" disabled={visionModel.trim() === (saved.visionModel ?? '')} data-testid="vision-save">
+          Save vision model
+        </button>
+      </div>
+    </form>
+    <div class="optin images">
+      <button
+        type="button"
+        role="switch"
+        class="optin-row"
+        aria-checked={imagesSince !== null}
+        onclick={toggleImages}
+        data-testid="image-consent-toggle"
+      >
+        <span class="optin-text">
+          <span class="optin-name">Allow page images to go to {endpointHost(saved.endpoint)}</span>
+          <span class="optin-sub muted">
+            {#if imagesSince}
+              On since {formatDay(dayKey(imagesSince))}. A page still goes only when you choose to read it.
+              Pages already sent can't be taken back.
+            {:else}
+              Off: no page image is sent. You are asked the first time you choose to read a page.
+            {/if}
+          </span>
+        </span>
+        <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+      </button>
+    </div>
+    <p class="muted note">Changing the endpoint to another address turns this off.</p>
+  {:else}
+    <p class="muted note" data-testid="vision-needs-endpoint">Save an endpoint above to set this up.</p>
+  {/if}
+</section>
+
+<section class="stack">
   <h2>Search by meaning</h2>
   <p class="muted intro">
     Finds entries that mean the same thing in other words, so “numbness” also finds “tingling in
@@ -491,6 +596,15 @@
     {/if}
   </p>
 </section>
+
+{#if showImageConsent && saved}
+  <ImageConsentSheet
+    config={saved}
+    acceptLabel="Allow page images"
+    onaccept={allowImages}
+    onclose={() => (showImageConsent = false)}
+  />
+{/if}
 
 {#if showConsent}
   <Sheet onclose={() => (showConsent = false)}>
@@ -589,6 +703,10 @@
     border-radius: var(--radius-sm);
     background: var(--surface);
     padding: var(--space-2) var(--space-3);
+  }
+
+  .images {
+    margin-top: var(--space-4);
   }
 
   .optin-row {

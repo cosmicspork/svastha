@@ -14,12 +14,14 @@
 // happens to be installed. The hand-style pages have no such option — see
 // `CURSIVE_STACK`.
 //
-// Usage: `bun run scripts/accuracy/render.ts` from `web/`.
+// Usage, from `web/`: `bun run scripts/accuracy/render.ts [name...]`. With names,
+// only those pages are drawn. `--keys` rewrites every answer key and draws
+// nothing, for a change that does not touch the pixels.
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
-import { FIXTURES, type FixtureSpec, type Row } from './fixtures.ts'
+import { FIXTURES, transcriptOf, type FixtureSpec, type Row } from './fixtures.ts'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WEB = join(HERE, '..', '..')
@@ -94,6 +96,22 @@ function rowHtml(row: Row, hand: boolean, rand: () => number): string {
   </tr>`
 }
 
+/** A scribble over a word, as an overlay on its own box. */
+function scribbled(word: string, rand: () => number): string {
+  const points = Array.from({ length: 26 }, (_, i) => `${(i * 4).toFixed(1)},${(10 + rand() * 80).toFixed(1)}`)
+  return `<span style="position:relative;display:inline-block">${jitter(word, rand)}<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:10% -4%;width:108%;height:80%"><polyline points="${points.join(' ')}" fill="none" stroke="#111" stroke-width="5" vector-effect="non-scaling-stroke"/><polyline points="${points.reverse().map((p, i) => `${i * 4},${p.split(',')[1]}`).join(' ')}" fill="none" stroke="#111" stroke-width="5" vector-effect="non-scaling-stroke"/></svg></span>`
+}
+
+function freeLines(spec: FixtureSpec, rand: () => number): string {
+  return (spec.lines ?? [])
+    .map(({ text }) => {
+      const parts = text.split(/\{\{(.*?)\}\}/)
+      const html = parts.map((part, i) => (i % 2 === 1 ? scribbled(part, rand) : jitter(part, rand)))
+      return `<p style="line-height:2.4;white-space:nowrap">${html.join('')}</p>`
+    })
+    .join('')
+}
+
 function pageHtml(spec: FixtureSpec, fonts: string): string {
   const hand = spec.hand === true
   const rand = mulberry32(seedFrom(spec.name))
@@ -114,7 +132,7 @@ function pageHtml(spec: FixtureSpec, fonts: string): string {
 
   // The typeset pages use the app's own mono face — a lab printout is tabular
   // and monospace is what such printers actually produce.
-  const family = hand ? CURSIVE_STACK.map((f) => `'${f}'`).join(',') : "'Plex Mono'"
+  const family = spec.face ? `'${spec.face}'` : hand ? CURSIVE_STACK.map((f) => `'${f}'`).join(',') : "'Plex Mono'"
   const rowLeading = spec.tight === true ? '1' : '1.6'
   const skew = spec.skewDeg ?? 0
 
@@ -138,9 +156,13 @@ function pageHtml(spec: FixtureSpec, fonts: string): string {
     .range{width:24%}
   </style>
   <div class="page">
-    <h1>${cell(spec.lab, hand, rand)}</h1>
+    ${
+      spec.lines
+        ? freeLines(spec, rand)
+        : `<h1>${cell(spec.lab, hand, rand)}</h1>
     <div class="meta">${cell(`Patient: Synthetic Test`, hand, rand)}<br>${cell(`Collected: ${spec.collected}`, hand, rand)}</div>
-    ${body}
+    ${body}`
+    }
   </div>`
 }
 
@@ -155,14 +177,29 @@ function truth(spec: FixtureSpec) {
     note: spec.note,
     hazard: spec.hazard,
     synthetic: true,
-    expected: spec.sections.flatMap((s) =>
-      s.rows.map((r) => ({ analyte: r.analyte, value: r.value, unit: r.unit })),
-    ),
+    lines: transcriptOf(spec),
+    expected: spec.lines
+      ? spec.lines.flatMap((l) => (l.expects ? [l.expects] : []))
+      : spec.sections.flatMap((s) => s.rows.map((r) => ({ analyte: r.analyte, value: r.value, unit: r.unit }))),
   }
 }
 
+async function writeKey(spec: FixtureSpec): Promise<void> {
+  await writeFile(join(OUT, `${spec.name}.truth.json`), `${JSON.stringify(truth(spec), null, 2)}\n`)
+}
+
 async function main(): Promise<void> {
+  const args = process.argv.slice(2)
+  if (args.includes('--keys')) {
+    await Promise.all(FIXTURES.map(writeKey))
+    return
+  }
+  const wanted = FIXTURES.filter((f) => args.length === 0 || args.includes(f.name))
+  if (wanted.length === 0) throw new Error(`no fixture is called ${args.join(', ')}`)
+
+  const faces = [...new Set(wanted.flatMap((f) => (f.face ? [f.face] : [])))]
   const fonts = [
+    ...(await Promise.all(faces.map((f) => fontFace(f, f, `${f}-latin-400-normal.woff2`, 400)))),
     await fontFace('Plex Mono', 'ibm-plex-mono', 'ibm-plex-mono-latin-400-normal.woff2', 400),
     await fontFace('Plex Mono', 'ibm-plex-mono', 'ibm-plex-mono-latin-700-normal.woff2', 700),
   ].join('\n')
@@ -173,7 +210,7 @@ async function main(): Promise<void> {
 
   // Refuse before writing anything if no cursive face is installed, rather
   // than emitting typeset pages under handwriting filenames.
-  if (FIXTURES.some((f) => f.hand === true)) {
+  if (wanted.some((f) => f.hand === true && !f.face)) {
     const available: string[] = await page.evaluate(
       `(${JSON.stringify(CURSIVE_STACK)}).filter((f) => document.fonts.check('32px "' + f + '"'))`,
     )
@@ -188,11 +225,11 @@ async function main(): Promise<void> {
     console.log(`hand-style pages will use: ${available[0]}`)
   }
 
-  for (const spec of FIXTURES) {
+  for (const spec of wanted) {
     await page.setContent(pageHtml(spec, fonts))
     await page.evaluate('document.fonts.ready')
     await page.screenshot({ path: join(OUT, `${spec.name}.png`), type: 'png' })
-    await writeFile(join(OUT, `${spec.name}.truth.json`), `${JSON.stringify(truth(spec), null, 2)}\n`)
+    await writeKey(spec)
     console.log(`rendered ${spec.name}.png (+ .truth.json)`)
   }
 

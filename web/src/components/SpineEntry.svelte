@@ -2,7 +2,7 @@
   import { measureHref } from '../lib/measure'
   import { CATEGORY_META } from '../lib/category'
   import { formatTime } from '../lib/time'
-  import type { TimelineEntry } from '../lib/timeline'
+  import { hideIds, type TimelineEntry } from '../lib/timeline'
   import EventDetail from './EventDetail.svelte'
   import Menu, { type MenuItem } from './Menu.svelte'
   import TagEditor from './TagEditor.svelte'
@@ -112,7 +112,7 @@
       label: 'Hide entry',
       danger: true,
       separatorBefore: true,
-      onSelect: () => onToggleHidden?.(entry.eventIds, true),
+      onSelect: () => onToggleHidden?.(hideIds(entry), true),
     },
   ])
 </script>
@@ -126,7 +126,7 @@
     <button
       type="button"
       class="undo"
-      onclick={() => onToggleHidden?.(entry.eventIds, false)}
+      onclick={() => onToggleHidden?.(hideIds(entry), false)}
       data-testid="spine-entry-unhide"
     >
       Undo

@@ -23,6 +23,9 @@ pub enum Reader {
     /// The browser's on-device reader (tesseract.js over the vendored assets),
     /// stage A as a phone runs it.
     Tesseract,
+    /// The owner's vision model, transcribing only: the app's handwriting path
+    /// with the owner's corrections left out.
+    Transcribe,
     /// The pre-#156 single-pass vision path, recovered from git history. Not a
     /// transcriber at all — it reads and codes in one call, so it produces no
     /// transcript and nothing can check what it claims. That is the comparison.
@@ -33,6 +36,7 @@ impl Reader {
     pub fn label(&self) -> &'static str {
         match self {
             Reader::Tesseract => "tesseract.js (browser, vendored)",
+            Reader::Transcribe => "vision model, transcribing",
             Reader::Vision => "vision (pre-#156, unverified)",
         }
     }
@@ -42,6 +46,7 @@ impl std::fmt::Display for Reader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Reader::Tesseract => "tesseract",
+            Reader::Transcribe => "transcribe",
             Reader::Vision => "vision",
         })
     }
@@ -121,7 +126,7 @@ accuracy needs a coding endpoint, and nothing configured one.
 
   Optional:
     SVASTHA_DEVTOOL_MODEL          model id for coding transcripts (default: \"default\")
-    SVASTHA_DEVTOOL_VISION_MODEL   model id for --vision (no default; --vision refuses without it)
+    SVASTHA_DEVTOOL_VISION_MODEL   model id for --handwriting and --vision (no default; both refuse without it)
     SVASTHA_DEVTOOL_API_KEY        sent as a bearer token when set
 
 This harness never runs in CI and has no offline mode: the scores it prints are
@@ -266,9 +271,44 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Send one page image with the recovered prompts and return the raw answer.
 pub fn vision_answer(endpoint: &Endpoint, page: &[u8], mime: &str) -> Result<String> {
+    ask_about_image(
+        endpoint,
+        VISION_SYSTEM_PROMPT,
+        VISION_USER_PROMPT,
+        page,
+        mime,
+    )
+}
+
+/// Transcribe one page image under the prompts the app ships, parsed and
+/// rendered for coding by the code the app runs.
+pub fn vision_transcript(endpoint: &Endpoint, page: &[u8], mime: &str) -> Result<Transcript> {
+    use svastha_import::transcribe;
+    let answer = ask_about_image(
+        endpoint,
+        transcribe::SYSTEM_PROMPT,
+        transcribe::USER_PROMPT,
+        page,
+        mime,
+    )?;
+    let lines =
+        transcribe::parse(&answer).ok_or_else(|| anyhow!("the reply was not a transcript"))?;
+    Ok(Transcript {
+        prompt: transcribe::render(&lines),
+        lines,
+    })
+}
+
+fn ask_about_image(
+    endpoint: &Endpoint,
+    system: &str,
+    user: &str,
+    page: &[u8],
+    mime: &str,
+) -> Result<String> {
     let model = endpoint.vision_model.as_ref().ok_or_else(|| {
         anyhow!(
-            "--vision needs {ENV_VISION_MODEL} — not every OpenAI-compatible endpoint accepts \
+            "reading a page image needs {ENV_VISION_MODEL} — not every OpenAI-compatible endpoint accepts \
              images, so this is opt-in rather than assumed"
         )
     })?;
@@ -278,9 +318,9 @@ pub fn vision_answer(endpoint: &Endpoint, page: &[u8], mime: &str) -> Result<Str
         .chat(
             model,
             serde_json::json!([
-                { "role": "system", "content": VISION_SYSTEM_PROMPT },
+                { "role": "system", "content": system },
                 { "role": "user", "content": [
-                    { "type": "text", "text": VISION_USER_PROMPT },
+                    { "type": "text", "text": user },
                     { "type": "image_url", "image_url": { "url": data_url } }
                 ] }
             ]),

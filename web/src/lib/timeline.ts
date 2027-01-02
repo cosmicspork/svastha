@@ -27,6 +27,7 @@ import type { EventKind } from './drafts'
 import type { StoredEvent } from './events'
 import { friendlySource } from './provenance'
 import { dayKey, formatDay } from './time'
+import { isTranscript } from './transcripts'
 
 /** The first event's raw provenance/coding, carried through for the spine
  * row's inline detail panel (SpineEntry). A group can fold several events
@@ -129,6 +130,12 @@ export interface TimelineCuration {
 /** Every event an entry shows as a row, its visit items included. */
 export function entryEventIds(entry: TimelineEntry): string[] {
   return [...entry.eventIds, ...entry.items.flatMap((i) => i.eventIds)]
+}
+
+/** The events to hide, or show again, to do so to a whole row. Not `eventIds`,
+ * which also has a page's transcripts. */
+export function hideIds(entry: TimelineEntry): string[] {
+  return entry.parts.flatMap((p) => p.eventIds)
 }
 
 export interface TimelineDay {
@@ -504,6 +511,7 @@ function formatPaperRecord(
   attachments: AttachmentRef[],
 ): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items' | 'parts' | 'hidden'> {
   const caption = events
+    .filter((e) => !isTranscript(e))
     .map(textOf)
     .filter((t): t is string => t !== null)
     .join(', ')
@@ -561,6 +569,14 @@ function unitsOf(category: Category, events: Ev[]): Ev[][] {
     category === 'exercise' ||
     (category === 'mind' && events.some((e) => e.code?.code === MOOD.code))
   return whole ? [events] : splitItems(events)
+}
+
+/** The events a hide is read from and written to. Not a page's transcripts when
+ * the page is there too: a hidden transcript is one that a correction replaced,
+ * which says nothing about the page. */
+function hideable(unit: Ev[]): Ev[] {
+  const own = unit.filter((e) => !isTranscript(e))
+  return own.length > 0 ? own : unit
 }
 
 const RENAMABLE: Category[] = ['vital', 'symptom', 'med', 'food', 'work', 'clinical', 'other']
@@ -660,10 +676,14 @@ export function buildTimeline(
   }
 
   const entryFor = (group: { effective_at: string; category: Category; events: Ev[] }): TimelineEntry => {
+    // Tags are kept under a row's first event, and events arrive in hash order,
+    // so a transcript saved later could take that place and lose the document
+    // its tags.
+    group.events.sort((a, b) => Number(isTranscript(a)) - Number(isTranscript(b)))
     const units = unitsOf(group.category, group.events)
     // One hidden half hides a blood pressure pair: a lone diastolic is not a
     // reading. Older hides were written against a row's first event only.
-    const isHidden = (unit: Ev[]) => unit.some((e) => curation.hidden.has(e.id))
+    const isHidden = (unit: Ev[]) => hideable(unit).some((e) => curation.hidden.has(e.id))
     const allHidden = units.every(isHidden)
     const shown = new Set((allHidden ? units : units.filter((u) => !isHidden(u))).flat())
     const events = group.events.filter((e) => shown.has(e))
@@ -707,7 +727,7 @@ export function buildTimeline(
       (e.code ? null : textOf(e)) ?? formatGroup(category, unit, nameIndex, dictionary).label.replace(/^Took /, '')
     const own = renamable ? curation.labels.get(e.id) : undefined
     const part: EntryPart = {
-      eventIds: unit.map((u) => u.id),
+      eventIds: hideable(unit).map((u) => u.id),
       label,
       value,
       hidden,

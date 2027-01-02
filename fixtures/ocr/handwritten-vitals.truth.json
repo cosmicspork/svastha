@@ -3,6 +3,17 @@
   "note": "SYNTHETIC HAND-STYLE — a cursive face with per-glyph jitter, not real handwriting.",
   "hazard": "Cursive glyphs with connected strokes and an irregular baseline. Both shipped readers are trained on typeset text; this page exists to put a number on how they fail, not to be passed.",
   "synthetic": true,
+  "lines": [
+    "Springfield Family Practice",
+    "Patient: Synthetic Test",
+    "Collected: 2026-03-11",
+    "Vitals",
+    "Analyte Result Unit Reference",
+    "Weight 172 lb",
+    "Pulse 68 bpm",
+    "Temperature 98.4 F",
+    "Respirations 14 /min"
+  ],
   "expected": [
     {
       "analyte": "Weight",
