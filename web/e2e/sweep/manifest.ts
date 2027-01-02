@@ -727,6 +727,18 @@ export const STATES: SweepState[] = [
   // --- the record ---
   { id: 'timeline', area: 'record', route: '/timeline', title: 'Timeline' },
   {
+    id: 'timeline-items',
+    area: 'record',
+    route: '/timeline',
+    title: 'Timeline, changing one item of a meal',
+    act: async (page) => {
+      await page.getByTestId('spine-entry').filter({ hasText: 'coffee, oatmeal' }).getByTestId('spine-entry-menu').click()
+      await page.getByRole('menuitem', { name: 'Change one item' }).click()
+      await byId(page, 'entry-item-rename').first().click()
+      await shown(page, 'entry-item-name')
+    },
+  },
+  {
     id: 'timeline-empty',
     area: 'record',
     route: '/timeline',

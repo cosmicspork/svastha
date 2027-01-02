@@ -112,6 +112,11 @@ async function logEntries(page: Page, labReport: Buffer): Promise<void> {
   await page.getByTestId('visit-provider').fill('Dr. Rivera')
   await page.getByTestId('visit-reason').fill('Annual check-up')
   await page.getByTestId('visit-note').fill('Blood pressure fine. Recheck A1c in six months.')
+  await page.getByTestId('visit-vitals-toggle').click()
+  await page.getByTestId('visit-vital-0-systolic').fill('124')
+  await page.getByTestId('visit-vital-0-diastolic').fill('78')
+  await page.getByTestId('visit-meds-toggle').click()
+  await page.getByTestId('visit-med-0-name').fill('Vitamin D')
   await save(page, 50)
 
   await openLog(page, 'paper')
