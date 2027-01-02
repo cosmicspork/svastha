@@ -225,7 +225,7 @@ impl ShareStore for BucketStore {
         sealed_bundle: Vec<u8>,
         created_at: u64,
         expires_at: u64,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
         let meta = ShareMeta {
             owner,
             created_at,
@@ -233,19 +233,48 @@ impl ShareStore for BucketStore {
             ended: None,
         }
         .encode();
-        // The marker first: a share its owner cannot see is one they cannot
-        // revoke, while a marker with no share behind it only lists too much.
+        let key = format!("s/{token}");
         let marker = format!("o/{}/{token}", hex::encode(owner));
-        for (key, body) in [(marker, Vec::new()), (format!("s/{token}"), sealed_bundle)] {
+        // A share that changed under an update is looked at again: the change may
+        // have been its revocation.
+        for _ in 0..3 {
+            let head = self.bucket.head(&key).into_send().await.map_err(failed)?;
+            if let Some(object) = &head {
+                let seen = ShareMeta::of(object)?;
+                if seen.ended.is_some() || seen.expires_at <= created_at {
+                    // An update that lost to the revocation may have written the
+                    // marker again after it was removed.
+                    let delete = self.bucket.delete(&marker);
+                    delete.into_send().await.map_err(failed)?;
+                    return Ok(false);
+                }
+            }
+            // The marker first: a share its owner cannot see is one they cannot
+            // revoke, while a marker with no share behind it only lists too much.
             self.bucket
-                .put(key, body)
+                .put(&marker, Vec::new())
                 .custom_metadata(meta.clone())
                 .execute()
                 .into_send()
                 .await
                 .map_err(failed)?;
+            let mut put = self
+                .bucket
+                .put(&key, sealed_bundle.clone())
+                .custom_metadata(meta.clone());
+            if let Some(object) = &head {
+                put = put.only_if(Conditional {
+                    etag_matches: Some(object.etag()),
+                    etag_does_not_match: None,
+                    uploaded_before: None,
+                    uploaded_after: None,
+                });
+            }
+            if put.execute().into_send().await.map_err(failed)?.is_some() {
+                return Ok(true);
+            }
         }
-        Ok(())
+        Err(io::Error::other("the share kept changing"))
     }
 
     async fn get(&self, token: &str) -> io::Result<ShareState> {
