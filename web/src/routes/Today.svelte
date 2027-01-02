@@ -9,15 +9,19 @@
   import { buildCodeNameIndex } from '../lib/code-names'
   import { measureHref, measureKey } from '../lib/measure'
   import { ago, measuresOnRecord, measureTile, watchedMeasures, type Tile } from '../lib/today'
+  import { clock, dayText, dueList, logHref, reminderName, type DueItem } from '../lib/reminders'
+  import { dayKey, formatTime, toLocalIso } from '../lib/time'
   import { buildSummary } from '../lib/summary'
   import { symptomEntries, withinWindow } from '../lib/symptoms'
   import {
     allNames,
     allPriorities,
+    allReminders,
     allStatuses,
     allTargets,
     hiddenConceptsFrom,
     loadHiddenIds,
+    setReminder,
   } from '../lib/curation'
   import { dictionaryStatus, loadDictionaryIndex } from '../lib/dictionary'
   import { pendingDraftCount, pendingProposals } from '../lib/proposals'
@@ -50,32 +54,41 @@
     targets: new Map() as Awaited<ReturnType<typeof allTargets>>,
     status: new Map() as Awaited<ReturnType<typeof allStatuses>>,
     names: new Map<string, string>(),
+    reminders: new Map() as Awaited<ReturnType<typeof allReminders>>,
   })
   let dictionary = $state.raw<Map<string, string>>(new Map())
   let loaded = $state(false)
   let showInstallSheet = $state(false)
 
-  const now = new Date()
-  const today = now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
+  let now = $state.raw(new Date())
+  const today = $derived(now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }))
 
-  onMount(async () => {
+  async function load(): Promise<void> {
+    now = new Date()
     if (ed) {
       share = await getShare(ed)
       events = share ? await sharedEventsFor(ed) : []
     } else {
-      const [own, hiddenIds, priorities, targets, status, names] = await Promise.all([
+      const [own, hiddenIds, priorities, targets, status, names, reminders] = await Promise.all([
         allEvents(),
         loadHiddenIds(),
         allPriorities(),
         allTargets(),
         allStatuses(),
         allNames(),
+        allReminders(),
       ])
       events = own
-      curation = { hiddenIds, priorities, targets, status, names }
+      curation = { hiddenIds, priorities, targets, status, names, reminders }
     }
     loaded = true
-  })
+  }
+  onMount(load)
+
+  // Left open overnight, yesterday's list would still be standing here.
+  function onVisible(): void {
+    if (document.visibilityState === 'visible') void load()
+  }
 
   // Apart from the above so that a slow answer here never holds up the record.
   onMount(async () => {
@@ -127,6 +140,23 @@
     const event = events.find((e) => e.event.id === focusId)?.event
     const key = event && !ed ? measureKey(event) : null
     return key ? measureHref(key) : null
+  }
+
+  const due = $derived(ed ? [] : dueList(curation.reminders, events, curation.hiddenIds, now))
+  const left = $derived(due.filter((i) => i.state === 'due').length)
+
+  function dueText(i: DueItem): string {
+    if (i.state === 'skipped') return 'Skipped for today'
+    if (i.state === 'logged') {
+      const time = formatTime(i.loggedAt!)
+      return time ? `Logged at ${time}` : 'Logged'
+    }
+    return i.day === dayKey(toLocalIso(now)) ? `Due at ${clock(i.reminder.at)}` : `Due since ${dayText(i.day)}`
+  }
+
+  async function skip(i: DueItem, skipped: string | undefined): Promise<void> {
+    await setReminder(i.id, { ...i.reminder, skipped })
+    curation = { ...curation, reminders: await allReminders() }
   }
 
   const waiting = $derived(ed ? 0 : pendingDraftCount($pendingProposals))
@@ -186,6 +216,31 @@
           <Icon name="chev" />
         </button>
       {/if}
+    {/if}
+
+    {#if due.length > 0}
+      <section data-testid="today-due">
+        <div class="heading">
+          <h2>Due today</h2>
+          <span class="muted small" data-testid="today-due-count">{left} of {due.length} left</span>
+          <a href="#/settings/reminders">Reminders</a>
+        </div>
+        <ul class="due">
+          {#each due as i (i.id)}
+            {@const name = reminderName(i.reminder, nameIndex, dictionary)}
+            <li class:done={i.state !== 'due'} data-testid="today-due-item" data-state={i.state}>
+              <Icon name={i.state === 'due' ? 'clock' : 'check'} />
+              <span class="body">{name}<span class="muted small">{dueText(i)}</span></span>
+              {#if i.state === 'due'}
+                <button onclick={() => navigate(logHref(i.reminder))} aria-label="Log {name}" data-testid="today-due-log">Log</button>
+                <button class="ghost" onclick={() => skip(i, i.day)} aria-label="Skip {name} for today" data-testid="today-due-skip">Skip</button>
+              {:else if i.state === 'skipped'}
+                <button class="ghost" onclick={() => skip(i, undefined)} aria-label="Undo skipping {name}" data-testid="today-due-undo">Undo</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
 
     {#if events.length === 0}
@@ -275,6 +330,8 @@
   </div>
 {/if}
 
+<svelte:document onvisibilitychange={onVisible} />
+
 {#if showInstallSheet}
   <InstallSheet onclose={dismissInstall} />
 {/if}
@@ -296,6 +353,41 @@
 
   section {
     margin-top: var(--space-5);
+  }
+
+  .heading {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .heading a {
+    margin-left: auto;
+  }
+
+  .due {
+    list-style: none;
+    margin: 0;
+    padding: 0 var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+
+  .due li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 56px;
+    padding: var(--space-2) 0;
+  }
+
+  .due li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .due .done {
+    color: var(--muted);
   }
 
   .small {

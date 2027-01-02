@@ -4,10 +4,12 @@
   import { allEvents, type StoredEvent } from '../lib/events'
   import {
     allPriorities,
+    allReminders,
     allTargets,
     loadHiddenIds,
     setPriority,
     type ConceptPriority,
+    type Reminder,
     type Target,
   } from '../lib/curation'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
@@ -19,6 +21,7 @@
   import { formatTime } from '../lib/time'
   import { conceptKey } from '../lib/summary'
   import { pinsOf } from '../lib/today'
+  import { logKindOf, scheduleText } from '../lib/reminders'
   import { Icon } from '@svastha/ui/svelte'
   import {
     MEASURE_RANGES,
@@ -43,6 +46,7 @@
   } from '../lib/targets'
   import EventDetail from '../components/EventDetail.svelte'
   import MeasureChart from '../components/MeasureChart.svelte'
+  import ReminderSheet from '../components/ReminderSheet.svelte'
   import TargetSheet from '../components/TargetSheet.svelte'
 
   let { key }: { key: string } = $props()
@@ -52,7 +56,9 @@
   let dictionary = $state.raw<Map<string, string>>(new Map())
   let targets = $state.raw<Map<string, Target>>(new Map())
   let priorities = $state.raw<Map<string, ConceptPriority>>(new Map())
+  let reminders = $state.raw<Map<string, Reminder>>(new Map())
   let settingTarget = $state(false)
+  let reminding = $state(false)
   /** Which readings the page shows; null for all of them. */
   let context = $state<VitalContext | null>(null)
   let loaded = $state(false)
@@ -62,11 +68,12 @@
   let openId = $state<string | null>(null)
 
   onMount(async () => {
-    ;[events, hiddenIds, targets, priorities] = await Promise.all([
+    ;[events, hiddenIds, targets, priorities, reminders] = await Promise.all([
       allEvents(),
       loadHiddenIds(),
       allTargets(),
       allPriorities(),
+      allReminders(),
     ])
     loaded = true
   })
@@ -130,6 +137,17 @@
 
   const newest = $derived(buildMeasure(key, events, hiddenIds).series[0]?.readings[0]?.event)
 
+  /** What a reminder set from here asks for: the readings on screen. */
+  const about = $derived({ log: (newest && logKindOf(newest)) ?? 'vitals', measure: context ? `${key}#${context}` : key })
+  const reminded = $derived(
+    [...reminders.values()].filter((r) => !r.paused && (r.measure === key || contexts.some((c) => r.measure === `${key}#${c.key}`))),
+  )
+
+  async function reminderSaved(): Promise<void> {
+    reminders = await allReminders()
+    reminding = false
+  }
+
   function openInTimeline(r: Reading): void {
     focusedEventId.set(r.id)
     navigate('#/timeline')
@@ -168,10 +186,21 @@
       {@render flag(latest)}
       <span class="muted">{when(latest)}</span>
     </p>
+    <div class="acts">
     <button type="button" class="watch" aria-pressed={pins.length > 0} onclick={toggleWatch} data-testid="measure-watch">
       <Icon name="pin" />
       {pins.length > 0 ? 'Watching on Today' : 'Watch on Today'}
     </button>
+    <button type="button" class="watch" onclick={() => (reminding = true)} data-testid="measure-remind">
+      <Icon name="clock" />
+      Remind me
+    </button>
+    </div>
+    {#if reminded.length > 0}
+      <p class="muted" data-testid="measure-reminders">
+        Reminders: {reminded.map(scheduleText).join('; ')}. <a href="#/settings/reminders">Change</a>
+      </p>
+    {/if}
 
     {#if contexts.length > 0}
       <div class="segments" role="radiogroup" aria-label="Which readings">
@@ -313,6 +342,14 @@
       onclose={() => (settingTarget = false)}
       onsaved={targetSaved}
     />
+  {:else if reminding}
+    <ReminderSheet
+      {about}
+      nameIndex={buildCodeNameIndex(events)}
+      {dictionary}
+      onclose={() => (reminding = false)}
+      onsaved={reminderSaved}
+    />
   {/if}
 {/if}
 
@@ -346,11 +383,17 @@
     line-height: 1.1;
   }
 
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+  }
+
   .watch {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    margin-bottom: var(--space-4);
   }
 
   .watch[aria-pressed='true'] {

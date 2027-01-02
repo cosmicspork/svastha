@@ -26,6 +26,24 @@
      it fell through to the platform colour-emoji font and rendered green among
      seven monochrome siblings. ⚿ and ⇄ were a tofu risk on the same grounds. -->
 <div class="hub" data-testid="settings-hub">
+  <button class="hub-row" onclick={() => navigate('#/settings/reminders')} data-testid="settings-row-reminders">
+    <svg class="hub-glyph" viewBox="0 0 24 24" width="22" height="22" fill="none"
+      stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+      stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+    <span class="hub-text">
+      <span class="hub-title">Reminders</span>
+      <span class="hub-sub muted">What to log, and when</span>
+    </span>
+    <svg class="hub-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none"
+      stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+      stroke-linejoin="round" aria-hidden="true">
+      <path d="M9 5l7 7-7 7" />
+    </svg>
+  </button>
+
   <button
     class="hub-row"
     onclick={() => navigate('#/settings/appearance')}

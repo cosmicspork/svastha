@@ -17,16 +17,20 @@
     type VitalUnit,
   } from '../../lib/codes'
   import { bpDrafts, recodeVitalTemplate, vitalDraft, type Draft, type DraftTemplate } from '../../lib/drafts'
+  import { askedMeasure, vitalOf } from '../../lib/reminders'
   import VitalContextPicker from './VitalContextPicker.svelte'
   import LogShell from './LogShell.svelte'
 
-  let selectedKey = $state('bp')
+  // Opened from a reminder, it starts on what was asked for.
+  const asked = vitalOf(askedMeasure() ?? '')
+
+  let selectedKey = $state(asked?.key ?? 'bp')
   const selected = $derived(VITALS.find((v) => v.key === selectedKey) ?? VITALS[0])
 
   let systolic = $state('')
   let diastolic = $state('')
   let single = $state('')
-  let context = $state<VitalContext | null>(null)
+  let context = $state<VitalContext | null>(asked?.context ?? null)
 
   // Chosen unit code per multi-unit vital, persisted so weight stays in lb (or
   // glucose in mg/dL) across sessions.

@@ -837,6 +837,100 @@ export async function allTargets(): Promise<Map<string, Target>> {
   return targetMapFrom(await allCurationByPrefix('target:'))
 }
 
+// --- reminders ---
+
+// `reminder:` is something the owner wants to be reminded to log, and when. Its
+// suffix is random, because one measure can have several. What is due is worked
+// out from the schedule and the record (see reminders.ts) and never stored.
+
+export const REPEATS = ['daily', 'weekdays', 'interval', 'weekly', 'monthly'] as const
+export type Repeat = (typeof REPEATS)[number]
+
+export interface Reminder {
+  /** A log kind (log-kinds.ts). */
+  log: string
+  /** The one measure asked for: a `measureKey`, with `#context` for a reading
+   * taken in one. Absent when any entry of the kind will do. */
+  measure?: string
+  repeat: Repeat
+  /** ISO weekdays, 1 for Monday to 7 for Sunday; only with `weekdays`. */
+  days?: number[]
+  /** Days between occurrences; only with `interval`. */
+  every?: number
+  /** The first day, `YYYY-MM-DD`. Weekly and monthly repeat on its day. */
+  start: string
+  /** `HH:MM`, by the clock of whichever device is showing it. */
+  at: string
+  paused?: true
+  /** The last occurrence the owner skipped, as its day. */
+  skipped?: string
+}
+
+const isDay = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false
+  const ms = Date.parse(`${v}T00:00:00Z`)
+  return !Number.isNaN(ms) && new Date(ms).toISOString().startsWith(v)
+}
+const isCount = (v: unknown, max: number): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max
+
+/** The longest gap between two occurrences: how far back "due" ever looks. */
+export const MAX_INTERVAL = 365
+
+/**
+ * Shape-check on read. All or nothing, like a target: half a schedule is a
+ * different schedule. An unknown sibling field is ignored. `undefined` also for
+ * the empty object, which is how a deleted reminder is stored.
+ */
+export function normalizeReminder(value: unknown): Reminder | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { log, measure, repeat, days, every, start, at, paused, skipped } = value as Record<string, unknown>
+  if (typeof log !== 'string' || log === '') return undefined
+  if (measure !== undefined && (typeof measure !== 'string' || measure === '')) return undefined
+  if (!REPEATS.includes(repeat as Repeat)) return undefined
+  if (!isDay(start) || typeof at !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) return undefined
+  if (paused !== undefined && typeof paused !== 'boolean') return undefined
+  if (skipped !== undefined && !isDay(skipped)) return undefined
+  const reminder: Reminder = { log, repeat: repeat as Repeat, start, at }
+  if (repeat === 'weekdays') {
+    if (!Array.isArray(days) || days.length === 0 || !days.every((d) => isCount(d, 7))) return undefined
+    reminder.days = [...new Set(days as number[])].sort((a, b) => a - b)
+  }
+  if (repeat === 'interval') {
+    if (!isCount(every, MAX_INTERVAL)) return undefined
+    reminder.every = every
+  }
+  if (measure !== undefined) reminder.measure = measure
+  if (paused) reminder.paused = true
+  if (skipped !== undefined) reminder.skipped = skipped
+  return reminder
+}
+
+/** `null` deletes it (the sync model has none, so an empty value stands for it). */
+export async function setReminder(id: string, reminder: Reminder | null): Promise<void> {
+  await setCuration(`reminder:${id}`, (reminder && normalizeReminder(reminder)) ?? {})
+}
+
+/** Id -> reminder, deleted and malformed ones dropped. Two records for one key
+ * resolve by {@link lwwMerge}, like {@link priorityMapFrom}. */
+export function reminderMapFrom(records: CurationRecord[]): Map<string, Reminder> {
+  const winners = new Map<string, CurationRecord>()
+  for (const r of records) {
+    if (!r.key.startsWith('reminder:')) continue
+    const id = r.key.slice('reminder:'.length)
+    winners.set(id, lwwMerge(winners.get(id), r))
+  }
+  const map = new Map<string, Reminder>()
+  for (const [id, record] of winners) {
+    const reminder = normalizeReminder(record.value)
+    if (reminder) map.set(id, reminder)
+  }
+  return map
+}
+
+export async function allReminders(): Promise<Map<string, Reminder>> {
+  return reminderMapFrom(await allCurationByPrefix('reminder:'))
+}
+
 // --- favorites migration ---
 
 const FAVORITES_MIGRATED_PREF = 'favorites-migrated-to-curation'

@@ -8,6 +8,7 @@
   import { enqueue, drain } from '../../lib/sync'
   import { storeAttachment, type PendingAttachment } from '../../lib/attachments'
   import { paperRecordDrafts } from '../../lib/drafts'
+  import { askedMeasure } from '../../lib/reminders'
   import {
     COMMON_TESTS,
     reportDate,
@@ -51,7 +52,13 @@
     hasDictionary = enabled
     tests = resultTests({ events, priorities, names, dictionary })
   }
-  onMount(() => void load())
+  onMount(async () => {
+    await load()
+    // Opened from a reminder, it starts on the test that was asked for.
+    const asked = askedMeasure()
+    const found = tests.find((t) => `${t.code.system}|${t.code.code}` === asked)
+    if (found && !test && !query) choose(found)
+  })
 
   const commonCodes = new Set(COMMON_TESTS.map((t) => t.code.code))
   const pinned = $derived(tests.filter((t) => t.pinned))
