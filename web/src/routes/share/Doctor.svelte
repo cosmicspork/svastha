@@ -21,6 +21,17 @@
     clearableInactiveShares,
     mergeRemoteOnlyShares,
   } from '../../lib/shareManagement'
+  import { describeCategories, shareLink } from '../../lib/doctorShare'
+  import { allLiveLinks, type EndedLiveLink, type LiveLink } from '../../lib/curation'
+  import {
+    clearLiveLink,
+    liveLinksChanged,
+    liveLinkStates,
+    liveReach,
+    RELAY_TOO_OLD,
+    revokeLiveLink,
+    type LiveLinkState,
+  } from '../../lib/liveShare'
   import DoctorShareSheet from '../../components/DoctorShareSheet.svelte'
 
   // Verbatim on every screen that mints or manages a link: revocation and
@@ -54,8 +65,20 @@
   let clearBusy = $state(false)
   let confirmingFileDelete = $state<FileShareRecord | null>(null)
 
+  // Links the owner's devices keep current, from any of them, newest first.
+  let liveLinks = $state.raw<[string, LiveLink | EndedLiveLink][]>([])
+  let liveStates = $state.raw<Record<string, LiveLinkState>>({})
+  let relayCan = $state(true)
+  let confirmingRevoke = $state<{ id: string; link: LiveLink } | null>(null)
+  let revokeBusy = $state(false)
+
   const liveTokens = $derived(relayShares ? new Set(relayShares.map((s) => s.token)) : null)
-  const merge = $derived(mergeRemoteOnlyShares(new Set(shares.map((s) => s.token)), relayShares))
+  const merge = $derived(
+    mergeRemoteOnlyShares(
+      new Set([...shares.map((s) => s.token), ...liveLinks.flatMap(([, l]) => (l.ended ? [] : l.token))]),
+      relayShares,
+    ),
+  )
   const clearable = $derived(clearableInactiveShares(shares, liveTokens))
   const inactiveCount = $derived(shares.filter((s) => statusLabel(s) !== 'active').length)
 
@@ -76,7 +99,65 @@
 
   async function refreshShares() {
     ;[shares, fileShares] = await Promise.all([listDoctorShares(), listFileShares()])
-    await refreshRelayShares()
+    await Promise.all([refreshRelayShares(), loadLive()])
+  }
+
+  async function loadLive() {
+    liveStates = await liveLinkStates()
+    liveLinks = [...(await allLiveLinks())].sort(([, a], [, b]) => b.created.localeCompare(a.created))
+  }
+
+  // A pull can bring a link from another device, or end one shown here.
+  $effect(() => {
+    void $liveLinksChanged
+    void Promise.all([loadLive(), refreshRelayShares()])
+  })
+
+  const day = (iso: string): string =>
+    new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  const moment = (secs: number): string =>
+    new Date(secs * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+  /** When the link last took an update: by the relay, else as last seen here. */
+  function updatedText(id: string, link: LiveLink): string {
+    const at = relayShares?.find((s) => s.token === link.token)?.created_at ?? liveStates[id]?.uploadedAt
+    return at === undefined ? '' : `Updated ${moment(at)}. `
+  }
+
+  /** Why the doctor may be seeing something old, or ''. */
+  function troubleText(id: string, link: LiveLink): string {
+    const here = liveTokens?.has(link.token) ?? link.relay === relayOrigin
+    if (!here && link.relay !== relayOrigin)
+      return `This device is not connected to ${link.relay}, which holds this link, so it cannot update it.`
+    if (!relayCan) return RELAY_TOO_OLD
+    if (liveStates[id]?.problem === 'too-large')
+      return 'The latest update is too large for one link, so the doctor still sees the version from then. Hide some documents or photos, or make a new link that covers less.'
+    return ''
+  }
+
+  async function revokeLive() {
+    if (!confirmingRevoke || !session.identity) return
+    const { id, link } = confirmingRevoke
+    revokeBusy = true
+    error = ''
+    try {
+      // The relay that holds it, which may not be the one connected now.
+      const holder = relay && liveTokens?.has(link.token) ? relay : new RelayClient(link.relay, session.identity)
+      await revokeLiveLink(holder, session.identity, id)
+    } catch {
+      error = 'Could not reach the relay, so the link still opens. Try again when you are connected.'
+    } finally {
+      revokeBusy = false
+      confirmingRevoke = null
+    }
+    if (qrFor === id) qrFor = null
+    await refreshShares()
+  }
+
+  async function clearLive(id: string) {
+    if (!session.identity) return
+    await clearLiveLink(session.identity, id)
+    await loadLive()
   }
 
   function statusLabel(record: DoctorShareRecord) {
@@ -148,13 +229,14 @@
     }
     await refreshShares()
     loaded = true
+    relayCan = (await relay?.endsForGood().catch(() => true)) ?? true
   })
 </script>
 
 <h1>Doctor links</h1>
 <p class="lede muted">
-  One-time summaries you hand a clinician — a relay link that expires, or a file you hand over
-  yourself.
+  Summaries you hand a clinician: a link that is fixed when you make it, a link your devices keep
+  current, or a file you hand over yourself.
 </p>
 
 <button class="primary" onclick={() => (showCreate = true)} data-testid="new-doctor-link">
@@ -175,7 +257,7 @@
   <p class="error" data-testid="doctor-error">{error}</p>
 {/if}
 
-{#if loaded && shares.length === 0 && fileShares.length === 0}
+{#if loaded && shares.length === 0 && fileShares.length === 0 && liveLinks.length === 0}
   <div class="empty" data-testid="doctor-empty">
     <p>No doctor shares yet.</p>
     <p class="muted">
@@ -184,6 +266,47 @@
       end.
     </p>
   </div>
+{/if}
+
+{#if liveLinks.length > 0}
+  <ul class="share-list" data-testid="live-link-list">
+    {#each liveLinks as [id, link] (id)}
+      <li data-testid="live-link">
+        <div class="share-head">
+          <span class="scope"><b>{link.label || 'Doctor link'}</b></span>
+          <span class="status status-{link.ended ?? 'active'}" data-testid="live-link-status">{link.ended ?? 'live'}</span>
+        </div>
+        <p class="hint muted">{describeCategories(link.categories)}; {liveReach(link.months)}{link.past_meds ? '; with stopped medications' : ''}</p>
+        {#if link.ended}
+          <p class="hint muted">Created {day(link.created)}</p>
+          <div class="row">
+            <button class="ghost" onclick={() => clearLive(id)} data-testid="live-link-clear">Clear</button>
+          </div>
+        {:else}
+          {@const url = shareLink(link, appOrigin)}
+          {@const trouble = troubleText(id, link)}
+          <p class="hint muted" data-testid="live-link-updated">{updatedText(id, link)}Ends {day(link.ends)}.</p>
+          {#if trouble}<p class="trouble" data-testid="live-link-trouble">{trouble}</p>{/if}
+          <div class="row">
+            <button class="ghost" onclick={() => copy(id, url)} data-testid="live-link-copy">
+              {copied === id ? 'Copied' : 'Copy link'}
+            </button>
+            <button class="ghost" onclick={() => (qrFor = qrFor === id ? null : id)} data-testid="live-link-qr">
+              {qrFor === id ? 'Hide QR' : 'Show QR'}
+            </button>
+            <button class="danger-outline" onclick={() => (confirmingRevoke = { id, link })} data-testid="live-link-revoke">
+              Revoke
+            </button>
+          </div>
+          {#if qrFor === id}
+            <!-- App-generated link, never user input — safe to inject. -->
+            <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+            <div class="qr small">{@html renderSVG(url, { border: 2 })}</div>
+          {/if}
+        {/if}
+      </li>
+    {/each}
+  </ul>
 {/if}
 
 {#if shares.length > 0}
@@ -346,6 +469,23 @@
   />
 {/if}
 
+{#if confirmingRevoke}
+  <div class="scrim" data-testid="live-revoke-confirm">
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="live-revoke-title">
+      <h2 id="live-revoke-title">Revoke the live link?</h2>
+      <p>
+        {confirmingRevoke.link.label ? `The link for ${confirmingRevoke.link.label}` : 'The link'} stops opening, and your
+        devices stop updating it. It cannot be turned back on.
+      </p>
+      <p class="muted">It can't take back what was already seen, saved, or printed.</p>
+      <div class="dialog-actions">
+        <button onclick={() => (confirmingRevoke = null)} disabled={revokeBusy} data-testid="live-revoke-cancel">Keep it</button>
+        <button class="danger-outline" onclick={revokeLive} disabled={revokeBusy} data-testid="live-revoke-yes">Revoke link</button>
+      </div>
+    </div>
+  </div>
+{/if}
+
 {#if confirmingFileDelete}
   <div class="scrim" data-testid="file-delete-confirm">
     <div class="dialog">
@@ -416,6 +556,12 @@
     font-size: var(--text-xs);
     text-transform: uppercase;
     letter-spacing: 0.04em;
+  }
+
+  .trouble {
+    font-size: var(--text-sm);
+    color: var(--flare-ink);
+    margin: var(--space-2) 0 0;
   }
 
   .status-active {

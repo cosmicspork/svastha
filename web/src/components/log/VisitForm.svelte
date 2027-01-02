@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { VITALS, type VitalDef } from '../../lib/codes'
   import {
     encounterDraft,
@@ -19,7 +20,16 @@
     type DraftTemplate,
   } from '../../lib/drafts'
   import VitalContextPicker from './VitalContextPicker.svelte'
+  import { loadDictionaryIndex } from '../../lib/dictionary'
+  import CodedNameField from './CodedNameField.svelte'
   import LogShell from './LogShell.svelte'
+
+  // Empty until it loads, and for good when it was never downloaded; the
+  // coded fields are plain text fields either way.
+  let dictionary = $state.raw<Map<string, string>>(new Map())
+  onMount(async () => {
+    dictionary = await loadDictionaryIndex()
+  })
 
   const DOSE_UNITS = ['mg', 'mcg', 'g', 'mL', 'IU']
 
@@ -420,15 +430,15 @@
     {#if conditionsOpen}
       {#each conditionRows as row, i (i)}
         <div class="row" data-testid="visit-condition-row">
-          <label class="field">
-            Diagnosis
-            <input
-              bind:value={row.name}
-              autocomplete="off"
-              placeholder="sinus infection"
-              data-testid="visit-condition-{i}-name"
-            />
-          </label>
+          <CodedNameField
+            kind="condition"
+            label="Diagnosis"
+            placeholder="sinus infection"
+            bind:name={row.name}
+            bind:code={row.code}
+            {dictionary}
+            testid="visit-condition-{i}"
+          />
 
           {#if conditionRows.length > 1}
             <button
@@ -522,15 +532,15 @@
     {#if immunizationsOpen}
       {#each immunizationRows as row, i (i)}
         <div class="row" data-testid="visit-immunization-row">
-          <label class="field">
-            Immunization
-            <input
-              bind:value={row.name}
-              autocomplete="off"
-              placeholder="flu shot"
-              data-testid="visit-immunization-{i}-name"
-            />
-          </label>
+          <CodedNameField
+            kind="immunization"
+            label="Immunization"
+            placeholder="flu shot"
+            bind:name={row.name}
+            bind:code={row.code}
+            {dictionary}
+            testid="visit-immunization-{i}"
+          />
 
           {#if immunizationRows.length > 1}
             <button

@@ -5,6 +5,7 @@ import {
   prettyTextForDoc,
   getProvenance,
   provenanceBytes,
+  friendlyDocName,
   friendlySource,
   MAX_RENDERED_TEXT_BYTES,
 } from '../provenance'
@@ -113,7 +114,44 @@ describe('friendlySource', () => {
     expect(friendlySource(undefined)).toBe('Unknown source')
   })
 
-  it('shows an unrecognised source verbatim', () => {
-    expect(friendlySource('node:abc')).toBe('node:abc')
+  it('never shows an unrecognised token', () => {
+    for (const token of ['node:abc', 'toString', 'ev-9f2c', 'IMPORT:x.xml']) {
+      expect(friendlySource(token)).toBe('From another source')
+    }
+  })
+
+  it('calls a file a hospital system named a hospital export', () => {
+    for (const name of [
+      'IHE_XDM/SUBSET01/DOC0001.XML',
+      'My export/IHE_XDM/JOSH1/DOC0012.xml',
+      'DOC0001.XML',
+      '550e8400-e29b-41d4-a716-446655440000.json',
+      `${'a1'.repeat(32)}.xml`,
+      '20260104113000.xml',
+    ]) {
+      expect(friendlySource(`import:${name}`)).toBe('Imported from a hospital export')
+    }
+  })
+
+  it('keeps a name a person gave, even one that resembles a generated one', () => {
+    expect(friendlySource('import:Doctor visits.xml')).toBe('Imported from Doctor visits')
+    expect(friendlySource('import:records/Mercy 2026.xml')).toBe('Imported from Mercy 2026')
+    expect(friendlySource('import:facade.xml')).toBe('Imported from facade')
+  })
+})
+
+describe('friendlyDocName', () => {
+  it('numbers the documents of a hospital export so they stay distinct', () => {
+    expect(friendlyDocName('IHE_XDM/SUBSET01/DOC0001.XML')).toBe('Hospital export, document 1')
+    expect(friendlyDocName('IHE_XDM/SUBSET01/DOC0012.XML')).toBe('Hospital export, document 12')
+  })
+
+  it('drops a generated name that carries no number worth showing', () => {
+    expect(friendlyDocName('550e8400-e29b-41d4-a716-446655440000.json')).toBe('Hospital export')
+  })
+
+  it("keeps the person's own file name, without its folders", () => {
+    expect(friendlyDocName('Mercy Health.xml')).toBe('Mercy Health.xml')
+    expect(friendlyDocName('records/Mercy Health.xml')).toBe('Mercy Health.xml')
   })
 })
