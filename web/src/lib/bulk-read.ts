@@ -6,6 +6,7 @@ import { loadConfig } from './inference'
 import { exhaustedReads } from './read-attempts'
 import { proposalIdFor, readAndPropose, UnreadableAnswerError, type ReadResult } from './read-page'
 import { buildTimeline } from './timeline'
+import { isTranscript } from './transcripts'
 
 /** One attachment the owner can still ask this device to read. */
 export interface BulkPage {
@@ -45,6 +46,8 @@ function proposalSources(events: StoredEvent[], records: ProposalRecord[]): Set<
     }
   }
   for (const { event } of events) {
+    // Its entries were drafted when the transcript was saved.
+    if (isTranscript(event)) sources.add(event.provenance.source_doc!)
     const proposed = (event as EventWithProposal).proposed
     if (proposed?.source_blob) sources.add(proposed.source_blob)
     if (event.provenance.source === 'ocr' && event.provenance.source_doc) {

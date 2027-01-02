@@ -16,7 +16,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;
 use std::thread;
 
-use svastha_devtool::accuracy::reader::{Endpoint, Transcript};
+use svastha_devtool::accuracy::reader::{vision_transcript, Endpoint, Transcript};
 use svastha_devtool::accuracy::score::{score, Expected, Truth};
 
 /// A one-shot chat-completions server. Returns its base URL and a channel
@@ -113,6 +113,7 @@ fn truth() -> Truth {
         page: "cmp-panel.png".into(),
         note: String::new(),
         hazard: String::new(),
+        lines: vec![],
         expected: vec![
             Expected {
                 analyte: "Sodium".into(),
@@ -218,4 +219,33 @@ fn an_unreachable_endpoint_is_an_error_not_a_zero_score() {
         result.is_err(),
         "a refused connection must not read as an answer"
     );
+}
+
+/// The handwriting path: the shipping prompts and the image go out together, and
+/// what comes back is rendered for coding with the unread line withheld.
+#[test]
+fn a_page_image_is_transcribed_under_the_shipping_prompts() {
+    let (url, requests) =
+        mock_endpoint("[1] Tab Metformin 500 mg\n[2] Tab [illegible: Amlodipine?] 5 mg");
+    let endpoint = Endpoint {
+        vision_model: Some("mock-vision".into()),
+        ..endpoint(url)
+    };
+    let transcript = vision_transcript(&endpoint, &[1, 2, 3], "image/jpeg").expect("round-trip");
+
+    let sent = requests.recv().expect("the endpoint saw a request");
+    assert!(sent.contains("\"model\":\"mock-vision\""), "sent: {sent}");
+    assert!(sent.contains("data:image/jpeg;base64,AQID"), "sent: {sent}");
+    assert!(
+        sent.contains("Write [illegible] in place of"),
+        "sent: {sent}"
+    );
+
+    assert_eq!(
+        transcript.lines,
+        ["Tab Metformin 500 mg", "Tab [can't read] 5 mg"]
+    );
+    assert!(transcript.prompt.contains("[1] Tab Metformin 500 mg"));
+    assert!(!transcript.prompt.contains("5 mg\n"));
+    assert!(!transcript.prompt.contains("[2]"));
 }

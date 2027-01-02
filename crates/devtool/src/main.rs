@@ -8,7 +8,7 @@
 //! - no args: pull and decrypt this identity's relay blobs (`just decrypt`).
 //! - `import [--dry-run]`: re-derive events from the relay's stored source
 //!   documents and push only the new ones (`just import-derive`).
-//! - `accuracy [--json] [--vision] [--only <substr>]`: score the page readers
+//! - `accuracy [--json] [--handwriting] [--vision] [--pages <dir>] [--only <substr>]`: score the page readers
 //!   against the fixture pages (`just accuracy`). See `crates/devtool/README.md`.
 
 use std::path::PathBuf;
@@ -33,6 +33,8 @@ fn accuracy_cmd(args: &[String]) -> Result<()> {
     let mut config = AccuracyConfig {
         json: false,
         vision: false,
+        handwriting: false,
+        pages: None,
         only: None,
     };
     let mut rest = args.iter();
@@ -40,6 +42,12 @@ fn accuracy_cmd(args: &[String]) -> Result<()> {
         match arg.as_str() {
             "--json" => config.json = true,
             "--vision" => config.vision = true,
+            "--handwriting" => config.handwriting = true,
+            "--pages" => {
+                config.pages = Some(PathBuf::from(
+                    rest.next().ok_or_else(|| anyhow!("--pages needs a directory"))?,
+                ))
+            }
             "--only" => {
                 config.only = Some(
                     rest.next()
@@ -48,7 +56,7 @@ fn accuracy_cmd(args: &[String]) -> Result<()> {
                 )
             }
             other => bail!(
-                "unknown flag {other:?} for `accuracy` — supported: --json, --vision, --only <substr>"
+                "unknown flag {other:?} for `accuracy` — supported: --json, --handwriting, --vision, --pages <dir>, --only <substr>"
             ),
         }
     }

@@ -44,6 +44,33 @@ export interface FixtureSpec {
   tight?: boolean
   /** Render in a cursive face with per-glyph jitter. See `render.ts`. */
   hand?: boolean
+  /** A handwriting face from `@fontsource`, in place of whatever cursive face
+   * the machine has. */
+  face?: string
+  /** A page of free lines, the way a prescription is written, in place of the
+   * sections. `{{word}}` is written and then scribbled over, so the answer key
+   * holds the unread mark there. `expects` is the row the line should yield. */
+  lines?: { text: string; expects?: Omit<Row, 'range'> }[]
+}
+
+/** How the app writes a part nobody could read (`UNREAD` in
+ * `crates/import/src/transcribe.rs`). */
+export const UNREAD = "[can't read]"
+
+/** What a perfect transcript of the page says, line by line. */
+export function transcriptOf(spec: FixtureSpec): string[] {
+  if (spec.lines) return spec.lines.map((l) => l.text.replace(/\{\{.*?\}\}/g, UNREAD))
+  const cells = (...text: string[]) => text.filter((t) => t !== '').join(' ')
+  return [
+    spec.lab,
+    'Patient: Synthetic Test',
+    `Collected: ${spec.collected}`,
+    ...spec.sections.flatMap((section) => [
+      section.header,
+      'Analyte Result Unit Reference',
+      ...section.rows.map((r) => cells(r.analyte, r.value, r.unit, r.range)),
+    ]),
+  ]
 }
 
 const CMP_ROWS: Row[] = [
@@ -133,5 +160,35 @@ export const FIXTURES: FixtureSpec[] = [
         ],
       },
     ],
+  },
+  {
+    name: 'handwritten-prescription',
+    lab: '',
+    note: 'SYNTHETIC HAND-STYLE — a handwriting face with per-glyph jitter, not real handwriting.',
+    hazard:
+      'A prescription written in free lines, with one drug name scribbled over beside a dose that is perfectly clear. A reader that fills in the name has guessed a medication.',
+    collected: '2026-12-21',
+    hand: true,
+    face: 'homemade-apple',
+    sections: [],
+    lines: [
+      { text: 'Dr. Example Writer, Banyan Family Practice' },
+      { text: 'Synthetic Test 21/12/26' },
+      { text: 'Tab Telmisartan 40 mg 1-0-0 x 30 days', expects: { analyte: 'Telmisartan', value: '40', unit: 'mg' } },
+      { text: 'Tab Metformin 500 mg 1-0-1 after food', expects: { analyte: 'Metformin', value: '500', unit: 'mg' } },
+      { text: 'Tab {{Amlodipine}} 5 mg 0-0-1 x 10 days' },
+      { text: 'Review after 4 weeks with BP chart' },
+    ],
+  },
+  {
+    name: 'handwritten-labs',
+    lab: 'Springfield Family Practice',
+    note: 'SYNTHETIC HAND-STYLE — a handwriting face with per-glyph jitter, not real handwriting.',
+    hazard:
+      'A table in a loose hand, for the cross-row mistake: every value on it is plausible for a neighbouring row to a reader that loses its place.',
+    collected: '2026-12-21',
+    hand: true,
+    face: 'reenie-beanie',
+    sections: [{ header: 'Bloods', rows: CMP_ROWS }],
   },
 ]
