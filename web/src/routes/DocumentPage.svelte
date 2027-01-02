@@ -3,7 +3,7 @@
   import { attachmentBytes } from '../lib/attachments'
   import { loadDocuments, type DocumentsOnRecord } from '../lib/document-store'
   import { DOCUMENT_TYPE_LABELS, documentDate, documentTitle, pagesText } from '../lib/documents'
-  import { shownName } from '../lib/providers'
+  import { providerHref, shownName } from '../lib/providers'
   import { navigate } from '../lib/router.svelte'
   import { focusedEventId } from '../lib/spine-focus'
   import { dayKey, formatTime } from '../lib/time'
@@ -68,7 +68,9 @@
     {#each facts as [term, value] (term)}
       <div>
         <dt>{term}</dt>
-        <dd class:muted={value === 'Not set'}>{value}</dd>
+        <dd class:muted={value === 'Not set'}>
+          {#if term === 'Provider' && value !== 'Not set'}<a href={providerHref(value)}>{value}</a>{:else}{value}{/if}
+        </dd>
       </div>
     {/each}
   </dl>

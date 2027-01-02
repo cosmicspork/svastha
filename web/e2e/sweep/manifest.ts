@@ -762,18 +762,64 @@ export const STATES: SweepState[] = [
     route: '/documents',
     title: 'Documents',
     arrange: storeDocuments,
+    act: (page) => shown(page, 'provider-group'),
+  },
+  {
+    id: 'documents-find-none',
+    area: 'documents',
+    route: '/documents',
+    title: 'Documents: no provider by that name',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'providers-find').fill('nobody')
+      await shown(page, 'providers-none')
+    },
+  },
+  {
+    id: 'documents-all',
+    area: 'documents',
+    route: '/documents/all',
+    title: 'Every document',
+    arrange: storeDocuments,
     act: (page) => shown(page, 'documents-list'),
+  },
+  {
+    id: 'documents-provider',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents from one doctor',
+    arrange: storeDocuments,
+    act: (page) => shown(page, 'provider-visits'),
+  },
+  {
+    id: 'documents-provider-filtered',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents from one doctor, none match',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'filter-type-prescription').click()
+      await byId(page, 'filter-date').selectOption({ label: 'Last 3 months' })
+      await shown(page, 'documents-no-match')
+    },
+  },
+  {
+    id: 'documents-provider-missing',
+    area: 'documents',
+    route: '/documents/from/Nobody',
+    title: 'Documents from a provider nothing names',
+    act: (page) => shown(page, 'provider-missing'),
   },
   {
     id: 'documents-rename',
     area: 'documents',
-    route: '/documents',
+    route: '/documents/from/Dr.%20Rivera',
     title: 'Documents: rename a provider',
     note: 'To a name already used, so the sheet warns that the two become one.',
     full: false,
     arrange: storeDocuments,
     act: async (page) => {
-      await page.getByTestId('provider-row').filter({ hasText: 'Dr. Rivera' }).click()
+      await byId(page, 'provider-rename').click()
       await byId(page, 'provider-name').fill('Clearline Labs')
       await shown(page, 'provider-merge')
     },

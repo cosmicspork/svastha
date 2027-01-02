@@ -3,25 +3,18 @@
   import { Icon } from '@svastha/ui/svelte'
   import { loadDocuments, type DocumentsOnRecord } from '../lib/document-store'
   import { navigate } from '../lib/router.svelte'
-  import { PROVIDER_KIND_LABELS, type ProviderInUse } from '../lib/providers'
-  import DocumentRow from '../components/DocumentRow.svelte'
-  import ProviderSheet from '../components/ProviderSheet.svelte'
+  import { groupProviders, providerHref } from '../lib/providers'
 
   let record = $state.raw<DocumentsOnRecord | null>(null)
-  let renaming = $state.raw<ProviderInUse | null>(null)
+  let query = $state('')
 
   const undescribed = $derived(record?.documents.filter((d) => !d.description).length ?? 0)
+  const groups = $derived(record ? groupProviders(record.providers, query) : [])
   const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`
 
-  async function load(): Promise<void> {
+  onMount(async () => {
     record = await loadDocuments()
-  }
-  onMount(load)
-
-  async function renamed(): Promise<void> {
-    await load()
-    renaming = null
-  }
+  })
 </script>
 
 <div class="head">
@@ -52,51 +45,48 @@
     <div data-testid="documents-empty">
       <p>No documents yet.</p>
       <p class="muted">
-        Photograph a prescription, a lab report or a discharge summary, and say who it is from.
+        Photograph a prescription, a lab report or a discharge summary. Say who it is from, and it is filed under that
+        doctor, hospital or lab.
       </p>
     </div>
   {:else}
-    <ul data-testid="documents-list">
-      {#each record.documents as document (document.id)}
-        <li><DocumentRow {document} names={record.names} /></li>
-      {/each}
-    </ul>
+    <a class="row all" href="#/documents/all" data-testid="documents-all">
+      <span class="body">All documents</span>
+      <span class="muted">{record.documents.length}</span>
+      <Icon name="chev" />
+    </a>
   {/if}
 
   {#if record.providers.length > 0}
-    <h2>Providers</h2>
-    <ul data-testid="providers-list">
-      {#each record.providers as p (p.name)}
-        <li>
-          <button type="button" class="provider" onclick={() => (renaming = p)} data-testid="provider-row">
-            <span class="body">
-              <span>{p.name}</span>
-              <span class="muted small">
-                {[
-                  p.kind && PROVIDER_KIND_LABELS[p.kind],
-                  p.documents && many(p.documents, 'document'),
-                  p.visits && many(p.visits, 'visit'),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+    <label class="find">
+      <span class="muted small">Find a doctor, hospital or lab</span>
+      <input type="search" bind:value={query} autocomplete="off" data-testid="providers-find" />
+    </label>
+  {/if}
+  {#each groups as group (group.title)}
+    <section data-testid="provider-group">
+      <h2>{group.title}</h2>
+      <ul>
+        {#each group.providers as p (p.name)}
+          <li>
+            <a class="row" href={providerHref(p.name)} data-testid="provider-row">
+              <span class="body">
+                <span>{p.name}</span>
+                <span class="muted small">
+                  {[p.documents && many(p.documents, 'document'), p.visits && many(p.visits, 'visit')]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
               </span>
-            </span>
-            <Icon name="edit" />
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-
-  {#if renaming}
-    <ProviderSheet
-      provider={renaming}
-      providers={record.providers}
-      names={record.names}
-      onclose={() => (renaming = null)}
-      onsaved={renamed}
-    />
-  {/if}
+              <Icon name="chev" />
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {:else}
+    {#if query.trim()}<p class="none" data-testid="providers-none">No provider has “{query.trim()}” in its name.</p>{/if}
+  {/each}
 {/if}
 
 <style>
@@ -115,7 +105,22 @@
   }
 
   h2 {
-    margin-top: var(--space-5);
+    margin: var(--space-5) 0 var(--space-1);
+    font-size: var(--text-lg);
+  }
+
+  .all {
+    margin-bottom: var(--space-3);
+    border-block: 1px solid var(--border);
+  }
+
+  .find input {
+    display: block;
+    margin-top: var(--space-1);
+  }
+
+  .none {
+    margin: var(--space-3) 0 0;
   }
 
   ul {
@@ -129,17 +134,12 @@
   }
 
   .undescribed,
-  .provider {
+  .row {
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    width: 100%;
     padding: var(--space-3) 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
     color: inherit;
-    text-align: left;
     text-decoration: none;
   }
 
