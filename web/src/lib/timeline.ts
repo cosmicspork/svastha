@@ -24,6 +24,7 @@ import { categorize, type Category } from './category'
 import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import type { EventKind } from './drafts'
 import type { StoredEvent } from './events'
+import { friendlySource } from './provenance'
 import { dayKey, formatDay } from './time'
 
 /** The first event's raw provenance/coding, carried through for the spine
@@ -356,7 +357,7 @@ function formatGroup(
       const source = first.provenance.source
       let hint: string | undefined
       if (coding && coding !== label) hint = coding
-      else if (source && source !== 'self' && source !== label) hint = source
+      else if (source && source !== 'self') hint = friendlySource(source)
 
       return { label, value, hint, flare: false }
     }
