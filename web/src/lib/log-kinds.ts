@@ -1,4 +1,4 @@
-// Single source for the loggable kinds shown in the bloom. Log.svelte's
+// Single source for the loggable kinds shown in the Log sheet. Log.svelte's
 // kind→form dispatch must cover every kind listed here.
 import type { Category } from './category'
 
@@ -6,7 +6,7 @@ export interface LogKind {
   kind: string
   label: string
   category: Category
-  /** Single-character glyph for the bloom petal. Defaults to category glyph;
+  /** Single-character glyph. Defaults to category glyph;
    * override for kinds that share a category but need distinct icons. */
   glyph?: string
 }
@@ -24,9 +24,9 @@ export const LOG_KINDS: LogKind[] = [
   { kind: 'paper', label: 'Paper record', category: 'note', glyph: '⛶' },
   { kind: 'cycle', label: 'Cycle', category: 'cycle' },
   { kind: 'visit', label: 'Visit', category: 'clinical' },
-  // Clinical like a visit, so it starts beside it in the "More" sheet.
+  // Clinical like a visit, so it starts beside it.
   { kind: 'result', label: 'Result', category: 'clinical', glyph: '◎' },
-  // Last on purpose: with no work entries logged it ties at zero and stays in
-  // the "More" sheet rather than taking a petal.
+  // Last on purpose: with no work entries logged it ties at zero and stays
+  // at the end.
   { kind: 'work', label: 'Work', category: 'work' },
 ]

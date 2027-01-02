@@ -115,32 +115,47 @@ export async function restoreViaUI(
   if (relayUrl) await page.getByTestId('restore-relay-url').fill(relayUrl)
   await page.getByTestId('restore-submit').click()
   // Unlocked-and-on-Home marker that works whether or not any records exist.
-  await expect(page.getByTestId('nav-settings')).toBeVisible()
+  await expect(mainNav(page)).toBeVisible()
   await dismissInstallSheet(page)
 }
 
-/** Open the bloom and pick a log action — the FAB must be expanded before a
- * `log-{kind}` petal is clickable. Only the six most-used actions land
- * directly on the fan; anything else folds behind the "More" petal, which
- * opens a sheet with the same `log-{kind}` testids. Fall back to that sheet
- * when the kind isn't one of the fan's petals in a fresh test profile. */
-export async function openLog(page: Page, kind: string): Promise<void> {
-  const fab = page.getByTestId('fab')
-  await fab.click()
-  // The fan re-reads its order before it opens, so which kinds are petals is
-  // only settled once it reports expanded.
-  await expect(fab).toHaveAttribute('aria-expanded', 'true')
-  const target = page.getByTestId(`log-${kind}`)
-  if ((await target.count()) === 0) {
-    await clickPetal(page.getByTestId('bloom-more'))
+/** The app's navigation: the mark and its petals on a phone, the rail from
+ * 720px. Only the one on screen has a role, so this is always a single one; and
+ * it shows only in an unlocked vault, so it doubles as that marker. */
+export function mainNav(page: Page): Locator {
+  return page.getByRole('navigation', { name: 'Main' })
+}
+
+/** Go to a destination by its name, from whatever the screen size offers. */
+export async function openDestination(page: Page, label: string): Promise<void> {
+  const nav = mainNav(page)
+  // Named by what they are, then by what is waiting there.
+  const named = new RegExp(`^${label}(,|$)`)
+  const entry = nav.getByRole('link', { name: named }).or(nav.getByRole('button', { name: named }))
+  const mark = nav.getByRole('button', { name: /^Navigate/ })
+  if (!(await mark.isVisible())) {
+    await entry.click()
+    return
   }
-  await clickPetal(target)
+  await mark.click()
+  await expect(mark).toHaveAttribute('aria-expanded', 'true')
+  if ((await entry.count()) > 0) {
+    await clickPetal(entry)
+    return
+  }
+  await clickPetal(nav.getByRole('button', { name: /^More/ }))
+  await page.getByTestId('nav-more').getByRole('link', { name: new RegExp(`^${label}`) }).click()
+}
+
+/** Open the Log sheet and pick a kind. */
+export async function openLog(page: Page, kind: string): Promise<void> {
+  await openDestination(page, 'Log')
+  await page.getByTestId(`log-${kind}`).click()
 }
 
 /** Petals fly out on a staggered, overshooting transition, and a click sent
  * while one is still moving can press on the petal and release off it, which
- * clicks nothing. Wait for the element's own transitions to finish first. A
- * More-sheet item has none, so this is a no-op there. */
+ * clicks nothing. Wait for the element's own transitions to finish first. */
 async function clickPetal(petal: Locator): Promise<void> {
   await petal.evaluate((el) =>
     Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))),

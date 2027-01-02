@@ -322,8 +322,6 @@
       color: #000;
     }
     :global(.app-header),
-    :global(.fab),
-    :global(.layer),
     :global(.tag-chip) {
       display: none !important;
     }

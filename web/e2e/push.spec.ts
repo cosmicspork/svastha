@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { onboardViaUI } from './helpers'
+import { onboardViaUI, openDestination } from './helpers'
 
 // The relay origin from playwright.config.ts. The webServer entry there starts
 // the relay with no SVASTHA_RELAY_VAPID_* env vars, so Web Push stays
@@ -50,7 +50,7 @@ test('push endpoints answer the honest feature-off state against a relay with no
 test('notifications settings shows the honest not-ready state without a built service worker', async ({ page }) => {
   await onboardViaUI(page)
 
-  await page.getByTestId('nav-settings').click()
+  await openDestination(page, 'Settings')
   await page.getByTestId('settings-row-notifications').click()
 
   await expect(page.getByTestId('push-not-ready')).toBeVisible()

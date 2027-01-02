@@ -30,7 +30,9 @@ export type Side = 'left' | 'right'
 export type NavItem = {
   key: string
   label: string
-  href: string
+  /** Where it goes. Without one it opens something in place, through the
+   * component's `onselect`, and is drawn as a button rather than a link. */
+  href?: string
   icon: IconName
   /** The screen being shown is this one. */
   current?: boolean

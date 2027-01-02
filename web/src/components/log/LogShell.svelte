@@ -245,7 +245,7 @@
 
   .action-bar {
     position: fixed;
-    left: 0;
+    left: var(--rail-inset);
     right: 0;
     bottom: 0;
     background: var(--surface);
@@ -266,7 +266,7 @@
 
   .toast {
     position: fixed;
-    left: 50%;
+    left: calc(50% + var(--rail-inset) / 2);
     transform: translateX(-50%);
     bottom: calc(84px + env(safe-area-inset-bottom));
     display: flex;

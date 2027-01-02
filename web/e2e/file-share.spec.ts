@@ -1,5 +1,5 @@
 import { test, expect, type Browser, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood } from './helpers'
+import { onboardViaUI, connectRelayViaUI, logBP, logFood, mainNav } from './helpers'
 
 // The relay-less file share, end to end: the owner exports the same scoped,
 // sealed bundle to a FILE (no relay, no link), hands it over, and a cold browser
@@ -75,7 +75,7 @@ test('passphrase file: export, then open cold with the phrase and see verified d
 
   // Cold load: nothing vault-like ever booted in the recipient's tab.
   await expect(docPage.getByTestId('generate-mnemonic')).toHaveCount(0)
-  await expect(docPage.getByTestId('nav-settings')).toHaveCount(0)
+  await expect(mainNav(docPage)).toHaveCount(0)
 
   await ownerContext.close()
   await docPage.context().close()
