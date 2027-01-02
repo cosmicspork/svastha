@@ -2,7 +2,9 @@
   import { onMount } from 'svelte'
   import { get } from '../lib/db'
   import { navigate } from '../lib/router.svelte'
-  import { getShare, sharedEventsFor, type Share } from '../lib/shared'
+  import { getShare, sharedEventsFor, standingAccess, type Share } from '../lib/shared'
+  import { manages } from '../lib/roles'
+  import { provideRecord } from '../lib/record'
   import type { StoredEvent } from '../lib/events'
   import { provideNamesOf } from '../lib/logged-by'
   import ShareScope from '../components/ShareScope.svelte'
@@ -10,7 +12,8 @@
   import ClinicianSummary from '../components/ClinicianSummary.svelte'
 
   // One record view for your own vault and for a shared person's record. `ed`
-  // set → that person's record (read-only); absent → your own (writable).
+  // set → that person's record (read-only, unless you co-manage it); absent →
+  // your own (writable).
   // `view` comes from the route (/timeline vs /summary, /person/:ed/timeline vs
   // …/summary) rather than an in-page toggle, so own and shared records look and
   // behave identically — the dashboard's Timeline/Summary buttons pick which.
@@ -18,11 +21,14 @@
 
   // svelte-ignore state_referenced_locally
   provideNamesOf(ed)
+  // svelte-ignore state_referenced_locally
+  provideRecord(ed)
 
   let hue = $state<'a' | 'b'>('a')
   let share = $state<Share | undefined>(undefined)
   let events = $state<StoredEvent[]>([])
   let loaded = $state(false)
+  const readonly = $derived(!share || !manages(standingAccess(share)))
 
   onMount(async () => {
     if (ed) {
@@ -54,9 +60,9 @@
       <p class="muted" data-testid="person-stale">No longer shared with you.</p>
     {/if}
     {#if view === 'timeline'}
-      <Spine hue={share.hue} {events} readonly />
+      <Spine hue={share.hue} {events} {readonly} />
     {:else}
-      <ClinicianSummary beside {events} readonly timelineHref={`#/person/${ed}/timeline`} />
+      <ClinicianSummary beside {events} {readonly} timelineHref={`#/person/${ed}/timeline`} />
     {/if}
     <ShareScope {share} />
   {/if}

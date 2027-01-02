@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { recordHere } from '../lib/record'
   import {
     setStatus,
     setName,
@@ -59,6 +60,7 @@
      * derived summary is stale. */
     onsaved: () => Promise<void>
   } = $props()
+  const vault = recordHere()
 
   const isMed = $derived(section === 'med')
   const hasStatus = $derived(section !== 'allergy')
@@ -111,32 +113,42 @@
     return normalizeRegimen(regimenFields)
   }
 
-  async function toggleStatus() {
-    await setStatus(row.key, row.status === 'active' ? 'inactive' : 'active')
+  /** A role can end while this is open on someone else's record. */
+  let error = $state('')
+  async function write(change: () => Promise<void>): Promise<void> {
+    error = ''
+    try {
+      await change()
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Could not save. Try again.'
+      return
+    }
     await onsaved()
     onclose()
   }
+
+  const toggleStatus = () =>
+    write(() => setStatus(row.key, row.status === 'active' ? 'inactive' : 'active', vault))
 
   /** Save the sheet: the name override, the priority (problems and allergies),
    * and (meds only) the regimen, each
    * written only when it actually changed. Both are mutable `cur-` blobs that
    * re-sync on every write, so an unchanged field must not be re-stamped. */
-  async function save() {
-    // An empty field clears the override (stored as an empty display, not a
-    // delete — see curation.ts's `setName`), falling back to the resolved name.
-    if (nameField.trim() !== name) await setName(row.key, nameField)
-    if (hasPriority && priorityField !== priority) await setPriority(row.key, priorityField)
-    if (isAllergy) {
-      const next = allergyFromFields()
-      if (allergyChanged(allergy, next)) await setAllergy(row.key, next ?? {})
-    }
-    if (isMed) {
-      const next = regimenFromFields()
-      if (regimenChanged(regimen, next)) await setRegimen(row.key, next ?? {})
-    }
-    await onsaved()
-    onclose()
-  }
+  const save = () =>
+    write(async () => {
+      // An empty field clears the override (stored as an empty display, not a
+      // delete — see curation.ts's `setName`), falling back to the resolved name.
+      if (nameField.trim() !== name) await setName(row.key, nameField, vault)
+      if (hasPriority && priorityField !== priority) await setPriority(row.key, priorityField, vault)
+      if (isAllergy) {
+        const next = allergyFromFields()
+        if (allergyChanged(allergy, next)) await setAllergy(row.key, next ?? {}, vault)
+      }
+      if (isMed) {
+        const next = regimenFromFields()
+        if (regimenChanged(regimen, next)) await setRegimen(row.key, next ?? {}, vault)
+      }
+    })
 </script>
 
 <Sheet {onclose}>
@@ -155,7 +167,7 @@
 
     {#if hasPriority}
       <div class="name-field">
-        <span class="name-label" id="priority-label">On your summary</span>
+        <span class="name-label" id="priority-label">On {vault ? 'the' : 'your'} summary</span>
         <div class="seg" role="group" aria-labelledby="priority-label" data-testid="action-priority">
           {#each PRIORITY_CHOICES as choice (choice.value)}
             <button
@@ -174,12 +186,16 @@
              them. -->
         <span class="name-hint muted" data-testid="action-priority-hint">
           {#if priorityField === 'hidden'}
-            Hidden {noun} stay on your timeline. They leave this summary{section === 'allergy'
-              ? ', your pharmacy list,'
-              : ''} and any doctor link you make. People you've granted access to your record still see
-            them.
+            {#if vault}
+              Hidden {noun} stay on the timeline of this record. They leave its summary and any doctor link made from it.
+            {:else}
+              Hidden {noun} stay on your timeline. They leave this summary{section === 'allergy'
+                ? ', your pharmacy list,'
+                : ''} and any doctor link you make. People you've granted access to your record still see
+              them.
+            {/if}
           {:else}
-            Pinned {noun} lead the list, here and on any doctor link you make.
+            Pinned {noun} lead the list, here and on any doctor link {vault ? 'made from this record' : 'you make'}.
           {/if}
         </span>
       </div>
@@ -324,6 +340,7 @@
       </div>
     {/if}
 
+    {#if error}<p class="error" data-testid="action-error">{error}</p>{/if}
     <div class="action-buttons">
       <button type="button" class="ghost" onclick={onclose} data-testid="action-cancel">Cancel</button>
       <button type="button" class="primary" onclick={save} data-testid="action-save">Save</button>

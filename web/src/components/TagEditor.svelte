@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { recordHere } from '../lib/record'
   import { tagsOf, setTags, allTags } from '../lib/curation'
 
   let {
@@ -12,6 +13,7 @@
      * curation store. */
     onChange?: (tags: string[]) => void
   } = $props()
+  const vault = recordHere()
 
   let tags = $state<string[]>([])
   let pending = $state('')
@@ -19,8 +21,8 @@
   let loaded = $state(false)
 
   onMount(async () => {
-    tags = await tagsOf(eventId)
-    suggestions = await allTags()
+    tags = await tagsOf(eventId, vault)
+    suggestions = await allTags(vault)
     loaded = true
   })
 
@@ -38,7 +40,7 @@
     // which IndexedDB's structured-clone `put` cannot serialize
     // ("[object Array] could not be cloned").
     tags = next
-    await setTags(eventId, next)
+    await setTags(eventId, next, vault)
     onChange?.(next)
   }
 

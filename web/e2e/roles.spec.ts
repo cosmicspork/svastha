@@ -60,8 +60,8 @@ test('a viewer sees the categories the owner chose, follows a change, and stops 
       await a.getByTestId(`role-cat-${c}`).click()
     }
     await expect(effect).toContainText('Read Vitals and Food')
-    // Nothing this build cannot carry out is on offer.
-    await expect(a.getByRole('radio')).toHaveCount(2)
+    // Every role, as this relay takes what a co-manager writes.
+    await expect(a.getByRole('radio')).toHaveCount(3)
   })
   await expect(a.getByTestId(`grant-${edB}`)).toContainText('Viewer')
   await expect(a.getByTestId(`grant-${edB}`)).toContainText('Vitals and Food')

@@ -13,7 +13,11 @@
   import AttachmentPicks from './AttachmentPicks.svelte'
   import BulkReadSheet from '../BulkReadSheet.svelte'
   import Sheet from '../Sheet.svelte'
+  import { getLogTarget } from '../../lib/log-target'
+  import TargetNote from './TargetNote.svelte'
   import { unreadAttachmentPages, type BulkPage } from '../../lib/bulk-read'
+
+  const target = getLogTarget()
 
   let photos = $state<PendingAttachment[]>([])
   let caption = $state('')
@@ -21,7 +25,8 @@
   let providers = $state.raw<ProviderInUse[]>([])
   let names = $state.raw<ProviderNames>(new Map())
   onMount(async () => {
-    ;({ providers, names } = await loadDocuments())
+    // Only asked on this device's own record, where Documents can edit it.
+    if (!target) ({ providers, names } = await loadDocuments())
   })
   // Kept so that trying again after a failed description does not log the
   // capture a second time.
@@ -68,18 +73,23 @@
   // a second document beside a half-logged one.
   let timed: { asked: string; at: string } | null = null
 
-  async function captureAt(): Promise<string> {
+  async function captureAt(events = allEvents): Promise<string> {
     const asked = effectiveAt()
-    if (timed?.asked !== asked) timed = { asked, at: captureTime(asked, await allEvents()) }
+    if (timed?.asked !== asked) timed = { asked, at: captureTime(asked, await events()) }
     return timed.at
+  }
+
+  async function storePicks() {
+    const captured = []
+    for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
+    return captured
   }
 
   async function logCapture(): Promise<string[]> {
     // Store the bytes first so a device that pulls the events can already
     // fetch their att- blobs; then enqueue those blobs (logEvent only handles
     // the ev- ones), then create the events.
-    const captured = []
-    for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
+    const captured = await storePicks()
     await enqueue(captured.map((c) => `att-${c.sha256}`))
     void drain()
     const logged = await logEvent(paperRecordDrafts(captured, caption, await captureAt()))
@@ -91,6 +101,15 @@
     saving = true
     error = ''
     try {
+      if (target) {
+        const captured = await storePicks()
+        await target.save(
+          paperRecordDrafts(captured, caption, await captureAt(() => target.events())),
+          captured.map((c) => c.sha256),
+        )
+        // Reading pages suggests entries for this device's own record.
+        return navigate(`#/person/${target.ed}/timeline`)
+      }
       loggedPages ??= await logCapture()
       if (readDescriptionForm(description, names)) await saveDescriptionForm(loggedPages, description)
       unreadPages = await unreadAttachmentPages()
@@ -113,14 +132,16 @@
   }
 
   function cancel() {
-    navigate('#/')
+    navigate(target ? `#/person/${target.ed}` : '#/')
   }
 </script>
 
 <div class="head">
   <span class="dot" style:background="var(--cat-note)"></span>
-  <h1>Paper record</h1>
+  <h1>Paper record{target ? ` for ${target.name}` : ''}</h1>
 </div>
+
+{#if target}<TargetNote {target} />{/if}
 
 <p class="muted intro">
   Photograph a handout, a doctor's note, or any paper record — or attach a PDF you were sent.
@@ -130,7 +151,7 @@
 <div class="stack">
   <AttachmentPicks bind:items={photos} bind:processing bind:error testid="paper" />
 
-  {#if photos.length > 0}
+  {#if photos.length > 0 && !target}
     <DescribeFields bind:form={description} {providers} {names} />
     <p class="muted hint">You can skip this and describe it later from Documents.</p>
   {/if}
@@ -176,7 +197,7 @@
       onclick={save}
       data-testid="save"
     >
-      {saving ? 'Saving…' : saveLabel}
+      {saving ? 'Saving…' : target ? `Save in ${target.name}'s record` : saveLabel}
     </button>
   </div>
 </div>

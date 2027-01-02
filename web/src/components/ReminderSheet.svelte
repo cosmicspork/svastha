@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { recordHere } from '../lib/record'
   import { MAX_INTERVAL, normalizeReminder, setReminder, type Reminder, type Repeat } from '../lib/curation'
   import { LOINC, VITALS, VITAL_CONTEXTS } from '../lib/codes'
   import { LOG_KINDS } from '../lib/log-kinds'
@@ -26,6 +27,7 @@
     onclose: () => void
     onsaved: () => Promise<void>
   } = $props()
+  const vault = recordHere()
 
   const REPEAT_LABELS: [Repeat, string][] = [
     ['daily', 'Every day'],
@@ -92,7 +94,7 @@
     saving = true
     error = ''
     try {
-      await setReminder(id ?? crypto.randomUUID(), value)
+      await setReminder(id ?? crypto.randomUUID(), value, vault)
       await onsaved()
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not save. Try again.'

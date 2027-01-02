@@ -955,9 +955,17 @@ export function normalizeReminder(value: unknown): Reminder | undefined {
   return reminder
 }
 
-/** `null` deletes it (the sync model has none, so an empty value stands for it). */
+/** `null` deletes it (the sync model has none, so an empty value stands for it).
+ * In someone else's record it still names the kind of entry it asked for: that is
+ * what says a co-manager may delete it, and the one it replaces is gone. */
 export async function setReminder(id: string, reminder: Reminder | null, vault?: string): Promise<void> {
-  await setCuration(`reminder:${id}`, (reminder && normalizeReminder(reminder)) ?? {}, vault)
+  const key = `reminder:${id}`
+  let value: unknown = (reminder && normalizeReminder(reminder)) ?? {}
+  if (!reminder && vault) {
+    const log = ((await getCuration(key, vault))?.value as { log?: unknown } | undefined)?.log
+    if (log) value = { log }
+  }
+  await setCuration(key, value, vault)
 }
 
 /** Id -> reminder, deleted and malformed ones dropped. Two records for one key

@@ -57,9 +57,10 @@ export const ROLES: Record<Role, { label: string; summary: string; can: string[]
   },
 }
 
-/** The roles this build can carry out. One is listed here only once its
- * mechanism works end to end. */
-export const OFFERED_ROLES: readonly Role[] = ['viewer', 'contributor']
+/** The roles to choose from. A co-manager needs a relay that keeps them to their
+ * own entries (`relayTakesCoWrites`). */
+export const offeredRoles = (coWrites: boolean): Role[] =>
+  coWrites ? ['viewer', 'contributor', 'co_manager'] : ['viewer', 'contributor']
 
 /** What a new grant starts with: every category that is not sensitive. */
 export const DEFAULT_CATEGORIES = CATEGORIES.filter((c) => !CATEGORY_META[c].sensitive)

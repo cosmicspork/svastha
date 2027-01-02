@@ -46,7 +46,7 @@ What Svastha deliberately does not do, and why:
 
 Reversed on 30 December 2026. Search by meaning is built (see "Reading and
 answering"), and so are reading handwriting, with a vision model the owner chooses
-(see "Paper records"), and co-managers, so far without screens:
+(see "Paper records"), and co-managers:
 
 - **One writer per vault.** A co-manager, set up deliberately by the owner,
   writes into the owner's vault under their own key
@@ -122,10 +122,10 @@ the wire contract is in `spec/README.md`.)
 statement naming a role and the categories it covers, and the other person's app
 reads and stores only those. The latest statement is the one in force, so a
 change is a new statement, needs no new key, and reaches the owner's other
-devices by ordinary sync. Viewer is the role today; contributor
+devices by ordinary sync. The roles are viewer, contributor
 ([#255](https://github.com/cosmicspork/svastha/issues/255)) and co-manager
-([#256](https://github.com/cosmicspork/svastha/issues/256)) are added with their
-mechanisms, and the app offers a role only once it can carry it out. Sensitive
+([#256](https://github.com/cosmicspork/svastha/issues/256)). The app offers
+co-manager only where the relay advertises `co-writes`. Sensitive
 categories stay out unless the owner names them. A grant from before roles has no
 statement and reads as a viewer of everything, so nothing migrates.
 
@@ -249,7 +249,8 @@ A co-manager logs and edits without the owner approving each entry. The rules ar
   app says so and keeps it.
 - **They read the overlay they edit.** Only a co-manager's grant admits `cur-`. It
   holds every curation record, so their app keeps those about the categories they
-  have and drops the rest, favorites and settings included. The owner's name for
+  have and drops the rest, favorites and settings included, and `provider:`, so a
+  provider shows to them as it was typed. The owner's name for
   each person is one of these (`person:`), so that all the owner's devices can say
   who logged an entry.
 
@@ -389,7 +390,8 @@ author }` — plus a `signature`:
   after a flight or a clock change. `skipped` is the day of the last occurrence
   the owner skipped, kept here so that a skip reaches every device; two devices
   writing one reminder at once resolve by last writer, like any record. A
-  deleted reminder is the empty object, not a delete. What is due is never
+  deleted reminder is the empty object, not a delete; a co-manager's deletion keeps
+  `log`, which says it was theirs to delete. What is due is never
   stored: an occurrence is cleared by a matching entry dated on or after the
   start of its day, and one that is neither logged nor skipped waits until the
   next takes its place. A reminder never leaves the vault, in a doctor share or

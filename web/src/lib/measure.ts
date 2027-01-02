@@ -42,8 +42,9 @@ export function substanceOf(key: string): 'glucose' | null {
   return key === 'glucose' ? 'glucose' : null
 }
 
-export function measureHref(key: string): string {
-  return `#/measure/${encodeURIComponent(key)}`
+/** In this device's own record, or in `ed`'s. */
+export function measureHref(key: string, ed?: string): string {
+  return `#/${ed ? `person/${ed}/` : ''}measure/${encodeURIComponent(key)}`
 }
 
 /** What a measure is called: the vital's label, else the code's best name, else

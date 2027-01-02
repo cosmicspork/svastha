@@ -3,7 +3,7 @@
   import { get, put } from '../../lib/db'
   import { navigate } from '../../lib/router.svelte'
   import { session } from '../../lib/session.svelte'
-  import { RelayClient } from '../../lib/relay'
+  import { RelayClient, relayTakesCoWrites } from '../../lib/relay'
   import type { WasmKeyring } from '../../lib/svastha'
   import type { Category } from '../../lib/category'
   import { Icon } from '@svastha/ui/svelte'
@@ -42,6 +42,7 @@
   let relayUrl = $state('')
   let relay = $state<RelayClient | null>(null)
   let displayName = $state('')
+  let coWrites = $state<boolean | undefined>()
 
   // --- the grant graph, both directions (single source of truth: grantMeta) ---
   let outgoing = $state<OutgoingGrant[]>([])
@@ -283,6 +284,8 @@
     relayUrl = (await get<string>('prefs', 'relayUrl')) ?? ''
     if (relayUrl && session.identity) {
       relay = new RelayClient(relayUrl, session.identity)
+      // Left unknown when it does not answer: the form then offers the other roles.
+      void relayTakesCoWrites(relayUrl).then((yes) => (coWrites = yes), () => {})
       await refresh()
     }
   })
@@ -324,7 +327,7 @@
         You shared this before roles existed, so {shown} reads everything now, sensitive categories included.
       </p>
     {/if}
-    <RoleForm name={shown} bind:role bind:categories current={subject.access} />
+    <RoleForm name={shown} bind:role bind:categories current={subject.access} {coWrites} />
     <p class="muted small">
       This is only what you share with {shown}. What they share with you is their choice.
     </p>
@@ -521,6 +524,9 @@
       <h2>{revoke ? `Stop sharing with ${name}?` : "Rotate your record's key?"}</h2>
       <ul class="effects">
         {#if revoke}<li><Icon name="check" /><span>{name} can no longer read anything new.</span></li>{/if}
+        {#if revoke?.access.role === 'co_manager'}
+          <li><Icon name="check" /><span>{name} can no longer log or edit here. What they logged stays, under their name.</span></li>
+        {/if}
         <li>
           <Icon name="check" />
           <span>

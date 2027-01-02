@@ -361,7 +361,7 @@ describe("a co-manager's curation", () => {
   it('stays inside its categories', async () => {
     role(['food'])
     const concept = conceptKey(reading)
-    const keys = [`hide:${id}`, `doc:${id}`, `tag:${id}`, `note:${id}`, `name:${concept}`, `status:${concept}`, `priority:${concept}`, 'target:bp#systolic', 'target:glucose']
+    const keys = [`hide:${id}`, `doc:${id}`, `tag:${id}`, `note:${id}`, `label:${id}`, `name:${concept}`, `status:${concept}`, `priority:${concept}`, 'target:bp#systolic', 'target:glucose']
     for (const key of keys) await curation(co, key, { hidden: true }, NOW - 1)
     await pullAll()
     for (const key of keys) expect(await hidden(key), key).toBeUndefined()

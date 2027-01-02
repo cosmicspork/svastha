@@ -1816,6 +1816,33 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'share-role-co-manager',
+    area: 'share',
+    route: '/share/people',
+    title: 'Share with someone new as a co-manager',
+    act: async (page) => {
+      await byId(page, 'add-someone').click()
+      await byId(page, 'enroll-paste').fill(`svastha1:${'ab12'.repeat(16)}:${'cd34'.repeat(16)}:Devi`)
+      await byId(page, 'role-co_manager').click()
+      await shown(page, 'role-co-note')
+    },
+  },
+  {
+    id: 'share-role-unsupported',
+    area: 'share',
+    route: '/share/people',
+    title: 'Share with someone new: the relay cannot hold a co-manager',
+    arrange: (page) =>
+      intercept(page, (url) => url.pathname === '/v0/info', (route) =>
+        route.fulfill({ contentType: 'application/json', headers: CORS, body: '{"features":[]}' }),
+      ),
+    act: async (page) => {
+      await byId(page, 'add-someone').click()
+      await byId(page, 'enroll-paste').fill(`svastha1:${'ab12'.repeat(16)}:${'cd34'.repeat(16)}:Devi`)
+      await shown(page, 'role-unsupported')
+    },
+  },
+  {
     id: 'share-role-change',
     area: 'share',
     route: '/share/people',
@@ -2024,6 +2051,61 @@ export const STATES: SweepState[] = [
     title: 'A kind Devi does not take suggestions in',
     act: (page) => shown(page, 'log-refused'),
   },
+  { id: 'person-managed', area: 'person', route: '/person/{manages}', title: "Esme's Today, co-managed" },
+  {
+    id: 'person-log-sheet',
+    area: 'person',
+    route: '/person/{manages}',
+    title: 'What you can log for Esme',
+    act: async (page) => {
+      await byId(page, 'person-log').click()
+      await shown(page, 'log-vitals')
+    },
+  },
+  { id: 'person-log', area: 'person', route: '/person/{manages}/log/vitals', title: 'Log a reading for Esme' },
+  { id: 'person-log-result', area: 'person', route: '/person/{manages}/log/result', title: 'Log a result for Esme' },
+  { id: 'person-log-paper', area: 'person', route: '/person/{manages}/log/paper', title: 'Add a document for Esme' },
+  {
+    id: 'person-log-waiting',
+    area: 'person',
+    route: '/person/{manages}/log/symptom',
+    title: 'Logged for Esme with the relay out of reach',
+    note: 'The entry is sent once the route is lifted, so each shot adds one.',
+    arrange: (page) => intercept(page, (url) => url.pathname.includes('/co-'), abort),
+    expected: [/^PUT \S+\/co-/],
+    act: async (page, { vars }) => {
+      await byId(page, 'symptom-nausea').click()
+      await byId(page, 'save').click()
+      await shown(page, 'spine-entry')
+      await page.evaluate((ed) => (window.location.hash = `#/person/${ed}`), vars.manages)
+      await shown(page, 'person-waiting')
+    },
+  },
+  {
+    id: 'person-log-refused',
+    area: 'person',
+    route: '/person/{manages}/log/cycle',
+    title: 'A kind Esme does not let you log',
+    act: (page) => shown(page, 'log-refused'),
+  },
+  { id: 'person-measure', area: 'person', route: '/person/{manages}/measure/bp', title: "Esme's blood pressure over time" },
+  {
+    id: 'person-measure-refused',
+    area: 'person',
+    route: '/person/{ed}/measure/bp',
+    title: 'A measure page in a record you only read',
+    act: (page) => shown(page, 'measure-refused'),
+  },
+  { id: 'person-reminders', area: 'person', route: '/person/{manages}/reminders', title: "Esme's reminders" },
+  {
+    id: 'person-reminders-refused',
+    area: 'person',
+    route: '/person/{ed}/reminders',
+    title: 'Reminders in a record you only read',
+    act: (page) => shown(page, 'reminders-refused'),
+  },
+  { id: 'person-managed-timeline', area: 'person', route: '/person/{manages}/timeline', title: "Esme's timeline, co-managed" },
+  { id: 'person-managed-summary', area: 'person', route: '/person/{manages}/summary', title: "Esme's summary, co-managed" },
   { id: 'person-timeline', area: 'person', route: '/person/{ed}/timeline', title: "Bailey's timeline" },
   { id: 'person-summary', area: 'person', route: '/person/{ed}/summary', title: "Bailey's summary" },
 

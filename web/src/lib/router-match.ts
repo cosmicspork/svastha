@@ -53,6 +53,8 @@ export const KNOWN_PATTERNS: readonly string[] = [
   '/person/:ed/summary',
   '/person/:ed/log/:kind',
   '/person/:ed/suggestions',
+  '/person/:ed/reminders',
+  '/person/:ed/measure/:key',
   '/import',
   '/correlate',
   '/measure/:key',

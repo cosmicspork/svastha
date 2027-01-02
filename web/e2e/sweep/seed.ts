@@ -360,6 +360,45 @@ async function seedContributed(page: Page, browser: Browser): Promise<string> {
   return ed
 }
 
+/** Esme shares as well, and is co-managed from here: an entry each, a measure to
+ * watch and a reminder that is due. Returns Esme's key. */
+async function seedCoManaged(page: Page, browser: Browser): Promise<string> {
+  const context = await browser.newContext()
+  const esme = await context.newPage()
+  await onboardViaUI(esme)
+  await connectRelayViaUI(esme)
+  await logBP(esme, '137', '86')
+  await logFood(esme, 'rice and dal')
+  await waitForPushed(esme)
+  const ed = (await exchangeCode(esme, 'Esme')).split(':')[1]
+  await shareWith(esme, await exchangeCode(page, 'Alex'), async () => {
+    await esme.getByTestId('role-co_manager').click()
+  })
+  await acceptInviteFrom(page, 'Esme')
+  await syncUntil(page, async () => {
+    await page.evaluate(() => (window.location.hash = '#/'))
+    await page.evaluate((ed) => (window.location.hash = `#/person/${ed}`), ed)
+    await expect(page.getByTestId('person-log')).toBeVisible({ timeout: 2000 })
+  })
+  await page.evaluate(async (ed) => {
+    const { setPriority, setReminder } = await import('/src/lib/curation.ts')
+    const { conceptKey } = await import('/src/lib/summary.ts')
+    const { sharedEventsFor } = await import('/src/lib/shared.ts')
+    const reading = (await sharedEventsFor(ed)).find((e) => e.event.kind === 'observation')!
+    await setPriority(conceptKey(reading.event), 'pinned', ed)
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)
+    await setReminder('esme-med', { log: 'med', start: yesterday, repeat: 'daily', at: '08:00' }, ed)
+  }, ed)
+  await page.getByTestId('person-log').click()
+  await page.getByTestId('log-vitals').click()
+  await page.getByTestId('bp-systolic').fill('129')
+  await page.getByTestId('bp-diastolic').fill('82')
+  await page.getByTestId('save').click()
+  await expect(page.getByTestId('spine-entry').filter({ hasText: '129/82' })).toBeVisible()
+  await context.close()
+  return ed
+}
+
 /** Create a doctor link with the default scope and return its fragment. */
 async function seedDoctorLink(page: Page): Promise<string> {
   await page.evaluate(() => (window.location.hash = '#/share/doctor'))
@@ -441,9 +480,10 @@ export async function seedVault(page: Page, browser: Browser): Promise<Record<st
   await seedHandwriting(page)
   const ed = await seedPeople(page, browser)
   const takes = await seedContributed(page, browser)
+  const manages = await seedCoManaged(page, browser)
   const frag = await seedDoctorLink(page)
   await seedLiveLinks(page)
   const live = await seedWatchedLiveLink(browser)
   await waitForPushed(page)
-  return { ed, takes, frag, live }
+  return { ed, takes, manages, frag, live }
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import { recordHere } from '../lib/record'
   import { setTarget, targetChanged, type Target } from '../lib/curation'
   import { UCUM, VITALS, VITAL_CONTEXTS, unitLabel, type VitalContext } from '../lib/codes'
   import { COMMON_TESTS } from '../lib/results'
@@ -35,6 +36,7 @@
     /** After the write; `context` is what the target saved applies to. */
     onsaved: (context: VitalContext | null) => Promise<void>
   } = $props()
+  const vault = recordHere()
 
   // The sheet opens on the state it was given and keeps what is typed in it,
   // whatever a sync brings in behind it.
@@ -96,7 +98,7 @@
     error = ''
     try {
       for (const [key, target] of next) {
-        if (targetChanged(targets.get(key), target ?? undefined)) await setTarget(key, target ?? {})
+        if (targetChanged(targets.get(key), target ?? undefined)) await setTarget(key, target ?? {}, vault)
       }
       await onsaved(VITAL_CONTEXTS.find((c) => choosing && selected === `${measure}#${c.key}`)?.key ?? null)
     } catch (err) {

@@ -31,19 +31,26 @@
   import { navigate } from '../lib/router.svelte'
   import TagChips from './TagChips.svelte'
   import { focusedEventId } from '../lib/spine-focus'
+  import { recordHere } from '../lib/record'
+  import { sharedEventsFor } from '../lib/shared'
   import { DetailPane } from '../lib/detail-pane.svelte'
 
+  // A record this device co-manages is not `readonly`: it loads and edits that
+  // record's entries and overlay, which `recordHere` names.
+  //
   // `readonly` (the person screen, over a share's cached events) supplies its
   // own already-loaded `events` and skips the own-vault fetch, the shared
   // `spine-filter` pref, and all curation reads/writes — a shared timeline's
   // filter shouldn't clobber (or be clobbered by) the owner's own spine, and
-  // curation is owner-only in v1 (see docs/ARCHITECTURE.md, "Sync and
-  // backup" — shared pulls never fetch `cur-*`).
+  // a viewer is never sent the overlay (see docs/ARCHITECTURE.md, "Curation
+  // overlay").
   let {
     hue,
     events: providedEvents,
     readonly = false,
   }: { hue: 'a' | 'b'; events?: StoredEvent[]; readonly?: boolean } = $props()
+
+  const vault = recordHere()
 
   let ownEvents = $state<StoredEvent[]>([])
   const events = $derived(readonly ? (providedEvents ?? []) : ownEvents)
@@ -188,12 +195,13 @@
 
   async function loadCuration() {
     const [tagRecords, hideRecords, labelRecords, tags, described, names] = await Promise.all([
-      allCurationByPrefix('tag:'),
-      allCurationByPrefix('hide:'),
-      allCurationByPrefix('label:'),
-      allTags(),
-      allDescriptions(),
-      allProviderNames(),
+      allCurationByPrefix('tag:', vault),
+      allCurationByPrefix('hide:', vault),
+      allCurationByPrefix('label:', vault),
+      allTags(vault),
+      allDescriptions(vault),
+      // The owner's settings, so a co-manager is not sent them.
+      vault ? new Map() : allProviderNames(),
     ])
     descriptions = described
     providerNames = names
@@ -215,9 +223,10 @@
       loaded = true
       return
     }
-    const storedFilter = await get<Category | 'all'>('prefs', 'spine-filter')
+    // The filter kept is the one on your own record.
+    const storedFilter = vault ? undefined : await get<Category | 'all'>('prefs', 'spine-filter')
     if (storedFilter) filter = storedFilter
-    ownEvents = await allEvents()
+    ownEvents = await (vault ? sharedEventsFor(vault) : allEvents())
     await loadCuration()
     loaded = true
     // One-shot: after the entrance has played, later re-renders (filter
@@ -228,7 +237,7 @@
   async function setFilter(next: Category | 'all') {
     filter = next
     animate = false
-    if (!readonly) await put('prefs', next, 'spine-filter')
+    if (!readonly && !vault) await put('prefs', next, 'spine-filter')
   }
 
   /** A hidden item's tags stay off the row, like the item. */
@@ -246,7 +255,7 @@
 
   async function handleTagsChanged(eventId: string, tags: string[]) {
     tagsByEvent = new Map(tagsByEvent).set(eventId, tags)
-    allTagsList = await allTags()
+    allTagsList = await allTags(vault)
   }
 
   async function handleToggleHidden(eventIds: string[], hidden: boolean) {
@@ -254,7 +263,7 @@
     for (const id of eventIds) {
       // Every write syncs, so an event already in that state is left alone.
       if (next.has(id) === hidden) continue
-      await setHidden(id, hidden)
+      await setHidden(id, hidden, vault)
       if (hidden) next.add(id)
       else next.delete(id)
     }
@@ -263,7 +272,7 @@
 
   async function handleRename(eventId: string, name: string) {
     if ((labels.get(eventId) ?? '') === name.trim()) return
-    await setLabel(eventId, name)
+    await setLabel(eventId, name, vault)
     const next = new Map(labels)
     if (name.trim()) next.set(eventId, name.trim())
     else next.delete(eventId)
@@ -559,7 +568,9 @@
       <p class="empty-copy" data-testid="empty-state">
         {readonly
           ? "They haven't logged anything yet."
-          : 'Nothing logged yet. Start with today — tap Log.'}
+          : vault
+            ? 'Nothing logged yet.'
+            : 'Nothing logged yet. Start with today — tap Log.'}
       </p>
     {:else}
       {#each shown as day, dayIndex (day.day)}
@@ -612,11 +623,11 @@
       recordedIso={viewerEntry.effective_at}
       source={viewerEntry.detail.source}
       loadBytes={attachmentBytes}
-      onread={readPage}
+      onread={vault && !readonly ? undefined : readPage}
       notice={readNotice}
       {readPages}
       transcribed={new Set(transcripts.keys())}
-      ontranscript={readonly
+      ontranscript={readonly || vault
         ? undefined
         : (page) => openTranscript(page, { kind: 'saved', transcript: transcripts.get(page.sha256)! })}
       covered={transcriptScreen !== null}

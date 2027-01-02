@@ -7,6 +7,7 @@
   import EventDetail from './EventDetail.svelte'
   import LoggedBy from './LoggedBy.svelte'
   import Menu, { type MenuItem } from './Menu.svelte'
+  import { recordHere } from '../lib/record'
   import TagEditor from './TagEditor.svelte'
 
   let {
@@ -65,6 +66,7 @@
      * where there is one. */
     onShow: () => void
   } = $props()
+  const vault = recordHere()
 
   const meta = $derived(CATEGORY_META[entry.category])
   const primaryEventId = $derived(entry.eventIds[0])
@@ -111,7 +113,8 @@
   // destructive hide demoted behind an explicit label.
   const actions = $derived<MenuItem[]>([
     { label: expanded && !beside ? 'Hide details' : 'View details', onSelect: onPress },
-    ...(isPaper
+    // That screen shows this device's own record.
+    ...(isPaper && !vault
       ? [{ label: 'Describe document', onSelect: () => navigate(`#/documents/${encodeURIComponent(primaryEventId)}`) }]
       : []),
     ...(grouped
@@ -269,7 +272,7 @@
           {#if measures.length > 0}
             <div class="measures">
               {#each measures as m (m.key)}
-                <a class="measure-link" href={measureHref(m.key)} data-testid="spine-entry-measure">{m.name} over time</a>
+                <a class="measure-link" href={measureHref(m.key, vault)} data-testid="spine-entry-measure">{m.name} over time</a>
               {/each}
             </div>
           {/if}

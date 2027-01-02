@@ -95,7 +95,7 @@ export function friendlyDocName(path: string): string {
  */
 export function friendlySource(source: string | null | undefined): string {
   if (!source) return 'Unknown source'
-  if (source === 'self') return 'Logged by you'
+  if (source === 'self') return 'Entered by hand'
   if (source === 'ocr') return 'Read from a page'
   if (source === 'transcript') return 'Transcript of a page'
   if (source.startsWith('import:')) {

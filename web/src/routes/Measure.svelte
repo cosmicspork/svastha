@@ -2,6 +2,10 @@
   import { onMount } from 'svelte'
   import { navigate } from '../lib/router.svelte'
   import { allEvents, type StoredEvent } from '../lib/events'
+  import { fingerprint } from '../lib/exchange'
+  import { provideRecord } from '../lib/record'
+  import { manages } from '../lib/roles'
+  import { getShare, sharedEventsFor, standingAccess, type Share } from '../lib/shared'
   import {
     allPriorities,
     allReminders,
@@ -52,8 +56,15 @@
   import ReminderSheet from '../components/ReminderSheet.svelte'
   import TargetSheet from '../components/TargetSheet.svelte'
 
-  let { key }: { key: string } = $props()
-  provideNamesOf()
+  // In your own record, or in one you co-manage with `ed`.
+  let { key, ed }: { key: string; ed?: string } = $props()
+  // svelte-ignore state_referenced_locally
+  provideNamesOf(ed)
+  // svelte-ignore state_referenced_locally
+  provideRecord(ed)
+  let share = $state.raw<Share | undefined>()
+  const allowed = $derived(!ed || (!!share && manages(standingAccess(share))))
+  const personName = $derived(share ? share.label || fingerprint(share.ownerEd) : '')
 
   let events = $state.raw<StoredEvent[]>([])
   let hiddenIds = $state.raw<Set<string>>(new Set())
@@ -73,12 +84,13 @@
 
   onMount(async () => {
     ;[events, hiddenIds, targets, priorities, reminders] = await Promise.all([
-      allEvents(),
-      loadHiddenIds(),
-      allTargets(),
-      allPriorities(),
-      allReminders(),
+      ed ? sharedEventsFor(ed) : allEvents(),
+      loadHiddenIds(ed),
+      allTargets(ed),
+      allPriorities(ed),
+      allReminders(ed),
     ])
+    if (ed) share = await getShare(ed)
     loaded = true
   })
 
@@ -123,7 +135,7 @@
   const contextLabel = (r: Reading): string => VITAL_CONTEXTS.find((c) => c.key === r.context)?.label ?? ''
 
   async function targetSaved(savedFor: VitalContext | null): Promise<void> {
-    targets = await allTargets()
+    targets = await allTargets(ed)
     settingTarget = false
     // Show the readings the new target covers, so its band is on the chart.
     if (savedFor && contexts.some((c) => c.key === savedFor)) context = savedFor
@@ -132,11 +144,11 @@
   const pins = $derived(pinsOf(key, events, priorities))
 
   async function toggleWatch(): Promise<void> {
-    if (pins.length > 0) for (const concept of pins) await setPriority(concept, '')
+    if (pins.length > 0) for (const concept of pins) await setPriority(concept, '', ed)
     // The latest reading over all contexts, so the filter on screen has no say
     // in which of the measure's codes holds the pin.
-    else if (newest) await setPriority(conceptKey(newest), 'pinned')
-    priorities = await allPriorities()
+    else if (newest) await setPriority(conceptKey(newest), 'pinned', ed)
+    priorities = await allPriorities(ed)
   }
 
   const newest = $derived(buildMeasure(key, events, hiddenIds).series[0]?.readings[0]?.event)
@@ -148,13 +160,13 @@
   )
 
   async function reminderSaved(): Promise<void> {
-    reminders = await allReminders()
+    reminders = await allReminders(ed)
     reminding = false
   }
 
   function openInTimeline(r: Reading): void {
     focusedEventId.set(r.id)
-    navigate('#/timeline')
+    navigate(ed ? `#/person/${ed}/timeline` : '#/timeline')
   }
 </script>
 
@@ -163,7 +175,7 @@
     <p>
       {#if targetWords}
         <strong>Target</strong> {targetWords}
-        <span class="muted sub">Your own target, not a lab range.</span>
+        <span class="muted sub">{ed ? 'A target set in this record' : 'Your own target'}, not a lab range.</span>
       {:else}
         <strong>No target set</strong>
         <span class="muted sub">Set one to see a band on the chart and a flag on readings outside it.</span>
@@ -180,8 +192,12 @@
   {#if text}<span class="flag" data-testid="measure-flag">{text}</span>{/if}
 {/snippet}
 
-{#if loaded}
-  <h1 data-testid="measure-name">{name}</h1>
+{#if loaded && !allowed}
+  <h1>Not open to you</h1>
+  <p class="muted" data-testid="measure-refused">You do not co-manage this record.</p>
+  <button onclick={() => navigate(`#/person/${ed}`)}>Back to their record</button>
+{:else if loaded}
+  <h1 data-testid="measure-name">{name}{ed ? ` for ${personName}` : ''}</h1>
 
   {#if latest}
     <p class="hero" data-testid="measure-latest">
@@ -203,7 +219,7 @@
     </div>
     {#if reminded.length > 0}
       <p class="muted" data-testid="measure-reminders">
-        Reminders: {reminded.map(scheduleText).join('; ')}. <a href="#/settings/reminders">Change</a>
+        Reminders: {reminded.map(scheduleText).join('; ')}. <a href={ed ? `#/person/${ed}/reminders` : '#/settings/reminders'}>Change</a>
       </p>
     {/if}
 
@@ -280,7 +296,7 @@
       {#if i === 0}
         {@render targetRow()}
         {#if isVital}
-          <button type="button" class="tonal" onclick={() => navigate('#/log/vitals')} data-testid="measure-add">
+          <button type="button" class="tonal" onclick={() => navigate(ed ? `#/person/${ed}/log/vitals` : '#/log/vitals')} data-testid="measure-add">
             Add a reading
           </button>
         {/if}
@@ -340,7 +356,7 @@
   {:else}
     {@render targetRow()}
     {#if isVital}
-      <button type="button" class="tonal" onclick={() => navigate('#/log/vitals')} data-testid="measure-add">
+      <button type="button" class="tonal" onclick={() => navigate(ed ? `#/person/${ed}/log/vitals` : '#/log/vitals')} data-testid="measure-add">
         Add a reading
       </button>
     {/if}

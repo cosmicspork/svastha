@@ -69,8 +69,8 @@ export function descriptionMapFrom(records: CurationRecord[]): Map<string, Descr
   return map
 }
 
-export async function allDescriptions(): Promise<Map<string, Description>> {
-  return descriptionMapFrom(await allCurationByPrefix('doc:'))
+export async function allDescriptions(vault?: string): Promise<Map<string, Description>> {
+  return descriptionMapFrom(await allCurationByPrefix('doc:', vault))
 }
 
 /** One clock for every page, so that two devices describing a document at once

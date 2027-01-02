@@ -30,6 +30,8 @@
   import { measureHref, measureKey } from '../lib/measure'
   import { targetsText } from '../lib/targets'
   import { navigate } from '../lib/router.svelte'
+  import { recordHere } from '../lib/record'
+  import { sharedEventsFor } from '../lib/shared'
   import { DetailPane } from '../lib/detail-pane.svelte'
   import SummarySection from './SummarySection.svelte'
   import RowActionSheet from './RowActionSheet.svelte'
@@ -37,7 +39,7 @@
   // Same contract as Spine.svelte: `readonly` (the person screen, or a doctor
   // share opened cold) supplies its own already-loaded events and skips the
   // own-vault fetch and all local curation reads. A read-only view never reads
-  // the local `cur-*` store (curation is owner-only in v1 — see
+  // the local `cur-*` store (a viewer is never sent it — see
   // docs/ARCHITECTURE.md, "Curation overlay"), but a doctor-share recipient MAY
   // be handed the owner's `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:`
   // overlay for the shared concepts, already verified, via `status`/`names`/
@@ -95,6 +97,9 @@
      * summary less than a page (the doctor-share preview, in a sheet). */
     beside?: boolean
   } = $props()
+
+  // A co-managed record is not `readonly`: see Spine.svelte.
+  const vault = recordHere()
 
   let ownEvents = $state<StoredEvent[]>([])
   let hiddenIds = $state<Set<string>>(new Set())
@@ -280,9 +285,10 @@
   function rowMeasure(row: SummaryRow): string | null {
     return row.eventIds.reduce<string | null>((key, id) => key ?? measureKey(eventById.get(id)!), null)
   }
-  // A measure page reads the owner's own record, so a shared one has no link.
+  // A measure page is for a record this device can edit, so a read-only one has
+  // no link.
   const onmeasure = $derived(
-    readonly ? undefined : (row: SummaryRow) => navigate(measureHref(rowMeasure(row)!)),
+    readonly ? undefined : (row: SummaryRow) => navigate(measureHref(rowMeasure(row)!, vault)),
   )
   const hasMeasure = (row: SummaryRow): boolean => rowMeasure(row) !== null
   function targetOf(row: SummaryRow): string {
@@ -308,19 +314,19 @@
    * effect re-hydrates. */
   async function reloadCuration() {
     ;[statusMap, nameMap, regimenMap, allergyMap, priorityMap, targetMap] = await Promise.all([
-      allStatuses(),
-      allNames(),
-      allRegimens(),
-      allAllergies(),
-      allPriorities(),
-      allTargets(),
+      allStatuses(vault),
+      allNames(vault),
+      allRegimens(vault),
+      allAllergies(vault),
+      allPriorities(vault),
+      allTargets(vault),
     ])
   }
 
   /** Back to normal: the empty value, not a delete (see curation.ts's
    * `ConceptPriority`). */
   async function unhide(row: SummaryRow) {
-    await setPriority(row.key, '')
+    await setPriority(row.key, '', vault)
     await reloadCuration()
   }
 
@@ -336,10 +342,10 @@
       loaded = true
       return
     }
-    ownEvents = await allEvents()
+    ownEvents = await (vault ? sharedEventsFor(vault) : allEvents())
     // Fold the same hides the spine honors, so a redacted entry stays out of
     // the summary too (silently — no placeholder).
-    const hideRecords = await allCurationByPrefix('hide:')
+    const hideRecords = await allCurationByPrefix('hide:', vault)
     hiddenIds = new Set(
       hideRecords
         .filter((r) => (r.value as { hidden?: boolean } | undefined)?.hidden === true)
@@ -367,7 +373,11 @@
       </button>
       {#if open}
         <p class="hidden-note muted">
-          Hidden {noun} stay on your timeline. They leave this summary and any doctor link you make.
+          {#if vault}
+            Hidden {noun} stay on the timeline of this record. They leave its summary and any doctor link made from it.
+          {:else}
+            Hidden {noun} stay on your timeline. They leave this summary and any doctor link you make.
+          {/if}
         </p>
         <ul class="hidden-list">
           {#each rows as row (row.key)}
@@ -585,8 +595,9 @@
         {/if}
       {/if}
       <!-- Owner-only: the medications page reads this device's curation, which
-           a recipient's copy of this component has no route to. -->
-      {#if !readonly}
+           a recipient's copy of this component has no route to. It lists this
+           device's own, so a co-managed record has no link to it either. -->
+      {#if !readonly && !vault}
         <button
           type="button"
           class="ghost all-meds"

@@ -225,8 +225,8 @@ export function reminderName(
 }
 
 /** The form for it, opened on the measure asked for. */
-export function logHref(r: Pick<Reminder, 'log' | 'measure'>): string {
-  return `#/log/${encodeURIComponent(r.log)}${r.measure === undefined ? '' : `?measure=${encodeURIComponent(r.measure)}`}`
+export function logHref(r: Pick<Reminder, 'log' | 'measure'>, ed?: string): string {
+  return `#/${ed ? `person/${ed}/` : ''}log/${encodeURIComponent(r.log)}${r.measure === undefined ? '' : `?measure=${encodeURIComponent(r.measure)}`}`
 }
 
 /** The measure a log form was opened for. The router keeps no query. */

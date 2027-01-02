@@ -92,7 +92,7 @@ describe('getProvenance / provenanceBytes', () => {
 
 describe('friendlySource', () => {
   it('names self-logged events', () => {
-    expect(friendlySource('self')).toBe('Logged by you')
+    expect(friendlySource('self')).toBe('Entered by hand')
   })
 
   it('names imports by their document, dropping the extension', () => {

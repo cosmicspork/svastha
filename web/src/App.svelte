@@ -163,6 +163,10 @@
       {#key again.count}<PersonLog ed={route.params.ed} kind={route.params.kind} />{/key}
     {:else if route.path === '/person/:ed/suggestions'}
       <PersonSuggestions ed={route.params.ed} />
+    {:else if route.path === '/person/:ed/reminders'}
+      {#key route.params.ed}<SettingsReminders ed={route.params.ed} />{/key}
+    {:else if route.path === '/person/:ed/measure/:key'}
+      {#key `${route.params.ed}/${route.params.key}`}<Measure ed={route.params.ed} key={route.params.key} />{/key}
     {:else if route.path === '/timeline'}
       <RecordView view="timeline" />
     {:else if route.path === '/summary'}

@@ -87,12 +87,8 @@ export async function checkRelayInfo(baseUrl: string): Promise<void> {
 
 /** Whether a relay holds a co-manager to their own prefix. One that does not say
  * so ignores `write` on a grant, and would refuse every entry. */
-export async function relayTakesCoWrites(baseUrl: string): Promise<boolean> {
-  const res = await fetch(`${baseUrl}/v0/info`)
-  if (!res.ok) throw new RelayError('info', res.status)
-  const { capabilities } = (await res.json()) as { capabilities?: unknown }
-  return Array.isArray(capabilities) && capabilities.includes('co-writes')
-}
+export const relayTakesCoWrites = async (baseUrl: string): Promise<boolean> =>
+  (await relayFeatures(baseUrl)).includes('co-writes')
 
 export class RelayClient {
   /**
