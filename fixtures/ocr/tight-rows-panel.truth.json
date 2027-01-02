@@ -3,6 +3,24 @@
   "note": "Tight rows under tall section headers.",
   "hazard": "Rows set solid (no leading) beneath a section header several times their height. A line-grouper that anchors a row band to its tallest member stretches that header over the rows below and merges them, which is how a value from one row ends up beside the analyte from another.",
   "synthetic": true,
+  "lines": [
+    "Springfield Community Laboratory",
+    "Patient: Synthetic Test",
+    "Collected: 2026-02-03",
+    "CHEMISTRY",
+    "Analyte Result Unit Reference",
+    "Sodium 139 mmol/L 135-145",
+    "Potassium 4.1 mmol/L 3.5-5.1",
+    "Chloride 104 mmol/L 98-107",
+    "Glucose 105 mg/dL 70-99",
+    "Creatinine 0.9 mg/dL 0.6-1.2",
+    "HEMATOLOGY",
+    "Analyte Result Unit Reference",
+    "Hemoglobin 13.8 g/dL 12.0-15.5",
+    "Hematocrit 41 % 36-46",
+    "Platelets 244 K/uL 150-400",
+    "Leukocytes 6.2 K/uL 4.0-11.0"
+  ],
   "expected": [
     {
       "analyte": "Sodium",

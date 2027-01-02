@@ -31,7 +31,8 @@ import {
   cant_answer_text,
 } from './svastha'
 import { allEvents, type StoredEvent } from './events'
-import { allStatuses, allNames, type ConceptStatus } from './curation'
+import { allStatuses, allNames, loadHiddenIds, type ConceptStatus } from './curation'
+import { withoutReplacedTranscripts } from './transcripts'
 import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import { loadDictionaryIndex } from './dictionary'
 import { curationKey } from './summary'
@@ -189,7 +190,13 @@ export async function indexOwnRecord(onProgress?: (done: number, total: number) 
 
 /** Everything retrieval needs, read once per question. */
 async function gatherCandidates(): Promise<Candidate[]> {
-  const [events, statuses, names] = await Promise.all([allEvents(), allStatuses(), allNames()])
+  const [stored, statuses, names, hidden] = await Promise.all([
+    allEvents(),
+    allStatuses(),
+    allNames(),
+    loadHiddenIds(),
+  ])
+  const events = withoutReplacedTranscripts(stored, hidden)
   // The dictionary is optional and may not be downloaded; an empty map just
   // means codes fall through to the layers above it.
   const dictionary = await loadDictionaryIndex().catch(() => new Map<string, string>())

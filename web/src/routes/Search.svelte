@@ -2,6 +2,8 @@
   import { onMount } from 'svelte'
   import { navigate } from '../lib/router.svelte'
   import { allEvents, type StoredEvent } from '../lib/events'
+  import { loadHiddenIds } from '../lib/curation'
+  import { withoutReplacedTranscripts } from '../lib/transcripts'
   import { getShare, sharedEventsFor } from '../lib/shared'
   import { closeInMeaning, searchEvents, type SearchHit } from '../lib/search'
   import { meaningReady, meaningScores, updateIndex } from '../lib/meaning'
@@ -116,7 +118,8 @@
       scopeLabel = share ? share.label : null
       events = share ? await sharedEventsFor(person) : []
     } else {
-      events = await allEvents()
+      const [stored, hidden] = await Promise.all([allEvents(), loadHiddenIds()])
+      events = withoutReplacedTranscripts(stored, hidden)
     }
     // AI answers only ever run against your own record, so the toggle is offered
     // only there.

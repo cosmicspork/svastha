@@ -236,6 +236,26 @@ async function seedAnswer(page: Page): Promise<void> {
   await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible()
 }
 
+/** A handwritten prescription, which the on-device reader declines. After the
+ * proposal, which points at whichever page is first. */
+async function seedHandwriting(page: Page): Promise<void> {
+  await openLog(page, 'paper')
+  await page.getByTestId('paper-file').setInputFiles('../fixtures/ocr/handwritten-prescription.png')
+  await expect(page.getByTestId('paper-thumbs').locator('img')).toHaveCount(1)
+  await page.getByTestId('paper-caption').fill('Handwritten prescription')
+  // At its own time: entries logged in one minute share a group, and a viewer.
+  await page.getByTestId('time-earlier').click()
+  await page.getByTestId('effective-at').fill(localDatetimeInput(new Date(Date.now() - 20 * HOUR)))
+  await page.getByTestId('save').click()
+  await page.getByTestId('bulk-read-import-decline').click({ timeout: 3000 }).catch(() => undefined)
+  await expect(page).toHaveURL(/#\/timeline$/)
+  // The reader's one-time download, so each state goes straight to its answer.
+  await page.evaluate(async () => {
+    const { enableAssets } = await import('/src/lib/ocr-assets.ts')
+    await enableAssets()
+  })
+}
+
 /** Bailey shares their record with the owner and the owner accepts (so the
  * person routes have content and Your people shows both directions); Casey's
  * invite is left pending so Today, Sharing and Notifications show one. Returns
@@ -418,6 +438,7 @@ export async function seedVault(page: Page, browser: Browser): Promise<Record<st
   await curate(page)
   await seedProposal(page, words)
   await seedAnswer(page)
+  await seedHandwriting(page)
   const ed = await seedPeople(page, browser)
   const takes = await seedContributed(page, browser)
   const frag = await seedDoctorLink(page)

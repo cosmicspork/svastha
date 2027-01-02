@@ -27,6 +27,9 @@
     onread,
     notice = null,
     readPages = new Set<string>(),
+    transcribed = new Set<string>(),
+    ontranscript,
+    covered = false,
     onclose,
   }: {
     pages: AttachmentRef[]
@@ -49,6 +52,11 @@
     /** Pages already read on this device, by content hash: the action reads
      * "Read again" for those. */
     readPages?: Set<string>
+    /** Pages with a saved transcript, by content hash, and how to open one. */
+    transcribed?: Set<string>
+    ontranscript?: (page: AttachmentRef) => void
+    /** Another screen is drawn over this one and has the keyboard. */
+    covered?: boolean
     onclose: () => void
   } = $props()
 
@@ -132,6 +140,7 @@
   }
 
   function onKeydown(e: KeyboardEvent) {
+    if (covered) return
     if (e.key === 'Escape') onclose()
     else if (e.key === 'ArrowLeft') go(index - 1)
     else if (e.key === 'ArrowRight') go(index + 1)
@@ -150,11 +159,22 @@
 
 <svelte:window onkeydown={onKeydown} />
 
-<div class="viewer" role="dialog" aria-modal="true" aria-label="Document" tabindex="-1" bind:this={panel}>
+<div class="viewer" role="dialog" aria-modal="true" aria-label="Document" tabindex="-1" inert={covered} bind:this={panel}>
   <div class="bar top">
     <span class="counter" data-testid="viewer-counter">
       {#if total > 1}Page {index + 1} of {total}{:else}1 page{/if}
     </span>
+    {#if ontranscript && transcribed.has(pages[index].sha256)}
+      <button
+        type="button"
+        class="read"
+        disabled={reading}
+        onclick={() => ontranscript(pages[index])}
+        data-testid="viewer-transcript"
+      >
+        Transcript
+      </button>
+    {/if}
     <!-- Bytes are fetched on click rather than read from the cache: image pages
          keep an object URL there, not bytes, and images are exactly the pages
          this is for. One extra decrypt on an explicit action is cheap. -->
@@ -304,6 +324,12 @@
     margin-left: auto;
     margin-right: var(--space-3);
     font-size: var(--text-sm);
+    /* The viewer's white text would vanish on the light theme's button. */
+    color: var(--text);
+  }
+
+  .read + .read {
+    margin-left: 0;
   }
 
   .counter {
