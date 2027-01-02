@@ -201,6 +201,9 @@ impl Relay {
             (Route::SharedBlob(from, id), Get) => {
                 routes::get_shared_blob(self, owner, from, id, headers).await
             }
+            (Route::SharedBlob(to, id), Put) => {
+                routes::put_shared_blob(self, owner, to, id, body).await
+            }
             (Route::Mailbox, Get) => routes::list_mailbox(self, owner).await,
             (Route::MailboxItem(id), Get) => routes::get_mailbox(self, owner, id).await,
             (Route::MailboxItem(id), Delete) => routes::delete_mailbox(self, owner, id).await,
@@ -288,6 +291,7 @@ impl<'a> Route<'a> {
             Self::Grant(_) | Self::Push => &[Put, Delete],
             Self::MailboxItem(_) => &[Get, Delete],
             Self::Deposit(..) => &[Put],
+            Self::SharedBlob(..) => &[Get, Put],
             Self::Share(_) => &[Get, Put, Delete],
             _ => &[Get],
         }

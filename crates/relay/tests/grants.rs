@@ -228,9 +228,8 @@ async fn shared_blobs_404_without_grant_then_works_then_404_after_revoke() {
 
 #[tokio::test]
 async fn shared_paths_reject_writes_with_405() {
-    // No PUT/DELETE routes exist under /v0/shared/* — verify axum's own
-    // method routing rejects them rather than silently 404ing or dispatching
-    // to the wrong handler.
+    // The one write under /v0/shared/* is a PUT of a blob (see the write tests
+    // below); everything else is refused by method.
     let app = router();
     let alice = Identity::from_seed(b"alice");
     let bob = Identity::from_seed(b"bob");
@@ -239,7 +238,6 @@ async fn shared_paths_reject_writes_with_405() {
     for (method, path) in [
         ("PUT", format!("/v0/shared/{owner}/blobs")),
         ("DELETE", format!("/v0/shared/{owner}/blobs")),
-        ("PUT", format!("/v0/shared/{owner}/blobs/rec1")),
         ("DELETE", format!("/v0/shared/{owner}/blobs/rec1")),
         ("PUT", "/v0/shared".to_string()),
     ] {
@@ -1015,4 +1013,176 @@ async fn a_bad_on_disk_entry_never_stalls_an_unscoped_grantees_shared_walk() {
         "the grantee's walk reaches both admitted ids despite the bad entry \
          sorting before them"
     );
+}
+
+// --- write-scoped grants ---
+
+/// Send and return the status.
+async fn send(app: &axum::Router, req: axum::http::Request<axum::body::Body>) -> StatusCode {
+    app.clone().oneshot(req).await.unwrap().status()
+}
+
+async fn grant(app: &axum::Router, owner: &Identity, grantee: &Identity, terms: &str, at: u64) {
+    let path = format!("/v0/grants/{}", hex_pk(grantee));
+    let req = signed(owner, "PUT", &path, terms.as_bytes(), at);
+    assert_eq!(send(app, req).await, StatusCode::NO_CONTENT);
+}
+
+async fn write(app: &axum::Router, by: &Identity, owner: &Identity, id: &str) -> StatusCode {
+    let path = format!("/v0/shared/{}/blobs/{id}", hex_pk(owner));
+    send(app, signed(by, "PUT", &path, id.as_bytes(), now())).await
+}
+
+async fn own_ids(app: &axum::Router, owner: &Identity) -> Vec<String> {
+    let req = signed(owner, "GET", "/v0/blobs", b"", now());
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
+    let mut ids: Vec<String> = serde_json::from_value(json["ids"].clone()).unwrap();
+    ids.sort();
+    ids
+}
+
+#[tokio::test]
+async fn a_write_grant_stores_in_the_owners_vault_under_the_writers_own_prefix() {
+    let app = router();
+    let [alice, bob, cara] = [b"alice" as &[u8], b"bob", b"cara"].map(Identity::from_seed);
+    grant(
+        &app,
+        &alice,
+        &bob,
+        r#"{"prefixes":["ev-","co-"],"write":true}"#,
+        now(),
+    )
+    .await;
+    grant(&app, &alice, &cara, r#"{"prefixes":["co-"]}"#, now()).await;
+
+    let id = format!("co-{}-ev-1", hex_pk(&bob));
+    assert_eq!(write(&app, &bob, &alice, &id).await, StatusCode::NO_CONTENT);
+    assert_eq!(own_ids(&app, &alice).await, std::slice::from_ref(&id));
+    assert!(
+        own_ids(&app, &bob).await.is_empty(),
+        "not in the writer's own vault"
+    );
+
+    // The owner reads it as one of their own, and so does anyone they let.
+    for (reader, path) in [
+        (&alice, format!("/v0/blobs/{id}")),
+        (&cara, format!("/v0/shared/{}/blobs/{id}", hex_pk(&alice))),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(signed(reader, "GET", &path, b"", now()))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(body_bytes(resp).await, id.as_bytes());
+    }
+}
+
+#[tokio::test]
+async fn a_writer_cannot_touch_anything_outside_their_own_prefix() {
+    let app = router();
+    let [alice, bob, cara] = [b"alice" as &[u8], b"bob", b"cara"].map(Identity::from_seed);
+    let terms = r#"{"prefixes":["ev-","co-"],"write":true}"#;
+    grant(&app, &alice, &bob, terms, now()).await;
+    grant(&app, &alice, &cara, terms, now()).await;
+    let caras = format!("co-{}-ev-1", hex_pk(&cara));
+    for id in ["ev-1", "role-1", "vault.key"] {
+        let req = signed(&alice, "PUT", &format!("/v0/blobs/{id}"), b"alice", now());
+        assert_eq!(send(&app, req).await, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(
+        write(&app, &cara, &alice, &caras).await,
+        StatusCode::NO_CONTENT
+    );
+    let before = own_ids(&app, &alice).await;
+
+    let bob_hex = hex_pk(&bob);
+    for id in [
+        "ev-1",
+        "ev-2",
+        "role-1",
+        "vault.key",
+        &caras,
+        "co-",
+        "co-ev-1",
+        &format!("co-{bob_hex}"),
+        &format!("co-{}-ev-1", bob_hex.to_uppercase()),
+        &format!("ev-co-{bob_hex}-"),
+    ] {
+        assert_eq!(
+            write(&app, &bob, &alice, id).await,
+            StatusCode::FORBIDDEN,
+            "{id}"
+        );
+    }
+    assert_eq!(own_ids(&app, &alice).await, before);
+    let resp = app
+        .oneshot(signed(&alice, "GET", "/v0/blobs/ev-1", b"", now()))
+        .await
+        .unwrap();
+    assert_eq!(body_bytes(resp).await, b"alice");
+}
+
+#[tokio::test]
+async fn writing_needs_a_live_grant_that_says_so() {
+    let app = router();
+    let alice = Identity::from_seed(b"alice");
+    let bob = Identity::from_seed(b"bob");
+    let id = format!("co-{}-ev-1", hex_pk(&bob));
+
+    assert_eq!(
+        write(&app, &bob, &alice, &id).await,
+        StatusCode::NOT_FOUND,
+        "no grant"
+    );
+    // Neither the grant from before scopes nor any prefix list implies it.
+    let terms = ["", "{}", r#"{"prefixes":["co-"]}"#, r#"{"write":false}"#];
+    for (i, terms) in terms.iter().enumerate() {
+        grant(&app, &alice, &bob, terms, now() + i as u64).await;
+        let path = format!("/v0/shared/{}/blobs/{id}", hex_pk(&alice));
+        let req = signed(&bob, "PUT", &path, b"x", now() + i as u64);
+        assert_eq!(send(&app, req).await, StatusCode::FORBIDDEN, "{terms:?}");
+    }
+
+    let expired = format!(r#"{{"write":true,"expires_at":{}}}"#, now() - 1);
+    grant(&app, &alice, &bob, &expired, now()).await;
+    let path = format!("/v0/shared/{}/blobs/{id}", hex_pk(&alice));
+    let req = signed(&bob, "PUT", &path, b"late", now());
+    assert_eq!(send(&app, req).await, StatusCode::NOT_FOUND, "expired");
+
+    grant(&app, &alice, &bob, r#"{"write":true}"#, now()).await;
+    // Later than the first try: the replay guard refuses the same request twice.
+    let req = signed(&bob, "PUT", &path, b"in time", now() + 10);
+    assert_eq!(send(&app, req).await, StatusCode::NO_CONTENT);
+    let req = signed(
+        &alice,
+        "DELETE",
+        &format!("/v0/grants/{}", hex_pk(&bob)),
+        b"",
+        now(),
+    );
+    assert_eq!(send(&app, req).await, StatusCode::NO_CONTENT);
+    let req = signed(&bob, "PUT", &path, b"after the revoke", now());
+    assert_eq!(send(&app, req).await, StatusCode::NOT_FOUND, "revoked");
+    assert_eq!(own_ids(&app, &alice).await, [id], "what was written stays");
+}
+
+#[tokio::test]
+async fn a_co_managers_curation_revalidates_like_the_owners() {
+    let app = router();
+    let alice = Identity::from_seed(b"alice");
+    let bob = Identity::from_seed(b"bob");
+    grant(&app, &alice, &bob, r#"{"write":true}"#, now()).await;
+    for (kind, tagged) in [("cur", true), ("ev", false)] {
+        let id = format!("co-{}-{kind}-1", hex_pk(&bob));
+        assert_eq!(write(&app, &bob, &alice, &id).await, StatusCode::NO_CONTENT);
+        let path = format!("/v0/blobs/{id}");
+        let resp = app
+            .clone()
+            .oneshot(signed(&alice, "GET", &path, b"", now()))
+            .await
+            .unwrap();
+        assert_eq!(resp.headers().contains_key("etag"), tagged, "{kind}");
+    }
 }

@@ -770,7 +770,7 @@ require the auth handshake above.
 | Method & path | Auth | Body | Success | Notes |
 |---|---|---|---|---|
 | `GET /health` | — | — | `200 ok` | liveness |
-| `GET /v0/info` | — | — | `200 {"contract_version":N}` | version negotiation |
+| `GET /v0/info` | — | — | `200 {"contract_version":N,"capabilities":[...]}` | version negotiation; see "Capabilities" below |
 | `PUT /v0/blobs/{id}` | yes | ciphertext | `204` | store (or replace) a blob |
 | `GET /v0/blobs/{id}` | yes | — | `200` octets / `304` / `404` | fetch the caller's blob; a `cur-` id honors `If-None-Match` (see "Curation etags" below) |
 | `GET /v0/blobs` | yes | — | `200 {"ids":[...]}` | list the caller's blob ids; optional `limit`/`cursor` pagination and optional `include=body` batched fetch (both below) |
@@ -780,6 +780,13 @@ require the auth handshake above.
 `..` (→ `400`); the request body is capped at 16 MiB (→ `413`). A failed or
 missing signature, or a timestamp outside the relay's freshness window, is `401`;
 a storage failure is `500`.
+
+**Capabilities.** `capabilities` names optional behavior this relay has beyond
+the contract version, so that a client can offer a feature only where it works
+without either side refusing the other over a version number. A client ignores a
+name it does not know, and reads a missing list as an empty one. The one name so
+far is `co-writes`: write-scoped grants (see "Grants" below).
+
 Client blob-layout conventions (which ids hold what, and how their contents are
 sealed) are app-level and documented in `docs/ARCHITECTURE.md` ("Sync and
 backup"); the wire contract here is unchanged by them.
@@ -1010,6 +1017,7 @@ blob endpoints above; there is no separate auth scheme for sharing.
 | `GET /v0/grants` | yes | — | `200 {"grantees":[hex...]}` | who the caller has granted |
 | `GET /v0/shared` | yes | — | `200 {"owners":[hex...]}` | who has granted the caller |
 | `GET /v0/shared/{owner}/blobs` | yes | — | `200 {"ids":[...]}` / `404` | list `{owner}`'s blob ids the grant admits, gated on a live grant; supports the same optional `limit`/`cursor` pagination and `include=body` batched fetch as `GET /v0/blobs` |
+| `PUT /v0/shared/{owner}/blobs/{id}` | yes | ciphertext | `204` / `403` / `404` | store (or replace) a blob in `{owner}`'s vault under the caller's own prefix, with a grant that allows writing (see "Writing" below) |
 | `GET /v0/shared/{owner}/blobs/{id}` | yes | — | `200` octets / `304` / `404` | fetch one of `{owner}`'s blobs, gated on a live grant that admits the id; a `cur-` id honors `If-None-Match` (see "Curation etags" above) |
 
 `{grantee}`/`{owner}` are 64 lowercase hex chars (an Ed25519 public key) or
@@ -1017,13 +1025,13 @@ blob endpoints above; there is no separate auth scheme for sharing.
 answered differently, a caller could probe an arbitrary public key and learn
 from the status code alone whether it grants them access — leaking the sharing
 graph, which the relay is otherwise blind to. One status code for "not shared
-with you" and "nothing there" keeps that graph unobservable. There are no
-write routes under `/v0/shared/*`; a `PUT` or `DELETE` there is `405`.
+with you" and "nothing there" keeps that graph unobservable. The one
+write under `/v0/shared/*` is the `PUT` above; there is no `DELETE` (`405`).
 Revocation stops future reads only — it cannot retract anything the grantee
 already synced to their device; the client is responsible for saying so.
 
 **Grant scope (optional).** The `PUT` body may carry a small JSON object
-narrowing the grant; both fields are optional, and an **absent body** (the
+setting its terms; every field is optional, and an **absent body** (the
 legacy request shape) is an unscoped, no-expiry grant — full read, forever,
 exactly as before. So a client that never sends a body and one that does coexist
 with no version bump, and no stored grant migrates. Because the auth preimage
@@ -1032,7 +1040,8 @@ other body.
 
 ```
 { "prefixes": ["ev-", "att-"],   // blob-id prefix allowlist (optional)
-  "expires_at": 1798761600 }     // Unix seconds (optional)
+  "expires_at": 1798761600,      // Unix seconds (optional)
+  "write": true }                // may also write (optional, default false)
 ```
 
 - **`prefixes`** — a blob-id prefix allowlist. When present and non-empty, the
@@ -1053,6 +1062,18 @@ other body.
   path, so the two-404 non-leak rule keeps holding — a probing caller cannot tell
   an expired grant from a revoked one or one that never existed. Absent means the
   grant lives until revoked; there is no default expiry.
+- **`write`** — whether the grantee may also store blobs. Absent means no, whatever
+  the rest of the grant says. A relay from before this field ignores it, so a
+  client checks for the `co-writes` capability before relying on it.
+
+**Writing.** A grantee with `write` may `PUT` only ids that begin with
+`co-{their own key}-` (64 lowercase hex chars). Every owner blob and every other
+writer's blob is outside that prefix, so none can be replaced or removed this way;
+such an id is `403`, as is any write under a grant without the flag. Without a live
+grant it is the usual `404`. Revoking or expiring a grant ends writing with
+reading, and leaves what was written. The relay stores sealed bytes, so this is all
+it can check: whether the author held the role, and whether the entry is in a
+category they were given, is for each reading app to decide.
 
 Since `PUT` is an idempotent **upsert**, re-issuing a grant for an existing
 grantee replaces its scope in place — the mechanism for re-scoping a live grant.

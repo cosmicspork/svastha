@@ -5,6 +5,9 @@
 //! already synced to the grantee's device. See `docs/ARCHITECTURE.md`, "Vaults
 //! and grants".
 //!
+//! A grant may also carry a **write** flag, which lets the grantee add blobs in
+//! an area of their own (see [`writer_prefix`]).
+//!
 //! A grant may carry two **optional**, relay-enforced constraints (see the
 //! [`Grant`] type): a blob-id **prefix allowlist** and an **expiry**. Both are
 //! evaluated against metadata the relay already holds — prefixes are the routing
@@ -38,6 +41,17 @@ pub struct Grant {
     /// behaves exactly as if it did not exist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<u64>,
+    /// Whether the grantee may also store blobs in the vault, under ids that
+    /// start with [`writer_prefix`] and nowhere else. Absent means read only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write: bool,
+}
+
+/// The ids `writer` may store blobs under in a vault that is not theirs. Their
+/// own key is in it, so no writer can touch what the owner or another writer put
+/// there.
+pub fn writer_prefix(writer: &[u8; 32]) -> String {
+    format!("co-{}-", hex::encode(writer))
 }
 
 impl Grant {
@@ -91,6 +105,7 @@ mod tests {
         Grant {
             prefixes: prefixes.iter().map(|s| s.to_string()).collect(),
             expires_at,
+            write: false,
         }
     }
 
@@ -119,5 +134,13 @@ mod tests {
         assert_eq!(serde_json::to_string(&Grant::default()).unwrap(), "{}");
         let decoded: Grant = serde_json::from_str("{}").unwrap();
         assert_eq!(decoded, Grant::default());
+        assert!(!decoded.write);
+
+        let writer = Grant {
+            write: true,
+            ..Grant::default()
+        };
+        let stored = serde_json::to_string(&writer).unwrap();
+        assert_eq!(serde_json::from_str::<Grant>(&stored).unwrap(), writer);
     }
 }
