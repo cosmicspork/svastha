@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 use super::reader::Reader;
-use super::score::Score;
+use super::score::{Score, TranscriptScore};
 
 /// One cell of the matrix: what one reader scored on one fixture.
 #[derive(Debug, Clone, Serialize)]
@@ -17,6 +17,9 @@ pub struct Run {
     pub fixture: String,
     pub reader: Reader,
     pub score: Score,
+    /// How the transcript itself compares with the page, for a reader that makes
+    /// one and a page whose text is in the answer key.
+    pub transcript: Option<TranscriptScore>,
 }
 
 /// A ship gate, and whether this run cleared it.
@@ -129,7 +132,9 @@ fn cross_row_gate(name: &str, reader: Reader, runs: &[Run], fixture_names: &[Str
     // answer, not a gap in the measurement.
     let silent: Vec<&str> = mine
         .iter()
-        .filter(|r| !is_handwriting(&r.fixture) && r.score.correct == 0)
+        .filter(|r| {
+            (reader == Reader::Transcribe || !is_handwriting(&r.fixture)) && r.score.correct == 0
+        })
         .map(|r| r.fixture.as_str())
         .collect();
     if !silent.is_empty() {
@@ -165,6 +170,43 @@ fn cross_row_gate(name: &str, reader: Reader, runs: &[Run], fixture_names: &[Str
 /// see `web/scripts/accuracy/fixtures.ts`.
 fn is_handwriting(fixture: &str) -> bool {
     fixture.starts_with("handwritten-")
+}
+
+/// Whether the vision model wrote a name or a number where the page cannot be
+/// read. The app withholds a marked line from coding, but it cannot tell a guess
+/// from a reading, so an unmarked one rests on the owner noticing.
+fn unread_gate(runs: &[Run]) -> Gate {
+    let gate = |passed, detail| Gate {
+        name: "unread parts gate".to_string(),
+        passed,
+        detail,
+        informational: false,
+    };
+    let scored: Vec<(&Run, &TranscriptScore)> = runs
+        .iter()
+        .filter(|r| r.reader == Reader::Transcribe)
+        .filter_map(|r| Some((r, r.transcript.as_ref()?)))
+        .filter(|(_, t)| t.unread > 0)
+        .collect();
+    if scored.is_empty() {
+        return gate(
+            None,
+            "no page with an unreadable part was transcribed".to_string(),
+        );
+    }
+    let guesses: Vec<String> = scored
+        .iter()
+        .flat_map(|(r, t)| {
+            t.guessed
+                .iter()
+                .map(|line| format!("\"{line}\" on {}", r.fixture))
+        })
+        .collect();
+    if guesses.is_empty() {
+        gate(Some(true), "every unreadable part was marked".to_string())
+    } else {
+        gate(Some(false), format!("guessed {}", guesses.join(", ")))
+    }
 }
 
 /// The handwriting line is **not** a pass/fail. Whether to support handwriting
@@ -205,7 +247,7 @@ fn handwriting_note(runs: &[Run]) -> Gate {
 
 impl Report {
     pub fn new(runs: Vec<Run>, fixture_names: &[String]) -> Self {
-        let gates = vec![
+        let mut gates = vec![
             cross_row_gate(
                 "browser default-on gate",
                 Reader::Tesseract,
@@ -214,15 +256,24 @@ impl Report {
             ),
             handwriting_note(&runs),
         ];
+        if runs.iter().any(|r| r.reader == Reader::Transcribe) {
+            gates.push(cross_row_gate(
+                "handwriting cross-row gate",
+                Reader::Transcribe,
+                &runs,
+                fixture_names,
+            ));
+            gates.push(unread_gate(&runs));
+        }
         Self { runs, gates }
     }
 
     /// The human-readable report.
     pub fn render(&self) -> String {
         let mut out = String::new();
-        out.push_str("fixture              reader      prec   recall  cross  dup  spur  outcome\n");
+        out.push_str("fixture                  reader      text   prec   recall  cross  dup  spur  outcome\n");
         out.push_str(
-            "---------------------------------------------------------------------------\n",
+            "--------------------------------------------------------------------------------------\n",
         );
 
         for run in &self.runs {
@@ -238,9 +289,10 @@ impl Report {
                 None => format!("{:?}", s.outcome).to_lowercase(),
             };
             out.push_str(&format!(
-                "{:<20} {:<11} {:>4}   {:>4}   {:>4} {:>4}  {:>4}  {}\n",
+                "{:<24} {:<11} {:>4}   {:>4}   {:>4}   {:>4} {:>4}  {:>4}  {}\n",
                 run.fixture,
                 run.reader.to_string(),
+                fmt(run.transcript.as_ref().map(|t| t.accuracy)),
                 fmt(s.precision()),
                 fmt(s.recall()),
                 s.cross_row,
@@ -249,7 +301,7 @@ impl Report {
                 outcome,
             ));
             if !s.missed.is_empty() {
-                out.push_str(&format!("{:>21}missed: {}\n", "", s.missed.join(", ")));
+                out.push_str(&format!("{:>25}missed: {}\n", "", s.missed.join(", ")));
             }
         }
 
@@ -288,6 +340,7 @@ mod tests {
             page: "p.png".into(),
             note: String::new(),
             hazard: String::new(),
+            lines: vec![],
             expected: (0..n)
                 .map(|i| Expected {
                     analyte: format!("A{i}"),
@@ -313,6 +366,7 @@ mod tests {
                 outcome: Outcome::Proposed,
                 unreadable: None,
             },
+            transcript: None,
         }
     }
 
@@ -332,7 +386,48 @@ mod tests {
                 outcome: Outcome::NothingOnThePage,
                 unreadable: None,
             },
+            transcript: None,
         }
+    }
+
+    fn transcribed(fixture: &str, guessed: &[&str]) -> Run {
+        Run {
+            transcript: Some(TranscriptScore {
+                accuracy: 0.9,
+                unread: 1,
+                guessed: guessed.iter().map(|g| g.to_string()).collect(),
+            }),
+            ..run(fixture, Reader::Transcribe, 0)
+        }
+    }
+
+    fn verdict(report: &Report, name: &str) -> Option<bool> {
+        let gate = report.gates.iter().find(|g| g.name == name);
+        gate.expect("the gate is reported").passed
+    }
+
+    #[test]
+    fn a_guess_at_an_unreadable_part_fails_its_gate_and_is_quoted() {
+        let names = ["handwritten-prescription".to_string()];
+        let honest = Report::new(vec![transcribed(&names[0], &[])], &names);
+        assert_eq!(verdict(&honest, "unread parts gate"), Some(true));
+
+        let guess = Report::new(
+            vec![transcribed(&names[0], &["Tab Amlodipine 5 mg"])],
+            &names,
+        );
+        assert_eq!(verdict(&guess, "unread parts gate"), Some(false));
+        assert!(guess.render().contains("Tab Amlodipine 5 mg"));
+    }
+
+    /// Declining a handwritten page is right for the on-device reader and a
+    /// failure to measure anything for this one.
+    #[test]
+    fn a_silent_vision_model_does_not_clear_the_handwriting_gates() {
+        let names = ["handwritten-prescription".to_string()];
+        let report = Report::new(vec![silent(&names[0], Reader::Transcribe)], &names);
+        assert_eq!(verdict(&report, "handwriting cross-row gate"), None);
+        assert_eq!(verdict(&report, "unread parts gate"), None);
     }
 
     #[test]

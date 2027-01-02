@@ -18,10 +18,14 @@
     readAndPropose,
     GAVE_UP_TEXT,
     ReadingOffError,
+    UnsurePageError,
     type ReadNotice,
     type ReadNoticeAction,
   } from '../lib/read-page'
   import { enableAssets, loadManifest, downloadBytes } from '../lib/ocr-assets'
+  import { endpointHost, loadConfig } from '../lib/inference'
+  import { transcriptsByPage } from '../lib/transcripts'
+  import TranscriptScreen, { type TranscriptStart } from './TranscriptScreen.svelte'
   import { navigate } from '../lib/router.svelte'
   import TagChips from './TagChips.svelte'
   import { focusedEventId } from '../lib/spine-focus'
@@ -258,6 +262,21 @@
   let readNotice = $state<ReadNotice | null>(null)
   let readPages = $state<Set<string>>(new Set())
 
+  // The transcript screen, drawn over the viewer for one of its pages.
+  let transcriptScreen = $state<{ page: AttachmentRef; start: TranscriptStart } | null>(null)
+  const transcripts = $derived(readonly ? new Map() : transcriptsByPage(events, hiddenEvents))
+
+  function openTranscript(page: AttachmentRef, start: TranscriptStart): void {
+    transcriptScreen = { page, start }
+  }
+
+  async function reloadAfterTranscript(): Promise<void> {
+    // Kept until now, so that turning the consent down leaves the offer.
+    readNotice = null
+    ownEvents = await allEvents()
+    await loadCuration()
+  }
+
   const dismiss: ReadNoticeAction = {
     label: 'Close',
     kind: 'ghost',
@@ -347,6 +366,7 @@
     err: unknown,
   ): Promise<ReadNotice> {
     const text = err instanceof Error ? err.message : 'Could not read this page.'
+    if (err instanceof UnsurePageError) return unsureNotice({ sha256, mime }, err)
     if (!(err instanceof ReadingOffError)) return { sha256, tone: 'error', text, actions: [dismiss] }
     return {
       sha256,
@@ -366,6 +386,45 @@
           },
         },
       ],
+    }
+  }
+
+  /** What to do about a page this device could not read. Nothing has been sent,
+   * and nothing is unless the owner picks the vision model here. */
+  async function unsureNotice(page: AttachmentRef, err: UnsurePageError): Promise<ReadNotice> {
+    const config = await loadConfig()
+    const byHand: ReadNoticeAction = {
+      label: err.found.length > 0 ? 'Correct the text it found' : 'Type it in myself',
+      kind: 'tonal',
+      onclick: () =>
+        openTranscript(page, {
+          kind: 'lines',
+          lines: err.found,
+          method: err.found.length > 0 ? 'ocr' : 'typed',
+        }),
+    }
+    const vision: ReadNoticeAction = config?.visionModel
+      ? {
+          label: 'Read with your vision model',
+          kind: 'primary',
+          onclick: () => openTranscript(page, { kind: 'vision' }),
+        }
+      : {
+          label: 'Set up a vision model',
+          kind: 'primary',
+          onclick: () => {
+            viewerEntry = null
+            navigate('#/settings/ai')
+          },
+        }
+    return {
+      sha256: page.sha256,
+      tone: 'error',
+      text: err.message,
+      detail: config?.visionModel
+        ? `Your vision model can read handwriting. That sends the picture of this page to ${endpointHost(config.endpoint)}, and only when you choose it.`
+        : "To read handwriting, the app can send a page's picture to a vision model you choose. None is set up.",
+      actions: [vision, byHand, dismiss],
     }
   }
 
@@ -519,8 +578,28 @@
       onread={readPage}
       notice={readNotice}
       {readPages}
+      transcribed={new Set(transcripts.keys())}
+      ontranscript={readonly
+        ? undefined
+        : (page) => openTranscript(page, { kind: 'saved', transcript: transcripts.get(page.sha256)! })}
+      covered={transcriptScreen !== null}
       onclose={() => (viewerEntry = null)}
     />
+    {#if transcriptScreen}
+      <TranscriptScreen
+        page={transcriptScreen.page}
+        start={transcriptScreen.start}
+        caption={viewerEntry.label}
+        effectiveAt={viewerEntry.effective_at}
+        onsaved={reloadAfterTranscript}
+        onproposals={() => {
+          transcriptScreen = null
+          viewerEntry = null
+          navigate('#/proposals')
+        }}
+        onclose={() => (transcriptScreen = null)}
+      />
+    {/if}
   {/if}
 
   {#if itemsEntry}

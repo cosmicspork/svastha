@@ -1,0 +1,45 @@
+{
+  "page": "handwritten-labs.png",
+  "note": "SYNTHETIC HAND-STYLE — a handwriting face with per-glyph jitter, not real handwriting.",
+  "hazard": "A table in a loose hand, for the cross-row mistake: every value on it is plausible for a neighbouring row to a reader that loses its place.",
+  "synthetic": true,
+  "lines": [
+    "Springfield Family Practice",
+    "Patient: Synthetic Test",
+    "Collected: 2026-12-21",
+    "Bloods",
+    "Analyte Result Unit Reference",
+    "Sodium 139 mmol/L 135-145",
+    "Potassium 4.1 mmol/L 3.5-5.1",
+    "Chloride 104 mmol/L 98-107",
+    "Glucose 105 mg/dL 70-99",
+    "Creatinine 0.9 mg/dL 0.6-1.2"
+  ],
+  "expected": [
+    {
+      "analyte": "Sodium",
+      "value": "139",
+      "unit": "mmol/L"
+    },
+    {
+      "analyte": "Potassium",
+      "value": "4.1",
+      "unit": "mmol/L"
+    },
+    {
+      "analyte": "Chloride",
+      "value": "104",
+      "unit": "mmol/L"
+    },
+    {
+      "analyte": "Glucose",
+      "value": "105",
+      "unit": "mg/dL"
+    },
+    {
+      "analyte": "Creatinine",
+      "value": "0.9",
+      "unit": "mg/dL"
+    }
+  ]
+}
