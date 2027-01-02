@@ -145,6 +145,15 @@ describe('validateBundle', () => {
   const signer = b64url(signerBytes)
   const signerHex = Array.from(signerBytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
+  it('reads when a live link ends, and takes any other shape for a snapshot', () => {
+    const live = (value: unknown) =>
+      validateBundle(JSON.stringify({ v: 1, created_at: 'x', signer, events: [], live: value }))!.live
+    expect(live({ ends: '2027-04-01T00:00:00.000Z' })).toEqual({ ends: '2027-04-01T00:00:00.000Z' })
+    for (const bad of [null, true, [], {}, { ends: 5 }, { ends: 'soon' }, { ends: '' }, '2027-04-01']) {
+      expect(live(bad)).toBeUndefined()
+    }
+  })
+
   it('accepts a v1 bundle and hex-decodes the signer', () => {
     const json = JSON.stringify({ v: 1, created_at: '2026-07-14T00:00:00Z', signer, events: [] })
     const v = validateBundle(json)
