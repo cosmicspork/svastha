@@ -9,7 +9,6 @@
 
 import type { Locator, Page, Route } from '@playwright/test'
 import type { Cleanup } from './stage'
-import { PASSPHRASE } from '../helpers'
 
 export type Size = 'phone' | 'desktop'
 export type Scheme = 'light' | 'dark'
@@ -315,6 +314,9 @@ const both =
     await a()
     await b()
   }
+
+/** `helpers.ts`'s, which the app's type check cannot import. */
+const PASSPHRASE = 'correct horse battery staple'
 
 /** Seal a throwaway identity's handoff in the page and point its camera at the
  * QR, as the other device would show it. Returns the one-time code. */
