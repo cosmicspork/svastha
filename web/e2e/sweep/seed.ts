@@ -1,6 +1,8 @@
 import { expect, type Browser, type Page } from '@playwright/test'
 import {
   onboardViaUI,
+  exchangeCode,
+  shareWith,
   connectRelayViaUI,
   openLog,
   logBP,
@@ -207,24 +209,6 @@ async function seedAnswer(page: Page): Promise<void> {
   await page.getByTestId('search-input').fill('How has my blood pressure been lately?')
   await page.getByTestId('search-send').click()
   await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible()
-}
-
-/** Set this identity's display name on Your people and return its exchange
- * code (`…:<ed25519 hex>:…`). */
-async function exchangeCode(page: Page, name: string): Promise<string> {
-  await page.evaluate(() => (window.location.hash = '#/share/people'))
-  await page.getByTestId('display-name').fill(name)
-  await expect(page.getByTestId('my-code')).toContainText(encodeURIComponent(name))
-  return (await page.getByTestId('my-code').innerText()).trim()
-}
-
-/** Share this identity's record with whoever owns `code`. */
-async function shareWith(page: Page, code: string): Promise<void> {
-  await page.evaluate(() => (window.location.hash = '#/share/people'))
-  await page.getByTestId('enroll-paste').fill(code)
-  await expect(page.getByTestId('enroll-fingerprint')).toBeVisible()
-  await page.getByTestId('enroll-submit').click()
-  await expect(page.getByTestId('enroll-done')).toBeVisible()
 }
 
 /** Bailey shares their record with the owner and the owner accepts (so the

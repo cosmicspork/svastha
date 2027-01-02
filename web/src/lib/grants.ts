@@ -8,6 +8,17 @@
 // client, so the graph assembly and enrollment persistence unit-test under node
 // vitest; the crypto/relay steps of enrollment ride injected boundaries.
 import { get, put } from './db'
+import {
+  currentStatement,
+  ownRoles,
+  stateRole,
+  accessFrom,
+  type Access,
+  type Role,
+  type RoleDeps,
+  type RoleStatement,
+} from './roles'
+import type { Category } from './category'
 import { sealKeyHandoff, keyHandoffItemId, type SealingIdentity, type WrappableKeyring } from './keyring'
 
 /** `node` is a processing node's grant. The app no longer issues one, but one
@@ -16,8 +27,8 @@ import { sealKeyHandoff, keyHandoffItemId, type SealingIdentity, type WrappableK
 export type GrantKind = 'household' | 'node'
 
 /** Default blob-id prefix scopes for a grant (design §4): a household member
- * reads the record and its captured documents. */
-export const HOUSEHOLD_PREFIXES = ['ev-', 'att-']
+ * reads the record, its captured documents, and the roles the owner stated. */
+export const HOUSEHOLD_PREFIXES = ['ev-', 'att-', 'role-']
 
 /** Local record of a grant this device issued — the relay returns only the ed
  * list, so the label, kind, scope, and the grantee's X25519 key (needed to
@@ -64,6 +75,12 @@ export interface OutgoingGrant {
    * scopes (or from another device): it works, but its scope and the grantee's
    * X25519 key are unknown here, so it cannot be auto-re-keyed on rotation. */
   legacy: boolean
+  /** What the owner's statement in force gives them. */
+  access: Access
+  /** False when this device can neither find a role to replace nor put the grant
+   * again without losing terms it does not know: a grant from before roles, made
+   * on another device. */
+  changeable: boolean
 }
 
 /**
@@ -75,11 +92,17 @@ export interface OutgoingGrant {
 export function buildOutgoing(
   grantees: string[],
   meta: Record<string, GrantMeta>,
+  statements: RoleStatement[] = [],
+  ownerEd = '',
 ): OutgoingGrant[] {
   return grantees
     .map((ed): OutgoingGrant => {
       const m = meta[ed]
-      if (!m) return { ed, label: '', kind: 'household', prefixes: [], legacy: true }
+      const statement = currentStatement(statements, ownerEd, ed)
+      const access = accessFrom(statement)
+      if (!m) {
+        return { ed, label: '', kind: 'household', prefixes: [], legacy: true, access, changeable: !!statement }
+      }
       return {
         ed,
         label: m.label,
@@ -87,6 +110,8 @@ export function buildOutgoing(
         prefixes: m.prefixes,
         expiresAt: m.expiresAt,
         legacy: false,
+        access,
+        changeable: m.kind === 'household',
       }
     })
     .sort((a, b) => a.label.localeCompare(b.label) || (a.ed < b.ed ? -1 : a.ed > b.ed ? 1 : 0))
@@ -109,13 +134,16 @@ export function granteesToReKey(
 
 /** The relay surface enrollment drives — a narrow slice of `RelayClient`. */
 export interface EnrollRelay {
+  putBlob(id: string, blob: Uint8Array): Promise<void>
   putGrant(granteeHex: string, scope?: { prefixes?: string[]; expires_at?: number }): Promise<void>
   putMailbox(recipientHex: string, id: string, blob: Uint8Array): Promise<void>
 }
 
 export interface EnrollParams {
   relay: EnrollRelay
-  identity: SealingIdentity
+  identity: SealingIdentity & RoleDeps['identity']
+  /** Seals the role statement. */
+  key: RoleDeps['key']
   /** The owner's current vault keyring — wrapped to the grantee in the handoff. */
   keyring: WrappableKeyring
   /** The owner's own display name, shown to the grantee as the inviter (the
@@ -126,6 +154,8 @@ export interface EnrollParams {
     x25519: string
     /** Local label the owner assigns this grantee. */
     label: string
+    role: Role
+    categories: Category[]
     /** Optional expiry in Unix seconds (per-grant opt-in). */
     expiresAt?: number
   }
@@ -133,14 +163,21 @@ export interface EnrollParams {
 }
 
 /**
- * Enroll a grantee (design §4/§7): PUT a scoped grant, deposit the vault keyring
+ * Enroll a grantee (design §4/§7): state their role, PUT a scoped grant, deposit the vault keyring
  * re-wrapped to them in a signed `key_handoff`, and record the grant locally.
+ *
+ * The role goes first. A grant without one reads as a viewer of everything, so
+ * the other order would leave a moment when they could pull the whole record.
  */
 export async function enrollGrantee(params: EnrollParams): Promise<void> {
   const { relay, identity, keyring, grantee } = params
   const now = params.now ?? Date.now()
   const prefixes = [...HOUSEHOLD_PREFIXES]
 
+  await stateRole(
+    { relay, identity, key: params.key, now },
+    { grantee: grantee.ed, role: grantee.role, categories: grantee.categories, open: true },
+  )
   await relay.putGrant(grantee.ed, { prefixes, expires_at: grantee.expiresAt })
 
   const envelope = sealKeyHandoff(identity, keyring, grantee.x25519, params.ownerLabel, now)
@@ -155,4 +192,34 @@ export async function enrollGrantee(params: EnrollParams): Promise<void> {
     expiresAt: grantee.expiresAt,
     issuedAt: new Date(now).toISOString(),
   })
+}
+
+// --- changing and closing a role ---
+
+/** Give a person who already has a grant another role or other categories. */
+export async function changeRole(
+  deps: RoleDeps & { relay: EnrollRelay },
+  ed: string,
+  role: Role,
+  categories: Category[],
+): Promise<void> {
+  const meta = (await getGrantMeta())[ed]
+  if (meta && !meta.prefixes.includes('role-')) {
+    // From before roles: let them fetch statements, or this one never reaches
+    // them. The PUT replaces the grant's terms, so it carries the expiry over.
+    const prefixes = [...meta.prefixes, 'role-']
+    await deps.relay.putGrant(ed, { prefixes, expires_at: meta.expiresAt })
+    await putGrantMeta({ ...meta, prefixes })
+  } else if (!meta && !currentStatement(await ownRoles(), deps.identity.ed25519_public_hex, ed)) {
+    throw new Error('Change this from the device you shared from.')
+  }
+  await stateRole(deps, { grantee: ed, role, categories, open: true })
+}
+
+/** State that a person has no role any more. Called before the grant goes, so
+ * that a revocation that stops halfway has already taken the role back. */
+export async function closeRole(deps: RoleDeps, ed: string): Promise<void> {
+  const current = currentStatement(await ownRoles(), deps.identity.ed25519_public_hex, ed)
+  if (!current?.open) return
+  await stateRole(deps, { grantee: ed, role: accessFrom(current).role, categories: [], open: false })
 }

@@ -34,6 +34,7 @@
     type PendingInvite,
     type Share,
   } from '../lib/shared'
+  import ShareScope from '../components/ShareScope.svelte'
   import InstallSheet from '../components/InstallSheet.svelte'
   import Sparkline from '../components/Sparkline.svelte'
   import { shouldNudgeInstall, dismissInstallNudge } from '../lib/install'
@@ -327,6 +328,7 @@
         </section>
       {/if}
     {/if}
+    {#if share}<ShareScope {share} />{/if}
   </div>
 {/if}
 

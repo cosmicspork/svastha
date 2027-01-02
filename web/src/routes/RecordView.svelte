@@ -4,6 +4,7 @@
   import { navigate } from '../lib/router.svelte'
   import { getShare, sharedEventsFor, type Share } from '../lib/shared'
   import type { StoredEvent } from '../lib/events'
+  import ShareScope from '../components/ShareScope.svelte'
   import Spine from '../components/Spine.svelte'
   import ClinicianSummary from '../components/ClinicianSummary.svelte'
 
@@ -53,5 +54,6 @@
     {:else}
       <ClinicianSummary {events} readonly timelineHref={`#/person/${ed}/timeline`} />
     {/if}
+    <ShareScope {share} />
   {/if}
 {/if}

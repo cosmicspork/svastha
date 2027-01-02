@@ -31,10 +31,10 @@ vi.mock('../svastha', () => {
     if (signature === 'undecodable') throw new Error('unknown variant `medication_dose`')
     return signature === 'ok'
   }
-  return { WasmKeyring: FakeKeyring, verify_event }
+  return { WasmKeyring: FakeKeyring, verify_event, verify_role: verify_event }
 })
 
-import { deleteDb, get } from '../db'
+import { deleteDb, get, put } from '../db'
 import { BATCH_PULL_THRESHOLD, type BatchBlob, type BlobBodyPage } from '../blob-batch'
 import {
   listShares,
@@ -342,4 +342,141 @@ describe('pullShared skips a blob it cannot apply', () => {
       expect(stored.size).toBe(many.length - 1)
     })
   }
+})
+
+describe('pullShared keeps to the role the owner stated', () => {
+  const ME = 'd'.repeat(64)
+  const me = { ed25519_public_hex: ME } as unknown as WasmIdentity
+  const json = (o: unknown) => utf8(JSON.stringify(o))
+  const event = (id: string, over: object) => json({ event: { id, kind: 'observation', ...over }, author: OWNER_ED, signature: 'ok' })
+  const role = (id: string, over: object = {}) =>
+    json({ id, author: OWNER_ED, signature: 'ok', grantee: ME, role: 'viewer', categories: ['vital'], open: true, issued_at: 1, ...over })
+
+  let blobs: Record<string, Uint8Array>
+  let fetched: string[]
+  let attSha: string
+
+  beforeEach(async () => {
+    attSha = await sha256Hex(ATT_BYTES)
+    fetched = []
+    blobs = {
+      [`att-${attSha}`]: sealedAttachment(),
+      'ev-bp': event('bp', { code: { system: 'http://loinc.org', code: '8480-6' } }),
+      'ev-note': event('note', { kind: 'document', value: { attachment: { sha256: attSha } } }),
+      'role-r1': role('r1'),
+    }
+    await putShare(fakeShare())
+  })
+
+  function use(batched = false) {
+    async function* frames(): AsyncGenerator<BatchBlob> {
+      for (const id of Object.keys(blobs)) yield { id, blob: blobs[id] }
+    }
+    const client = fakeSharingClient({
+      listSharedBlobs: async () => Object.keys(blobs),
+      getSharedBlob: async (_owner, id) => {
+        fetched.push(id)
+        return blobs[id] ?? null
+      },
+    })
+    configureSharing(
+      batched
+        ? Object.assign(client, {
+            listSharedBlobsWithBodies: async () => ({ kind: 'page', next: null, blobs: frames() }) as BlobBodyPage,
+          })
+        : client,
+      me,
+    )
+  }
+  const stored = async () => (await sharedEventsFor(OWNER_ED)).map((e) => e.event.id).sort()
+
+  it('stores only entries in the named categories, and no document behind another', async () => {
+    use()
+    await pullShared()
+    expect(await stored()).toEqual(['bp'])
+    expect(await get('attachments', attSha)).toBeUndefined()
+    expect(fetched).not.toContain(`att-${attSha}`)
+  })
+
+  it('does the same on the batched walk', async () => {
+    for (let i = 0; i < BATCH_PULL_THRESHOLD; i++) blobs[`ev-m${i}`] = event(`m${i}`, { kind: 'nutrition_intake' })
+    use(true)
+    await pullShared()
+    expect(await stored()).toEqual(['bp'])
+    expect(await get('attachments', attSha)).toBeUndefined()
+  })
+
+  it('does not fetch a left-out entry again on the next pull', async () => {
+    use()
+    await pullShared()
+    fetched = []
+    await pullShared()
+    expect(fetched).toEqual([])
+  })
+
+  it('removes what a narrower role no longer covers, and brings it back when widened', async () => {
+    blobs['role-r1'] = role('r1', { categories: ['vital', 'note'] })
+    use()
+    await pullShared()
+    expect(await stored()).toEqual(['bp', 'note'])
+    expect(await get('attachments', attSha)).toBeDefined()
+
+    blobs['role-r2'] = role('r2', { issued_at: 2 })
+    await pullShared()
+    expect(await stored()).toEqual(['bp'])
+    expect(await get('attachments', attSha)).toBeUndefined()
+
+    blobs['role-r3'] = role('r3', { issued_at: 3, categories: ['vital', 'note'] })
+    await pullShared()
+    expect(await stored()).toEqual(['bp', 'note'])
+    expect(await get('attachments', attSha)).toBeDefined()
+  })
+
+  it("keeps a document the reader's own record also holds", async () => {
+    blobs['role-r1'] = role('r1', { categories: ['note'] })
+    use()
+    await pullShared()
+    await put('events', JSON.parse(new TextDecoder().decode(event('mine', { value: { attachment: { sha256: attSha } } }))))
+    blobs['role-r2'] = role('r2', { issued_at: 2 })
+    await pullShared()
+    expect(await get('attachments', attSha)).toBeDefined()
+  })
+
+  it('ignores a wider role signed by someone else, or with a broken signature', async () => {
+    const wide = { issued_at: 9, categories: ['vital', 'note'] }
+    blobs['role-f1'] = role('f1', { ...wide, author: ME })
+    blobs['role-f2'] = role('f2', { ...wide, signature: 'forged' })
+    blobs['role-f3'] = role('not-f3', wide)
+    use()
+    await pullShared()
+    expect(await stored()).toEqual(['bp'])
+  })
+
+  it('takes nothing while a listed role cannot be fetched', async () => {
+    use()
+    const client = fakeSharingClient({
+      listSharedBlobs: async () => Object.keys(blobs),
+      getSharedBlob: async (_owner, id) => (id === 'role-r1' ? null : blobs[id]),
+    })
+    configureSharing(client, me)
+    await pullShared()
+    expect(await stored()).toEqual([])
+  })
+
+  it('takes nothing new under a closed role and keeps what it had', async () => {
+    use()
+    await pullShared()
+    blobs['ev-bp2'] = event('bp2', { code: { system: 'http://loinc.org', code: '8480-6' } })
+    blobs['role-r2'] = role('r2', { issued_at: 2, open: false, categories: [] })
+    await pullShared()
+    expect(await stored()).toEqual(['bp'])
+    expect((await listShares())[0].stale).toBe(true)
+  })
+
+  it('reads a grant from before roles in full', async () => {
+    delete blobs['role-r1']
+    use()
+    await pullShared()
+    expect(await stored()).toEqual(['bp', 'note'])
+  })
 })

@@ -4,7 +4,7 @@
   import { navigate, route } from '../lib/router.svelte'
   import { listShares, type Share } from '../lib/shared'
   import { fingerprint } from '../lib/exchange'
-  import { initials } from '../lib/today'
+  import Avatar from './Avatar.svelte'
   import Sheet from './Sheet.svelte'
 
   // Whose record is open, on every screen, and the way to another one.
@@ -45,12 +45,6 @@
   }
 </script>
 
-{#snippet avatar(name: string, color: 'a' | 'b')}
-  <span class="avatar" style:background="var(--person-{color})" aria-hidden="true">
-    {#if name}{initials(name)}{:else}<Icon name="user" />{/if}
-  </span>
-{/snippet}
-
 <button
   type="button"
   class="chip"
@@ -59,7 +53,7 @@
   onclick={openSheet}
   data-testid="person-chip"
 >
-  {@render avatar(ed ? (person?.label ?? '') : ownName, ed ? (person?.hue ?? 'b') : hue)}
+  <Avatar name={ed ? (person?.label ?? '') : ownName} hue={ed ? (person?.hue ?? 'b') : hue} />
   <b>{shown}</b>
   <Icon name="down" />
 </button>
@@ -70,7 +64,7 @@
     <ul>
       <li>
         <button type="button" aria-current={ed ? undefined : 'true'} onclick={() => pick('#/')} data-testid="open-own">
-          {@render avatar(ownName, hue)}
+          <Avatar name={ownName} {hue} />
           <span class="body">
             <b>{ownName || 'My record'}</b>
             <span class="muted">Your record{ed ? '' : ', open now'}</span>
@@ -85,7 +79,7 @@
             onclick={() => pick(`#/person/${share.ownerEd}`)}
             data-testid="open-person-{share.ownerEd}"
           >
-            {@render avatar(share.label, share.hue)}
+            <Avatar name={share.label} hue={share.hue} />
             <span class="body">
               <b>{nameOf(share)}</b>
               <span class="muted">
@@ -118,18 +112,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .avatar {
-    flex: none;
-    display: grid;
-    place-items: center;
-    width: 34px;
-    height: 34px;
-    border-radius: 50%;
-    color: var(--bg);
-    font-family: var(--font-data);
-    font-size: var(--text-sm);
   }
 
   h2 {

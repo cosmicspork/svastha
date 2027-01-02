@@ -387,6 +387,8 @@ export async function importEncryptedExport(
       // On a file import the relay may hold neither record, so it must converge
       // on the post-merge winner regardless of which side won here.
       toEnqueue.push(id)
+    } else if (id.startsWith('role-')) {
+      if (outcome === 'new') toEnqueue.push(id)
     } else {
       summary.unknown.push(id)
     }
