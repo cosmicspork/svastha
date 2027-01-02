@@ -326,7 +326,7 @@
       {#if result.truncated}
         <p class="muted more" data-testid="search-truncated">Showing the first {result.hits.length} matches — refine your search to narrow them.</p>
       {/if}
-    {:else if !meaningOn || (!looking && !indexing && close.length === 0)}
+    {:else if ready && (!meaningOn || (!looking && !indexing && close.length === 0))}
       <p class="muted" data-testid="search-empty">No matches for “{query}”.</p>
     {/if}
     {#if meaningOn && (looking || indexing || close.length > 0)}
