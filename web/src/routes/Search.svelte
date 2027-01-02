@@ -330,7 +330,7 @@
       {#if looking || indexing}
         <p class="muted more" role="status" data-testid="search-meaning-waiting">
           {indexing && indexed < events.length
-            ? `Reading your entries for the first time: ${indexed} of ${events.length}.`
+            ? `Reading your entries: ${indexed} of ${events.length}.`
             : `Looking through ${events.length} entries on this device.`}
         </p>
       {/if}

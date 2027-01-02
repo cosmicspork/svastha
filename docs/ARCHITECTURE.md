@@ -44,8 +44,9 @@ What Svastha deliberately does not do, and why:
 - **Seeds are never co-held between capable adults.** Whoever holds a seed can
   never be revoked, so shared management is a grant, not a second seed holder.
 
-Reversed on 30 December 2026. None of these is built yet, and until each lands
-the sections below describe what the code does today:
+Reversed on 30 December 2026. Search by meaning is built (see "Reading and
+answering"). The others are not, and until each lands the sections below describe
+what the code does today:
 
 - **One writer per vault.** A co-manager, set up deliberately by the owner, will
   write into the owner's vault under their own key

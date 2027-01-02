@@ -794,7 +794,7 @@ export const STATES: SweepState[] = [
     title: 'Search by meaning: results',
     arrange: (page) => withMeaning(page),
     act: async (page) => {
-      await byId(page, 'search-input').fill('headache')
+      await byId(page, 'search-input').fill('headaches')
       await byId(page, 'search-meaning-hit').first().waitFor()
       await byId(page, 'search-meaning-waiting').waitFor({ state: 'detached' })
     },
