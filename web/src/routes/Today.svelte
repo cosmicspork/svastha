@@ -37,8 +37,7 @@
     type Share,
   } from '../lib/shared'
   import InstallSheet from '../components/InstallSheet.svelte'
-  import MeasureChart from '../components/MeasureChart.svelte'
-  import Sparkline from '../components/Sparkline.svelte'
+  import MeasureTile from '../components/MeasureTile.svelte'
   import { shouldNudgeInstall, dismissInstallNudge } from '../lib/install'
 
   // Your own day, or someone else's with `ed`: theirs is read-only and has none
@@ -191,18 +190,6 @@
   ]
 </script>
 
-{#snippet tileBody(t: Tile)}
-  <span class="name">{t.name}{#if t.flag}<span class="flag" data-testid="today-flag-{t.key}">{t.flag}</span>{/if}</span>
-  <span class="val">{t.value} <span class="unit">{t.unit}</span></span>
-  {#if !tablet.current}<span class="spark"><Sparkline lines={t.spark} bands={t.bands} /></span>{/if}
-  <span class="when">
-    {t.at ? ago(t.at) : 'No date in source'}{#if t.target}<br />Target {t.target}{/if}
-  </span>
-  {#if tablet.current && t.chart}
-    <span class="plot"><MeasureChart {...t.chart} height={150} plain /></span>
-  {/if}
-{/snippet}
-
 {#if ed && loaded && !share}
   <h1>Not shared</h1>
   <p class="muted" data-testid="person-not-shared">No longer shared with you.</p>
@@ -292,13 +279,7 @@
           <ul class="tiles">
             {#each tiles as t (t.key)}
               <li>
-                {#if ed}
-                  <div class="tile" data-testid="today-tile-{t.key}">{@render tileBody(t)}</div>
-                {:else}
-                  <button type="button" class="tile" class:out={t.flag} onclick={() => navigate(measureHref(t.key))} data-testid="today-tile-{t.key}">
-                    {@render tileBody(t)}
-                  </button>
-                {/if}
+                <MeasureTile tile={t} onclick={ed ? undefined : () => navigate(measureHref(t.key))} />
               </li>
             {/each}
           </ul>
@@ -503,67 +484,8 @@
     padding: 0;
   }
 
-  .tile {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-3);
-    width: 100%;
-    padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--surface);
-    color: var(--text);
-    text-align: left;
-  }
-
-  button.tile:hover,
   .counts button:hover {
     border-color: var(--action);
-  }
-
-  .tile.out {
-    border-left: 4px solid var(--flare);
-    padding-left: calc(var(--space-4) - 3px);
-  }
-
-  .name {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-2);
-    color: var(--muted);
-    font-size: var(--text-sm);
-    overflow-wrap: anywhere;
-  }
-
-  .flag {
-    color: var(--flare-ink);
-    font-weight: 700;
-  }
-
-  .val {
-    font-family: var(--font-display);
-    font-size: var(--text-2xl);
-    line-height: 1.1;
-    overflow-wrap: anywhere;
-  }
-
-  .unit {
-    font-family: var(--font-body);
-    font-size: var(--text-sm);
-    color: var(--muted);
-  }
-
-  .when {
-    grid-column: 1;
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-
-  .spark {
-    grid-row: 2 / 4;
-    grid-column: 2;
-    align-self: center;
   }
 
   .counts {
@@ -602,19 +524,9 @@
     border-top: 1px solid var(--border);
   }
 
-  .plot {
-    grid-column: 1 / -1;
-    margin-top: var(--space-2);
-  }
-
   @media screen and (min-width: 720px) {
     .tiles {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-    }
-
-    .tile {
-      height: 100%;
-      align-content: start;
     }
 
     .side {

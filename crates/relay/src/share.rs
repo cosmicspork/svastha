@@ -47,8 +47,14 @@ impl ShareStore for MemoryShareStore {
         sealed_bundle: Vec<u8>,
         created_at: u64,
         expires_at: u64,
-    ) -> io::Result<()> {
-        self.shares.lock().unwrap().insert(
+    ) -> io::Result<bool> {
+        let mut shares = self.shares.lock().unwrap();
+        match shares.get(token) {
+            Some(Entry::Tombstone { .. }) => return Ok(false),
+            Some(Entry::Live { expires_at, .. }) if *expires_at <= created_at => return Ok(false),
+            _ => {}
+        }
+        shares.insert(
             token.to_string(),
             Entry::Live {
                 owner,
@@ -57,7 +63,7 @@ impl ShareStore for MemoryShareStore {
                 expires_at,
             },
         );
-        Ok(())
+        Ok(true)
     }
 
     async fn get(&self, token: &str) -> io::Result<ShareState> {
@@ -171,6 +177,9 @@ impl ShareStore for MemoryShareStore {
 pub struct FsShareStore {
     dir: PathBuf,
     tmp: PathBuf,
+    /// Held across each read-then-write, so an update and a revocation of one
+    /// share cannot interleave.
+    writing: Mutex<()>,
 }
 
 const TAG_LIVE: u8 = 0x00;
@@ -184,7 +193,11 @@ impl FsShareStore {
         let dir = root.as_ref().join("shares");
         let tmp = dir.join(".tmp");
         fs::create_dir_all(&tmp)?;
-        Ok(Self { dir, tmp })
+        Ok(Self {
+            dir,
+            tmp,
+            writing: Mutex::new(()),
+        })
     }
 
     fn path(&self, token: &str) -> PathBuf {
@@ -197,6 +210,14 @@ impl FsShareStore {
         tmp.flush()?;
         tmp.persist(self.path(token)).map_err(|e| e.error)?;
         Ok(())
+    }
+
+    fn read(&self, token: &str) -> io::Result<ShareState> {
+        match fs::read(self.path(token)) {
+            Ok(bytes) => Ok(Self::decode(&bytes).unwrap_or(ShareState::Missing)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ShareState::Missing),
+            Err(e) => Err(e),
+        }
     }
 
     fn encode_live(owner: [u8; 32], created_at: u64, expires_at: u64, bundle: &[u8]) -> Vec<u8> {
@@ -267,19 +288,22 @@ impl ShareStore for FsShareStore {
         sealed_bundle: Vec<u8>,
         created_at: u64,
         expires_at: u64,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
+        let _writing = self.writing.lock().unwrap();
+        match self.read(token)? {
+            ShareState::Tombstone { .. } => return Ok(false),
+            ShareState::Live { expires_at, .. } if expires_at <= created_at => return Ok(false),
+            _ => {}
+        }
         self.write_atomic(
             token,
             &Self::encode_live(owner, created_at, expires_at, &sealed_bundle),
-        )
+        )?;
+        Ok(true)
     }
 
     async fn get(&self, token: &str) -> io::Result<ShareState> {
-        match fs::read(self.path(token)) {
-            Ok(bytes) => Ok(Self::decode(&bytes).unwrap_or(ShareState::Missing)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(ShareState::Missing),
-            Err(e) => Err(e),
-        }
+        self.read(token)
     }
 
     async fn owner(&self, token: &str) -> io::Result<Option<([u8; 32], bool)>> {
@@ -298,7 +322,8 @@ impl ShareStore for FsShareStore {
     }
 
     async fn tombstone(&self, token: &str, reason: TombstoneReason, when: u64) -> io::Result<bool> {
-        match self.get(token).await? {
+        let _writing = self.writing.lock().unwrap();
+        match self.read(token)? {
             ShareState::Live { owner, .. } => {
                 self.write_atomic(token, &Self::encode_tombstone(owner, reason, when))?;
                 Ok(true)
@@ -515,19 +540,78 @@ mod tests {
         run_sweep(&FsShareStore::new(dir.path()).unwrap()).await;
     }
 
-    #[tokio::test]
-    async fn fs_put_replaces_tombstone() {
-        let dir = tempdir().unwrap();
-        let store = FsShareStore::new(dir.path()).unwrap();
+    async fn run_ended_is_final(store: &dyn ShareStore) {
         let o = owner(3);
-        store.put("t", o, b"a".to_vec(), 0, 100).await.unwrap();
+        assert!(store.put("t", o, b"a".to_vec(), 0, 100).await.unwrap());
+        assert!(store.put("t", o, b"b".to_vec(), 50, 200).await.unwrap());
+        assert_live(store.get("t").await.unwrap(), o, b"b");
+        // Lapsed, though nothing has tombstoned it yet.
+        assert!(!store.put("t", o, b"c".to_vec(), 200, 300).await.unwrap());
+        assert_live(store.get("t").await.unwrap(), o, b"b");
+
         store
-            .tombstone("t", TombstoneReason::Revoked, 1)
+            .tombstone("t", TombstoneReason::Revoked, 60)
             .await
             .unwrap();
-        // Create-or-replace revives the token as a fresh live share.
-        store.put("t", o, b"b".to_vec(), 2, 500).await.unwrap();
-        assert_live(store.get("t").await.unwrap(), o, b"b");
+        assert!(!store.put("t", o, b"c".to_vec(), 61, 500).await.unwrap());
+        assert!(matches!(
+            store.get("t").await.unwrap(),
+            ShareState::Tombstone { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn memory_ended_is_final() {
+        run_ended_is_final(&MemoryShareStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn fs_ended_is_final() {
+        let dir = tempdir().unwrap();
+        run_ended_is_final(&FsShareStore::new(dir.path()).unwrap()).await;
+    }
+
+    /// Updates racing one revocation, many times: whoever wins, it ends revoked.
+    #[test]
+    fn a_put_racing_a_revocation_never_undoes_it() {
+        let dir = tempdir().unwrap();
+        let fs = FsShareStore::new(dir.path()).unwrap();
+        let memory = MemoryShareStore::new();
+        let run = |f: &mut dyn FnMut(&tokio::runtime::Runtime)| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            f(&rt);
+        };
+        for store in [&fs as &dyn ShareStore, &memory] {
+            for round in 0..200 {
+                let token = format!("t{round}");
+                let put = |rt: &tokio::runtime::Runtime| {
+                    rt.block_on(store.put(&token, owner(3), b"a".to_vec(), 0, 100))
+                        .unwrap()
+                };
+                run(&mut |rt| assert!(put(rt)));
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        run(&mut |rt| {
+                            for _ in 0..10 {
+                                put(rt);
+                            }
+                        })
+                    });
+                    s.spawn(|| {
+                        run(&mut |rt| {
+                            let ended = store.tombstone(&token, TombstoneReason::Revoked, 1);
+                            assert!(rt.block_on(ended).unwrap());
+                        })
+                    });
+                });
+                run(&mut |rt| {
+                    let state = rt.block_on(store.get(&token)).unwrap();
+                    assert!(matches!(state, ShareState::Tombstone { .. }), "{token}");
+                });
+            }
+        }
     }
 
     async fn run_list_by_owner(store: &dyn ShareStore) {

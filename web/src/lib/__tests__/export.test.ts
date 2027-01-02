@@ -57,6 +57,11 @@ describe('buildPlaintextExport', () => {
     expect(built.curation.map((c) => c.key)).toEqual(['tag:a', 'tag:b', 'tag:c'])
   })
 
+  it('leaves out live links, whose records hold a key that still opens one', () => {
+    const built = buildPlaintextExport([], [curationRecord('live:x'), curationRecord('tag:a')], [], 1, new Date(0))
+    expect(built.curation.map((c) => c.key)).toEqual(['tag:a'])
+  })
+
   it('sorts provenance by sha256', () => {
     const provenance = provenanceMeta([provenanceRecord('c', 1), provenanceRecord('a', 2), provenanceRecord('b', 3)])
     const built = buildPlaintextExport([], [], provenance, 1, new Date(0))

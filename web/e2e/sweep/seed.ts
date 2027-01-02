@@ -180,6 +180,23 @@ async function curate(page: Page): Promise<void> {
       { kind: 'observation', code: loinc('11341-5', 'History of Occupation'), effective_at: at, value: { text: 'Registered nurse' } },
       { kind: 'observation', code: loinc('87729-0', 'History of Occupational hazard'), effective_at: at, value: { text: 'needlesticks' } },
       { kind: 'observation', code: loinc('87729-0', 'History of Occupational hazard'), effective_at: at, value: { text: 'night shifts' } },
+      // No import fixture states how often a medication is taken.
+      {
+        kind: 'medication_statement',
+        code: { system: 'http://www.nlm.nih.gov/research/umls/rxnorm', code: '860975', display: 'Metformin 500 MG Oral Tablet' },
+        effective_at: '2024-02-01T00:00:00+00:00',
+        value: {
+          dosage: {
+            dose: { value: '500', unit: { system: 'http://unitsofmeasure.org', code: 'mg' } },
+            text: null,
+            frequency: '2',
+            period: '1',
+            period_unit: 'd',
+            when: 'AC',
+            as_needed: null,
+          },
+        },
+      },
     ])
   })
 }
@@ -296,6 +313,55 @@ async function seedDoctorLink(page: Page): Promise<string> {
   return frag
 }
 
+async function createLiveLink(page: Page, label: string): Promise<string> {
+  await page.evaluate(() => (window.location.hash = '#/share/doctor'))
+  await page.getByTestId('new-doctor-link').click()
+  await page.getByTestId('share-keep-current').click()
+  await page.getByTestId('share-live-label').fill(label)
+  await page.getByTestId('share-create').click()
+  await expect(page.getByTestId('share-live-ready')).toBeVisible()
+  const link = (await page.getByTestId('share-link').innerText()).trim()
+  await page.getByTestId('share-done').click()
+  return link.split('#/s/')[1]
+}
+
+/** One live link in the seeded vault, and one revoked. */
+async function seedLiveLinks(page: Page): Promise<void> {
+  await createLiveLink(page, 'Dr. Iyer')
+  await page.getByTestId('live-link-revoke').click()
+  await page.getByTestId('live-revoke-yes').click()
+  await expect(page.getByTestId('live-link-status')).toHaveText('revoked')
+  await createLiveLink(page, 'Dr. Rao')
+}
+
+/** A live link from a vault of its own, which watches a measure: the seeded one
+ * watches none, and its link would follow it. Returns the fragment. */
+async function seedWatchedLiveLink(browser: Browser): Promise<string> {
+  const context = await browser.newContext()
+  const page = await context.newPage()
+  await onboardViaUI(page)
+  await connectRelayViaUI(page)
+  await page.evaluate(async () => {
+    const { logEvent } = await import('/src/lib/events.ts')
+    const { setPriority } = await import('/src/lib/curation.ts')
+    const { conceptKey } = await import('/src/lib/summary.ts')
+    const loinc = (code: string, display: string) => ({ system: 'http://loinc.org', code, display })
+    const mmHg = (n: number) => ({ quantity: { value: String(n), unit: { system: 'http://unitsofmeasure.org', code: 'mm[Hg]', display: 'mm[Hg]' } } })
+    const readings = [[138, 88], [134, 86], [136, 84], [129, 82], [126, 80]]
+    for (const [i, [systolic, diastolic]] of readings.entries()) {
+      const at = new Date(Date.now() - (readings.length - i) * 2 * 86_400_000).toISOString()
+      const logged = await logEvent([
+        { kind: 'observation', code: loinc('8480-6', 'Systolic blood pressure'), effective_at: at, value: mmHg(systolic) },
+        { kind: 'observation', code: loinc('8462-4', 'Diastolic blood pressure'), effective_at: at, value: mmHg(diastolic) },
+      ])
+      if (i === 0) await setPriority(conceptKey(logged[0].event), 'pinned')
+    }
+  })
+  const frag = await createLiveLink(page, 'Dr. Rao')
+  await context.close()
+  return frag
+}
+
 /** A vault as a new user first sees it: onboarded and unlocked, with no relay,
  * no endpoint and nothing logged. */
 export async function seedEmpty(page: Page): Promise<void> {
@@ -314,6 +380,8 @@ export async function seedVault(page: Page, browser: Browser): Promise<Record<st
   await seedAnswer(page)
   const ed = await seedPeople(page, browser)
   const frag = await seedDoctorLink(page)
+  await seedLiveLinks(page)
+  const live = await seedWatchedLiveLink(browser)
   await waitForPushed(page)
-  return { ed, frag }
+  return { ed, frag, live }
 }

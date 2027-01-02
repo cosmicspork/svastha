@@ -1,6 +1,8 @@
 //! Scoring and rendering: keyword overlap with light recency, kind, and
 //! temporal-intent signals, over candidates the caller has already resolved.
 
+use std::collections::BTreeMap;
+
 use svastha_core::event::{DosageFields, Event, EventKind, EventValue};
 
 use crate::{Candidate, ConceptStatus, ContextItem};
@@ -21,28 +23,88 @@ enum Intent {
 /// overlap are returned, so an unanswerable question yields an **empty** result —
 /// which the caller turns into an honest "couldn't answer", never uncited prose
 /// over an irrelevant dump of the record.
+///
+/// A candidate may also carry a [`meaning`](Candidate::meaning) score. One at or
+/// above [`MEANING_FLOOR`] makes it returnable without a shared keyword, and the
+/// two orders are fused by reciprocal rank. With no candidate carrying one, this
+/// is the keyword ranker alone, scores included.
 pub fn rank(candidates: &[Candidate<'_>], question: &str, max_items: usize) -> Vec<ContextItem> {
     let query = tokenize(question);
-    if query.is_empty() {
-        return Vec::new();
-    }
     let intent = intent_of(question);
 
-    let mut scored: Vec<ContextItem> = candidates
-        .iter()
-        .filter_map(|candidate| score(candidate, &query, intent))
-        .collect();
+    let mut scored: Vec<ContextItem> = if query.is_empty() {
+        Vec::new()
+    } else {
+        candidates
+            .iter()
+            .filter_map(|candidate| score(candidate, &query, intent))
+            .collect()
+    };
+    best_first(&mut scored);
 
-    // Highest score first; ties break by id for a stable, deterministic order
-    // regardless of the order candidates arrived in.
-    scored.sort_by(|a, b| {
+    let mut close = by_meaning(candidates, intent);
+    if !close.is_empty() {
+        best_first(&mut close);
+        scored = fuse(scored, close);
+    }
+    scored.truncate(max_items);
+    scored
+}
+
+/// The cosine similarity below which a meaning score says nothing. Set against
+/// the question set in `web/src/lib/__tests__/meaning-recall.test.ts` for the
+/// model the app ships; another model needs its own.
+pub const MEANING_FLOOR: f32 = 0.30;
+
+/// The usual reciprocal-rank constant: large enough that being in both lists
+/// beats being first in one.
+const FUSION_K: f32 = 60.0;
+
+/// Highest score first; ties break by id for a stable, deterministic order
+/// regardless of the order candidates arrived in.
+fn best_first(items: &mut [ContextItem]) {
+    items.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.event_id.cmp(&b.event_id))
     });
-    scored.truncate(max_items);
-    scored
+}
+
+/// The candidates close enough in meaning, scored by similarity under the same
+/// current-vs-past re-rank keywords get. A NaN score fails the comparison and is
+/// left out.
+fn by_meaning(candidates: &[Candidate<'_>], intent: Intent) -> Vec<ContextItem> {
+    candidates
+        .iter()
+        .filter_map(|c| {
+            let meaning = c.meaning.filter(|m| *m >= MEANING_FLOOR)?;
+            Some(ContextItem {
+                event_id: c.event.id.to_hex(),
+                text: render_line(c.event, &c.name, c.status),
+                score: meaning * status_multiplier(intent, c.status),
+            })
+        })
+        .collect()
+}
+
+/// Reciprocal-rank fusion of two lists already in order. Ranks, not scores: a
+/// keyword score counts words and a meaning score is a cosine, so there is no
+/// scale the two share.
+fn fuse(words: Vec<ContextItem>, close: Vec<ContextItem>) -> Vec<ContextItem> {
+    let mut fused: BTreeMap<String, ContextItem> = BTreeMap::new();
+    for list in [words, close] {
+        for (position, item) in list.into_iter().enumerate() {
+            let share = 1.0 / (FUSION_K + position as f32 + 1.0);
+            fused
+                .entry(item.event_id.clone())
+                .or_insert(ContextItem { score: 0.0, ..item })
+                .score += share;
+        }
+    }
+    let mut out: Vec<ContextItem> = fused.into_values().collect();
+    best_first(&mut out);
+    out
 }
 
 /// Score and render one candidate, or `None` if it shares no keyword with the
@@ -154,7 +216,7 @@ fn render_dosage(d: &DosageFields) -> Option<String> {
 
 /// The value's short rendering, or `None` for a value that adds nothing textual
 /// (an attachment's bytes are out of band).
-fn render_value(event: &Event) -> Option<String> {
+pub(crate) fn render_value(event: &Event) -> Option<String> {
     match event.value.as_ref()? {
         EventValue::Quantity { value, unit } => Some(match unit {
             Some(u) => format!("{value} {}", u.code),
@@ -175,7 +237,7 @@ fn render_value(event: &Event) -> Option<String> {
 /// The current/past tag to show, only for the kinds where status is clinically
 /// meaningful (a medication's current/past, a problem's active/resolved). Other
 /// kinds (an observation, an immunization) carry no status tag.
-fn status_tag(kind: &EventKind, status: ConceptStatus) -> Option<&'static str> {
+pub(crate) fn status_tag(kind: &EventKind, status: ConceptStatus) -> Option<&'static str> {
     match (kind, status) {
         (EventKind::MedicationStatement, ConceptStatus::Active) => Some("current"),
         (EventKind::MedicationStatement, ConceptStatus::Inactive) => Some("past"),
@@ -464,7 +526,7 @@ fn is_stopword(w: &str) -> bool {
 }
 
 /// The date portion of an ISO-8601 instant (before any `T`).
-fn date_only(s: &str) -> String {
+pub(crate) fn date_only(s: &str) -> String {
     s.split('T').next().unwrap_or(s).to_string()
 }
 
@@ -528,7 +590,74 @@ mod tests {
             event,
             name: name.into(),
             status,
+            meaning: None,
         }
+    }
+
+    fn close<'a>(event: &'a Event, name: &str, meaning: f32) -> Candidate<'a> {
+        Candidate {
+            meaning: Some(meaning),
+            ..candidate(event, name, ConceptStatus::Active)
+        }
+    }
+
+    #[test]
+    fn a_meaning_score_finds_an_entry_that_shares_no_word() {
+        let a = med("111", "2024-01-01T00:00:00Z");
+        let b = med("222", "2024-01-01T00:00:00Z");
+        let candidates = vec![
+            close(&a, "tingling in feet", 0.6),
+            close(&b, "metformin", MEANING_FLOOR - 0.01),
+        ];
+        let out = rank(&candidates, "numbness", 10);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].event_id, a.id.to_hex());
+        assert!(out[0].text.contains("tingling in feet"));
+    }
+
+    #[test]
+    fn found_both_ways_beats_found_one_way() {
+        let word = med("111", "2026-01-01T00:00:00Z");
+        let both = med("222", "2001-01-01T00:00:00Z");
+        let meaning = med("333", "2026-01-01T00:00:00Z");
+        let candidates = vec![
+            candidate(&word, "numbness in hand", ConceptStatus::Active),
+            close(&both, "numbness", 0.5),
+            close(&meaning, "tingling", 0.9),
+        ];
+        let out = rank(&candidates, "numbness", 10);
+        assert_eq!(out.len(), 3);
+        assert_eq!(out[0].event_id, both.id.to_hex());
+    }
+
+    #[test]
+    fn scores_below_the_floor_leave_the_keyword_ranking_untouched() {
+        let a = med("111", "2024-01-01T00:00:00Z");
+        let b = med("222", "2023-01-01T00:00:00Z");
+        let plain = vec![
+            candidate(&a, "metformin one", ConceptStatus::Active),
+            candidate(&b, "metformin two", ConceptStatus::Inactive),
+        ];
+        let mut scored = plain.clone();
+        for (c, m) in scored.iter_mut().zip([-1.0, f32::NAN]) {
+            c.meaning = Some(m);
+        }
+        let question = "what metformin am i currently taking";
+        assert_eq!(rank(&scored, question, 10), rank(&plain, question, 10));
+    }
+
+    #[test]
+    fn current_intent_demotes_an_inactive_candidate_found_by_meaning() {
+        let active = med("111", "2020-01-01T00:00:00Z");
+        let stopped = med("222", "2021-01-01T00:00:00Z");
+        let mut old = close(&stopped, "atorvastatin", 0.7);
+        old.status = ConceptStatus::Inactive;
+        let out = rank(
+            &[old, close(&active, "rosuvastatin", 0.5)],
+            "cholesterol tablets i am currently on",
+            10,
+        );
+        assert_eq!(out[0].event_id, active.id.to_hex());
     }
 
     #[test]

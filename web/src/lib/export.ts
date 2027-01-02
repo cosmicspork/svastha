@@ -72,7 +72,9 @@ export function buildPlaintextExport(
     contract_version: contractVersion,
     exported_at: now.toISOString(),
     events: [...events].sort((a, b) => byCodeUnit(a.event.id, b.event.id)),
-    curation: [...curation].sort((a, b) => byCodeUnit(a.key, b.key)),
+    // A live link's record holds the key to a link that still opens, which this
+    // file, unlike the record itself, would hand on.
+    curation: curation.filter((r) => !r.key.startsWith('live:')).sort((a, b) => byCodeUnit(a.key, b.key)),
     provenance: [...provenance].sort((a, b) => byCodeUnit(a.sha256, b.sha256)),
   }
 }
