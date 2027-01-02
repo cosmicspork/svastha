@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { friendlyDocName } from '../lib/provenance'
   import { navigate } from '../lib/router.svelte'
   import { event_id, import_ccda, import_fhir } from '../lib/svastha'
   import {
@@ -168,7 +169,7 @@
 
     {#each plan.docs as doc (doc.sha256)}
       <div class="doc-row" data-testid="import-doc">
-        <p class="data doc-name">{doc.name}</p>
+        <p class="data doc-name">{friendlyDocName(doc.name)}</p>
         <p class="muted">
           {#each kindCounts(doc) as [category, count] (category)}
             <span class={CATEGORY_META[category].hueClass}

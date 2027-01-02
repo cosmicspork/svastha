@@ -834,7 +834,7 @@ require the auth handshake above.
 | Method & path | Auth | Body | Success | Notes |
 |---|---|---|---|---|
 | `GET /health` | — | — | `200 ok` | liveness |
-| `GET /v0/info` | — | — | `200 {"contract_version":N,"capabilities":[...]}` | version negotiation; see "Capabilities" below |
+| `GET /v0/info` | — | — | `200 {"contract_version":N,"features":[...]}` | version negotiation; see "Features" below, and an older relay omits them |
 | `PUT /v0/blobs/{id}` | yes | ciphertext | `204` | store (or replace) a blob |
 | `GET /v0/blobs/{id}` | yes | — | `200` octets / `304` / `404` | fetch the caller's blob; a `cur-` id honors `If-None-Match` (see "Curation etags" below) |
 | `GET /v0/blobs` | yes | — | `200 {"ids":[...]}` | list the caller's blob ids; optional `limit`/`cursor` pagination and optional `include=body` batched fetch (both below) |
@@ -845,11 +845,12 @@ require the auth handshake above.
 missing signature, or a timestamp outside the relay's freshness window, is `401`;
 a storage failure is `500`.
 
-**Capabilities.** `capabilities` names optional behavior this relay has beyond
+**Features.** `features` names optional behavior this relay has beyond
 the contract version, so that a client can offer a feature only where it works
 without either side refusing the other over a version number. A client ignores a
-name it does not know, and reads a missing list as an empty one. The one name so
-far is `co-writes`: write-scoped grants (see "Grants" below).
+name it does not know, and reads a missing list as an empty one. So far there are
+`share-final` (see "Shares") and `co-writes`: write-scoped grants (see "Grants"
+below).
 
 Client blob-layout conventions (which ids hold what, and how their contents are
 sealed) are app-level and documented in `docs/ARCHITECTURE.md` ("Sync and
@@ -1128,7 +1129,7 @@ other body.
   grant lives until revoked; there is no default expiry.
 - **`write`** — whether the grantee may also store blobs. Absent means no, whatever
   the rest of the grant says. A relay from before this field ignores it, so a
-  client checks for the `co-writes` capability before relying on it.
+  client checks for the `co-writes` feature before relying on it.
 
 **Writing.** A grantee with `write` may `PUT` only ids that begin with
 `co-{their own key}-` (64 lowercase hex chars). Every owner blob and every other
@@ -1356,7 +1357,7 @@ owner aims for on a measure):
 
 - Only the `status:`, `name:`, `regimen:`, `allergy:`, `priority:`, and
   `target:` namespaces cross the vault boundary — never
-  `tag:`/`hide:`/`note:`/`fav:`/`reminder:` (the owner's private working state) — and only
+  `tag:`/`hide:`/`note:`/`fav:`/`reminder:`/`live:` (the owner's private working state) — and only
   for a concept (for `target:`, a measure) some event in the same bundle folds
   into. A record for an excluded concept is never carried, so the array cannot
   leak the shape of what the scope left out.
@@ -1403,10 +1404,10 @@ the trust contract.
 
 | Method & path | Auth | Body | Success | Notes |
 |---|---|---|---|---|
-| `PUT /v0/share/{token}` | yes | sealed bundle | `204` / `413` | create or replace; expiry via the `Svastha-Share-Expires` header, clamped |
+| `PUT /v0/share/{token}` | yes | sealed bundle | `204` / `410` / `413` | create, or replace a live one; expiry via the `Svastha-Share-Expires` header, clamped; `410` once the share has ended |
 | `GET /v0/share/{token}` | — | — | `200` octets / `410` / `404` | **unauthenticated** fetch by bearer token |
 | `DELETE /v0/share/{token}` | yes | — | `204` / `404` | revoke; the caller must be the stored owner |
-| `GET /v0/shares` | yes | — | `200 {"shares":[{"token":...,"created_at":...,"expires_at":...}...]}` | the caller's own **live** shares only |
+| `GET /v0/shares` | yes | — | `200 {"shares":[{"token":...,"created_at":...,"expires_at":...}...]}` | the caller's own **live** shares only; `created_at` is the last `PUT` |
 
 `{token}` reuses the blob `{id}` charset rule (`[A-Za-z0-9._-]`, never `.` or
 `..`) and must **additionally be ≥ 22 chars** — about 128 bits of entropy over
@@ -1438,6 +1439,13 @@ routes use for unauthorized access. A token, once used, is **bound to its
 creating owner** — live or tombstoned — so a `PUT` by any other authenticated
 identity also answers `404` rather than replacing (or squatting on) the share.
 
+**Ended is final.** Once a share is revoked, or its expiry passes, a `PUT` by its
+owner answers `410 Gone` and stores nothing. The relay **MUST** make that check
+and the write one step, so an update racing a revocation cannot undo it. A relay
+that does this lists `share-final` in `GET /v0/info`'s `features`; an older one
+let the owner's `PUT` revive an ended token, so a client **MUST NOT** keep a link
+current (below) on a relay that does not list it.
+
 Revoke and expiry both drop the bundle bytes and leave a small **tombstone**
 (token, owner, reason — `expired` or `revoked` — and timestamp) so the `410`/`404`
 split survives after the content is gone; tombstones older than 90 days are
@@ -1454,6 +1462,29 @@ bearer hit the link, and when). It never learns the bundle's content, its scope
 recipient authenticates with nothing, and the decryption key never reaches the
 relay.
 
+#### Live links
+
+A **live link** is a share whose owner replaces the bundle while the token and
+the per-share key stay the same, so the recipient sees newer data by reloading.
+To the relay it is an ordinary share, updated more often.
+
+- Each update asks for the link's end date as its expiry, and the 30-day clamp
+  applies to it. Updating is therefore also what renews the link: one that no
+  device updates for 30 days ends for good.
+- The plaintext bundle carries `live: { ends }`, `ends` being the ISO 8601
+  instant the owner chose. A recipient shows from it that the bundle may change,
+  when it was last updated (`created_at`), and that it is not real-time. The
+  field is additive: a recipient predating it shows a snapshot.
+- The scope is evaluated afresh for every update, so what the owner hides is
+  gone from the next one. What was already opened cannot be recalled.
+- The token, key and scope sync between the owner's devices as a sealed, signed
+  `live:` curation record (see `docs/ARCHITECTURE.md`). It **MUST NOT** enter a
+  bundle or a grant. Ending the link removes the token and the key from it.
+- Besides what it learns from any share, the relay sees when each update happens
+  and how large it is.
+
+Nothing signed changes, so this does not move `CONTRACT_VERSION`.
+
 #### Cross-device listing
 
 `GET /v0/shares` answers `200 {"shares":[{"token":...,"created_at":...,
@@ -1464,11 +1495,11 @@ because every `PUT /v0/share/{token}` is itself owner-authenticated (it must
 be, to make `DELETE`'s ownership check possible at all) — so the owner has
 always been stored per token, and this endpoint exposes nothing new, only a
 new way to ask for it. It is what lets a share made on one device be seen and
-revoked from another, **without syncing share records through the vault**: a
-share token's routing metadata (who owns it, when it was made, when it lapses)
-is operational state, not a medical fact, and does not belong in an
-append-only clinical log; a new synced namespace would also be a contract
-change for no payoff over asking the relay what it already knows.
+revoked from another, **without syncing a snapshot's record through the vault**:
+a share token's routing metadata (who owns it, when it was made, when it lapses)
+is operational state, not a medical fact, and does not belong in an append-only
+clinical log. Only a live link syncs a record, because any device that keeps it
+current needs its key and scope, which the relay does not know.
 
 This is additive relay behavior — no stored byte format changes, and every
 share ever created already carried its owner — so it does **not** move

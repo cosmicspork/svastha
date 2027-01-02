@@ -1,6 +1,6 @@
 // The decode-to-confirm seam for the in-app QR scanner. Kept pure and free of
 // any camera/DOM dependency so the plumbing (a decoded string mapped to a
-// usable exchange code) unit-tests without a browser, and so QrScanner.svelte
+// usable exchange code) unit-tests without a browser, and so QrCamera.svelte
 // can stay a thin shell over `getUserMedia` + a detector.
 import { extractExchangeCode, parseExchangeCode } from './exchange'
 

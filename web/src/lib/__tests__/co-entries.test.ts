@@ -8,7 +8,7 @@ import init, { WasmDataKey, WasmIdentity, WasmKeyring, curation_id } from '../..
 
 vi.mock('../session.svelte', () => ({ session: { identity: null } }))
 
-import { deleteDb, get, getAll } from '../db'
+import { deleteDb, del, get, getAll } from '../db'
 import { KeyringBlobKey } from '../keyring'
 import { applySealedBlob, configure, idsToPull, listLocalBlobIds, pullAll, sealLocalBlob, syncStatus, syncTeardown } from '../sync'
 import { configureSharing, getShare, pullShared, putShare, sharedEventsFor, type SharingClient } from '../shared'
@@ -16,8 +16,9 @@ import { allEvents, type StoredEvent } from '../events'
 import { allCurationByPrefix, getCuration, signerFor, writeCuration, type SignedCurationRecord } from '../curation'
 import { CLOCK_SLACK_MS, coBlobId, OWN, parseCoId, sha256Hex, type CoKind } from '../co-entries'
 import { settleOwn } from '../sync'
-import { signAsOwner } from '../doctorShare'
-import { verifyBundleCuration, verifyBundleEvents } from '../shareRecipient'
+import { base64urlToBytes, signAsOwner } from '../doctorShare'
+import { createLiveLink, refreshLiveLinks, type LiveRelay } from '../liveShare'
+import { openShareBundle, verifyBundleCuration, verifyBundleEvents } from '../shareRecipient'
 import { namesIn, namesInBundle } from '../logged-by'
 import { LOINC } from '../codes'
 import { conceptKey } from '../summary'
@@ -379,7 +380,7 @@ describe("a co-manager's curation", () => {
 
   it("cannot write the owner's settings, or a role", async () => {
     role(['vital', 'note', 'other'])
-    const keys = ['fav:vital:abc', `person:${ed(other)}`, `role:${ed(other)}`, 'anything']
+    const keys = ['fav:vital:abc', `person:${ed(other)}`, `role:${ed(other)}`, 'live:x', 'anything']
     for (const key of keys) await curation(co, key, { removed: true }, NOW - 1)
     await pullAll()
     for (const key of keys) expect(await hidden(key), key).toBeUndefined()
@@ -523,5 +524,45 @@ describe('in a doctor share', () => {
     const stripped = structuredClone(bundle.events[1])
     delete stripped.event.proposed
     expect(verifyBundleEvents([stripped], ed(owner)).dropped).toBe(1)
+  })
+})
+
+describe('a live doctor link', () => {
+  it('takes in what a co-manager logs, and settles', async () => {
+    role(['vital'])
+    await pullAll()
+    let held: { bytes: Uint8Array; created_at: number } = { bytes: new Uint8Array(), created_at: 0 }
+    let puts = 0
+    const ORIGIN = 'https://relay.example'
+    const doctor: LiveRelay = {
+      endsForGood: async () => true,
+      listShares: async () => [{ token: link.token, created_at: held.created_at, expires_at: 2 ** 40 }],
+      putShare: async (_, bytes) => void (held = { bytes, created_at: ++puts }),
+      fetchShare: async () => held.bytes,
+      deleteShare: async () => true,
+    }
+    const ends = new Date(Date.now() + 86_400_000).toISOString()
+    const link = { token: '' }
+    const made = await createLiveLink({ relay: doctor, identity: owner, relayOrigin: ORIGIN, label: 'Dr. Rao', categories: ['vital'], months: null, pastMeds: false, ends })
+    if (made.link.ended) throw new Error('ended at birth')
+    const { token, key } = made.link
+    link.token = token
+    const refresh = () => refreshLiveLinks(doctor, owner, ORIGIN)
+    await refresh()
+
+    const logged = event(co, bp('150'))
+    await curation(co, `tag:${logged.event.id}`, { tags: ['x'] }, Date.now())
+    await curation(co, `name:${conceptKey(bp('1') as never)}`, { name: 'Systolic' }, Date.now())
+    await pullAll()
+    const before = puts
+    await refresh()
+    expect(puts).toBe(before + 1)
+    const shown = openShareBundle(held.bytes, token, base64urlToBytes(key))!
+    expect(shown.events.map((e) => [e.author, e.event.proposed?.by])).toEqual([[ed(owner), ed(co)]])
+    // Another device works out the same version, so neither sends it again.
+    await refresh()
+    await del('prefs', 'liveLinkStates')
+    await refresh()
+    expect(puts).toBe(before + 1)
   })
 })
