@@ -152,6 +152,15 @@ export const MIGRATIONS: ((db: IDBDatabase, tx: IDBTransaction) => void)[] = [
     entries.createIndex('by-vault', 'vault')
     entries.createIndex('by-ref', ['vault', 'kind', 'ref'])
   },
+  // v15: co-managing someone else's record. `shared_curation` is that record's
+  // overlay as last fetched (see lib/shared.ts), and the index finds what this
+  // device wrote into one and has not sent yet.
+  (db, tx) => {
+    const overlay = db.createObjectStore('shared_curation', { keyPath: ['ownerEd', 'id'] })
+    overlay.createIndex('by-owner', 'ownerEd')
+    overlay.createIndex('by-key', ['ownerEd', 'record.key'])
+    tx.objectStore('co_entries').createIndex('by-unsent', 'unsent')
+  },
 ]
 
 function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {

@@ -38,6 +38,8 @@ export interface GrantScope {
   prefixes?: string[]
   /** Expiry in Unix seconds; absent means the grant lives until revoked. */
   expires_at?: number
+  /** Let the grantee store blobs under their own `co-` prefix. */
+  write?: boolean
 }
 
 /** One entry in a `GET /v0/shares` listing: a live share's token and timing,
@@ -81,6 +83,15 @@ export async function checkRelayInfo(baseUrl: string): Promise<void> {
       `This relay speaks contract v${body.contract_version}, this app v${ours} — update the older one.`,
     )
   }
+}
+
+/** Whether a relay holds a co-manager to their own prefix. One that does not say
+ * so ignores `write` on a grant, and would refuse every entry. */
+export async function relayTakesCoWrites(baseUrl: string): Promise<boolean> {
+  const res = await fetch(`${baseUrl}/v0/info`)
+  if (!res.ok) throw new RelayError('info', res.status)
+  const { capabilities } = (await res.json()) as { capabilities?: unknown }
+  return Array.isArray(capabilities) && capabilities.includes('co-writes')
 }
 
 export class RelayClient {
@@ -147,11 +158,20 @@ export class RelayClient {
    * simply never returns `304`.
    */
   async getBlobConditional(id: string, ifNoneMatch: string | null): Promise<ConditionalBlob> {
+    return this.getConditional(`/v0/blobs/${id}`, ifNoneMatch)
+  }
+
+  /** The same for one of `ownerHex`'s blobs. */
+  async getSharedBlobConditional(ownerHex: string, id: string, ifNoneMatch: string | null): Promise<ConditionalBlob> {
+    return this.getConditional(`/v0/shared/${ownerHex}/blobs/${id}`, ifNoneMatch)
+  }
+
+  private async getConditional(path: string, ifNoneMatch: string | null): Promise<ConditionalBlob> {
     const headers = ifNoneMatch ? { 'if-none-match': ifNoneMatch } : undefined
-    const res = await this.fetch('GET', `/v0/blobs/${id}`, undefined, headers)
+    const res = await this.fetch('GET', path, undefined, headers)
     if (res.status === 304) return { status: 'not-modified' }
     if (res.status === 404) return { status: 'missing' }
-    if (!res.ok) throw new RelayError(`getBlobConditional ${id}`, res.status)
+    if (!res.ok) throw new RelayError(`get ${path}`, res.status)
     return {
       status: 'ok',
       blob: new Uint8Array(await res.arrayBuffer()),
@@ -178,7 +198,7 @@ export class RelayClient {
    * stored scope in place. */
   async putGrant(granteeHex: string, scope?: GrantScope): Promise<void> {
     const body =
-      scope && (scope.prefixes?.length || scope.expires_at !== undefined)
+      scope && (scope.prefixes?.length || scope.expires_at !== undefined || scope.write)
         ? new TextEncoder().encode(JSON.stringify(scope))
         : undefined
     const res = await this.fetch('PUT', `/v0/grants/${granteeHex}`, body)
@@ -247,6 +267,13 @@ export class RelayClient {
     if (res.status === 404) return null
     if (!res.ok) throw new RelayError(`getSharedBlob ${ownerHex}/${id}`, res.status)
     return new Uint8Array(await res.arrayBuffer())
+  }
+
+  /** Store a blob in `ownerHex`'s vault, under a grant that lets this identity
+   * write. The relay takes only ids under its own `co-` prefix. */
+  async putSharedBlob(ownerHex: string, id: string, blob: Uint8Array): Promise<void> {
+    const res = await this.fetch('PUT', `/v0/shared/${ownerHex}/blobs/${id}`, blob)
+    if (!res.ok) throw new RelayError(`putSharedBlob ${ownerHex}/${id}`, res.status)
   }
 
   // --- mailbox: a store-and-forward drop box for wrapped vault keys ---

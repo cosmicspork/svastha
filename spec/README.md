@@ -590,7 +590,8 @@ own setting and never counts from anyone else.
 whose `accepted` lists the entries by that person which count at that moment.
 Anything else they wrote, or write later with an old key and a relay that helps
 them, is dropped however it is dated. The cost: an entry made offline and not yet
-synced is dropped too.
+synced is dropped too. Making the same person a co-manager again admits whatever of
+theirs is still at the relay, in the categories they get.
 
 A curation record's id, for that list:
 

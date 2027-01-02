@@ -5,6 +5,7 @@ import { getContext, setContext } from 'svelte'
 import { writable, type Writable } from 'svelte/store'
 import { getAll } from './db'
 import { coEvents, OWN } from './co-entries'
+import { personLabel } from './curation'
 import { getGrantMeta } from './grants'
 import { getShare, ownerEventsFor } from './shared'
 import { fingerprint } from './exchange'
@@ -38,7 +39,7 @@ export const namesHere = (): Writable<Names> => getContext<Writable<Names> | und
 /** What this device calls someone. */
 export async function personName(ed: string, me?: string): Promise<string> {
   if (ed === me) return 'you'
-  return (await getGrantMeta())[ed]?.label || (await getShare(ed))?.label || fingerprint(ed)
+  return (await getGrantMeta())[ed]?.label || (await personLabel(ed)) || (await getShare(ed))?.label || fingerprint(ed)
 }
 
 /** For this device's record, or for the one `vault` names. */

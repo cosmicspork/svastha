@@ -135,6 +135,9 @@ function fakeRelay(): EnrollRelay & {
       order.push('grant')
       grants.push({ ed, scope })
     },
+    async listGrants() {
+      return grants.map((g) => g.ed)
+    },
     async putMailbox(to) {
       mail.push(to)
     },
@@ -167,7 +170,7 @@ describe('enrollGrantee', () => {
 })
 
 describe('changeRole', () => {
-  const deps = () => ({ relay: fakeRelay(), identity: fakeIdentity(), key: { seal: (b: Uint8Array) => b } })
+  const deps = () => ({ relay: fakeRelay(), identity: fakeIdentity(), key: { seal: (b: Uint8Array) => b }, takeIn: async () => [] })
   const access = async () => accessFrom(currentStatement(await ownRoles(), OWNER_ED, GRANTEE_ED))
 
   it('lets a grant from before roles fetch its statement, keeping its expiry', async () => {
@@ -175,7 +178,7 @@ describe('changeRole', () => {
     const d = deps()
     await changeRole(d, GRANTEE_ED, 'viewer', ['med'])
     expect(d.relay.grants).toEqual([
-      { ed: GRANTEE_ED, scope: { prefixes: ['ev-', 'att-', 'role-'], expires_at: 42 } },
+      { ed: GRANTEE_ED, scope: { prefixes: HOUSEHOLD_PREFIXES, expires_at: 42 } },
     ])
     expect((await getGrantMeta())[GRANTEE_ED].prefixes).toContain('role-')
     expect(await access()).toMatchObject({ categories: ['med'], open: true })
@@ -192,6 +195,15 @@ describe('changeRole', () => {
     const d = deps()
     await expect(changeRole(d, GRANTEE_ED, 'viewer', ['med'])).rejects.toThrow('the device you shared from')
     expect(d.relay.order).toEqual([])
+  })
+
+  it('makes no co-manager from a device that cannot give the grant its terms', async () => {
+    await putGrantMeta(meta())
+    const d = deps()
+    await changeRole(d, GRANTEE_ED, 'viewer', ['med'])
+    await removeGrantMeta(GRANTEE_ED)
+    await expect(changeRole(d, GRANTEE_ED, 'co_manager', ['med'])).rejects.toThrow('the device you shared from')
+    expect(d.relay.order).toEqual(['role-s1'])
   })
 
   it('closes an open role once, and says nothing about one that never was', async () => {
