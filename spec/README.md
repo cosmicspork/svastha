@@ -370,7 +370,9 @@ below and `docs/ARCHITECTURE.md`, "Reading and answering"):
   and approved by the same key. Like the rest of `proposed`, this is data the
   owner vouches for by signing, not a key verified here.
 - `source_blob` — the `att-`/`doc-` blob the extraction drew from (optional).
-- `method` — the extraction method, e.g. `"ocr"` (optional).
+- `method` — the extraction method, e.g. `"ocr"` (optional). `"co_manager"` is not
+  an extraction: in a doctor share, `by` logged the entry and the owner signed it
+  again so the recipient can check it.
 - `model` — the inference model id (optional).
 
 It is **absent on every pre-existing and ordinary self-authored event** and, like
@@ -437,7 +439,7 @@ measure). Each entry is a small, namespace-defined value under an app-level key,
 merged last-writer-wins. `core` is namespace-
 agnostic: `key` and `value` are opaque to the contract. The overlay's app-level
 conventions (which key namespaces exist, the mutable `cur-*` blob mapping, and its
-owner-only-in-v1 sync scope) live in `docs/ARCHITECTURE.md`, "Curation overlay".
+sync scope) live in `docs/ARCHITECTURE.md`, "Curation overlay".
 
 A curation record is **signed** — Ed25519, by the same owner identity that signs
 events. A record has:
@@ -487,7 +489,8 @@ would rotate every derived identity and HKDF label and orphan every existing
 vault). New vectors are pinned under the current major.
 
 Test vectors: [`vectors/curation.json`](vectors/curation.json). One valid record
-pins its canonical preimage and deterministic (RFC 8032) signature; three tamper
+pins its canonical preimage, its record id (see "Co-manager entries") and
+deterministic (RFC 8032) signature; three tamper
 cases (a mutated `value`, a mutated `key`, and a signature re-attributed to a
 wrong `author`) each pin `valid: false`, the outcome a correct verifier must
 produce. Regenerate with `cargo run -p svastha-core --example curation_vectors`
@@ -505,9 +508,10 @@ role, for these categories". It is stored, sealed like any other blob, under
 - `categories`: the category names the role covers, sorted bytewise and unique.
   A category that is not listed is not covered.
 - `open`: false when the statement ends the role.
-- `accepted`: event ids (hex), sorted and unique, omitted when empty. When a
+- `accepted`: entry ids (hex), sorted and unique, omitted when empty. When a
   statement narrows or ends a role that could write, these are the entries by
-  that person the owner had accepted. Reserved until a role can write.
+  that person the owner had accepted: an event by its `id`, a curation record by
+  its record id (see "Co-manager entries").
 - `issued_at`: the owner's clock in Unix milliseconds (`i64`).
 - `id`, `author` (the owner's Ed25519 key) and `signature`, all hex.
 
@@ -548,6 +552,66 @@ takes no part in it, so `CONTRACT_VERSION` does not move. Test vectors:
 [`vectors/role.json`](vectors/role.json), two valid statements and three
 tampered ones. Regenerate with
 `cargo run -p svastha-core --example role_vectors`.
+
+## Co-manager entries
+
+A person with the role `co_manager` writes events and curation into the owner's
+record. Each is signed with their own key and never with the owner's, and sits in
+the owner's namespace at the relay, sealed under the owner's vault key with the
+blob id as AAD like everything else there, under:
+
+```
+co-{writer}-ev-{h}     a SignedEvent;            h from its event id
+co-{writer}-cur-{h}    a SignedCurationRecord;   h from SHA-256(key)
+co-{writer}-att-{h}    { mime, bytes }, a page;  h from SHA-256(the page's bytes)
+```
+
+`writer` is their Ed25519 key in lowercase hex. `h` is the 32-byte hash in
+base64url without padding. Hex would take the id past the 128 characters a relay
+id may have, and an app from before this section stops a whole pull at a longer one.
+
+**Checks on each blob.** Its signature verifies, its author is the `writer` in the
+id, and its content hashes to `h`. A blob that fails is dropped.
+
+**Which entries count.** All of these come from the owner's role statements, and
+none from the date on the entry, which its writer chose:
+
+1. Its id is in the `accepted` list of any statement by the owner about `writer`; or
+2. the statement in force about `writer` is open, its role is `co_manager`, and
+   every category the entry touches is one it covers.
+
+With no statement, nothing by that person counts. An entry whose category cannot be
+told is outside every role. Curation takes the category of what it is about: an
+event, the events a concept or a measure folds from, or what a reminder asks for,
+where a reminder being replaced counts too. Any other curation key is the owner's
+own setting and never counts from anyone else.
+
+**Ending or narrowing a role.** The owner's app pulls first, then signs a statement
+whose `accepted` lists the entries by that person which count at that moment.
+Anything else they wrote, or write later with an old key and a relay that helps
+them, is dropped however it is dated. The cost: an entry made offline and not yet
+synced is dropped too.
+
+A curation record's id, for that list:
+
+```
+id = SHA-256( "svastha/curation-id\0" ‖ author ‖ signing preimage )
+```
+
+**Curation** stays last-writer-wins across the owner's record and each
+co-manager's that counts, with one guard: a record by someone else dated more than
+five minutes ahead of the reader's clock is left out until then. The owner's own
+`cur-` blobs are never replaced by a co-manager's.
+
+**What this does not do.** The relay cannot read a blob, so it checks the writer and
+not the category. The record has one key, so a co-manager can technically read all
+of it, whatever categories they may write to.
+
+An `ev-` blob in the owner's own namespace, or a signed `cur-` one, whose author is
+not the owner is dropped: everyone the record is shared with could seal one.
+
+This adds blob ids and changes no existing bytes, so `CONTRACT_VERSION` does not
+move. An app from before it has no codec for `co-` and skips these ids.
 
 ## Mailbox message envelope
 
@@ -649,9 +713,15 @@ without breaking an older reader. None of it is signed or hashed by the envelope
 - `proposal` — `{ proposals: [ { event, source_blob?, method?, model? } … ] }`,
   each `event` an **unsigned but schema-valid** draft the owner signs on approval
   (stamping `proposed`, with `by` = the envelope `from`). The proposer is the
-  envelope `from`, not repeated per draft.
+  envelope `from`, not repeated per draft. An owner files only what the sender's
+  role statement in force lets them suggest: role `contributor`, open, and the
+  entry's category among its `categories`. It drops every other draft unanswered,
+  including one still waiting when the role changes, and one whose `id` is not its
+  content id. An **empty** `proposals` list deposited under the mailbox item id of
+  an earlier proposal, by the same `from`, withdraws that proposal.
 - `proposal_result` — `{ proposal_id, accepted: [id…], rejected: [id…] }`: the
-  owner's decision echoed to the proposer (event content ids).
+  owner's decision echoed to the proposer (event content ids). The proposer acts
+  on one only when its `from` is the owner the proposal went to.
 - `admin_cmd` — `{ command }`, `admin_reply` — `{ in_reply_to, ok, detail? }`,
   and `chat_msg` — `{ role, text, citations: [event_id…] }`: **retired.** They
   carried administration and questions for the processing node, which no longer exists
@@ -764,7 +834,7 @@ require the auth handshake above.
 | Method & path | Auth | Body | Success | Notes |
 |---|---|---|---|---|
 | `GET /health` | — | — | `200 ok` | liveness |
-| `GET /v0/info` | — | — | `200 {"contract_version":N,"features":[...]}` | version negotiation; `features` names additive behavior (today `share-final`, see "Shares"), and an older relay omits it |
+| `GET /v0/info` | — | — | `200 {"contract_version":N,"features":[...]}` | version negotiation; see "Features" below, and an older relay omits them |
 | `PUT /v0/blobs/{id}` | yes | ciphertext | `204` | store (or replace) a blob |
 | `GET /v0/blobs/{id}` | yes | — | `200` octets / `304` / `404` | fetch the caller's blob; a `cur-` id honors `If-None-Match` (see "Curation etags" below) |
 | `GET /v0/blobs` | yes | — | `200 {"ids":[...]}` | list the caller's blob ids; optional `limit`/`cursor` pagination and optional `include=body` batched fetch (both below) |
@@ -774,6 +844,14 @@ require the auth handshake above.
 `..` (→ `400`); the request body is capped at 16 MiB (→ `413`). A failed or
 missing signature, or a timestamp outside the relay's freshness window, is `401`;
 a storage failure is `500`.
+
+**Features.** `features` names optional behavior this relay has beyond
+the contract version, so that a client can offer a feature only where it works
+without either side refusing the other over a version number. A client ignores a
+name it does not know, and reads a missing list as an empty one. So far there are
+`share-final` (see "Shares") and `co-writes`: write-scoped grants (see "Grants"
+below).
+
 Client blob-layout conventions (which ids hold what, and how their contents are
 sealed) are app-level and documented in `docs/ARCHITECTURE.md` ("Sync and
 backup"); the wire contract here is unchanged by them.
@@ -1004,6 +1082,7 @@ blob endpoints above; there is no separate auth scheme for sharing.
 | `GET /v0/grants` | yes | — | `200 {"grantees":[hex...]}` | who the caller has granted |
 | `GET /v0/shared` | yes | — | `200 {"owners":[hex...]}` | who has granted the caller |
 | `GET /v0/shared/{owner}/blobs` | yes | — | `200 {"ids":[...]}` / `404` | list `{owner}`'s blob ids the grant admits, gated on a live grant; supports the same optional `limit`/`cursor` pagination and `include=body` batched fetch as `GET /v0/blobs` |
+| `PUT /v0/shared/{owner}/blobs/{id}` | yes | ciphertext | `204` / `403` / `404` | store (or replace) a blob in `{owner}`'s vault under the caller's own prefix, with a grant that allows writing (see "Writing" below) |
 | `GET /v0/shared/{owner}/blobs/{id}` | yes | — | `200` octets / `304` / `404` | fetch one of `{owner}`'s blobs, gated on a live grant that admits the id; a `cur-` id honors `If-None-Match` (see "Curation etags" above) |
 
 `{grantee}`/`{owner}` are 64 lowercase hex chars (an Ed25519 public key) or
@@ -1011,13 +1090,13 @@ blob endpoints above; there is no separate auth scheme for sharing.
 answered differently, a caller could probe an arbitrary public key and learn
 from the status code alone whether it grants them access — leaking the sharing
 graph, which the relay is otherwise blind to. One status code for "not shared
-with you" and "nothing there" keeps that graph unobservable. There are no
-write routes under `/v0/shared/*`; a `PUT` or `DELETE` there is `405`.
+with you" and "nothing there" keeps that graph unobservable. The one
+write under `/v0/shared/*` is the `PUT` above; there is no `DELETE` (`405`).
 Revocation stops future reads only — it cannot retract anything the grantee
 already synced to their device; the client is responsible for saying so.
 
 **Grant scope (optional).** The `PUT` body may carry a small JSON object
-narrowing the grant; both fields are optional, and an **absent body** (the
+setting its terms; every field is optional, and an **absent body** (the
 legacy request shape) is an unscoped, no-expiry grant — full read, forever,
 exactly as before. So a client that never sends a body and one that does coexist
 with no version bump, and no stored grant migrates. Because the auth preimage
@@ -1026,7 +1105,8 @@ other body.
 
 ```
 { "prefixes": ["ev-", "att-"],   // blob-id prefix allowlist (optional)
-  "expires_at": 1798761600 }     // Unix seconds (optional)
+  "expires_at": 1798761600,      // Unix seconds (optional)
+  "write": true }                // may also write (optional, default false)
 ```
 
 - **`prefixes`** — a blob-id prefix allowlist. When present and non-empty, the
@@ -1047,6 +1127,18 @@ other body.
   path, so the two-404 non-leak rule keeps holding — a probing caller cannot tell
   an expired grant from a revoked one or one that never existed. Absent means the
   grant lives until revoked; there is no default expiry.
+- **`write`** — whether the grantee may also store blobs. Absent means no, whatever
+  the rest of the grant says. A relay from before this field ignores it, so a
+  client checks for the `co-writes` feature before relying on it.
+
+**Writing.** A grantee with `write` may `PUT` only ids that begin with
+`co-{their own key}-` (64 lowercase hex chars). Every owner blob and every other
+writer's blob is outside that prefix, so none can be replaced or removed this way;
+such an id is `403`, as is any write under a grant without the flag. Without a live
+grant it is the usual `404`. Revoking or expiring a grant ends writing with
+reading, and leaves what was written. The relay stores sealed bytes, so this is all
+it can check: whether the author held the role, and whether the entry is in a
+category they were given, is for each reading app to decide.
 
 Since `PUT` is an idempotent **upsert**, re-issuing a grant for an existing
 grantee replaces its scope in place — the mechanism for re-scoping a live grant.
@@ -1253,7 +1345,9 @@ it travels only in the link's URL *fragment* (`#…`), which browsers never send
 to the server — so it never reaches the relay.
 
 The bundle's internal structure is app-level (opaque to the relay, documented in
-`docs/ARCHITECTURE.md`). A bundle **MAY** carry an optional `curation` array of
+`docs/ARCHITECTURE.md`). Every event is signed by the sharing person: one a
+co-manager logged is signed again by the owner, with `proposed` naming who logged
+it, and an optional `people` object gives the owner's name for each such key. A bundle **MAY** carry an optional `curation` array of
 `SignedCurationRecord`s (see "Curation record" above) alongside its `events`, so
 a share can include the owner's per-concept **status** (current/past,
 active/resolved), **name** overrides, **regimen** (how a medication is

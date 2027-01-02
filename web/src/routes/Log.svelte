@@ -11,11 +11,27 @@
   import VisitForm from '../components/log/VisitForm.svelte'
   import ResultForm from '../components/log/ResultForm.svelte'
   import WorkForm from '../components/log/WorkForm.svelte'
+  import { navigate } from '../lib/router.svelte'
+  import { setLogTarget, suggestKinds, suggestTo } from '../lib/log-target'
+  import type { Share } from '../lib/shared'
 
-  let { kind }: { kind: string } = $props()
+  // On your own record, or as a suggestion for someone else's with `share`. One
+  // form per mount: PersonLog keys this on whose record and what kind.
+  let { kind, share }: { kind: string; share?: Share } = $props()
+
+  // svelte-ignore state_referenced_locally
+  const refused = share && !suggestKinds(share).some((k) => k.kind === kind)
+  // svelte-ignore state_referenced_locally
+  if (share && !refused) setLogTarget(suggestTo(share))
 </script>
 
-{#if kind === 'vitals'}
+{#if refused}
+  <h1>Not something you can suggest</h1>
+  <p class="muted" data-testid="log-refused">
+    {share?.label || 'This person'} does not take suggestions of this kind from you.
+  </p>
+  <button type="button" onclick={() => navigate(`#/person/${share?.ownerEd}`)}>Back to their record</button>
+{:else if kind === 'vitals'}
   <VitalsForm />
 {:else if kind === 'symptom'}
   <SymptomForm />

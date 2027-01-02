@@ -20,6 +20,7 @@ import { dropIndex } from './meaning-store'
 import { writable } from 'svelte/store'
 import type { StoredEvent } from './events'
 import { BATCH_PULL_THRESHOLD, type BlobBodyPage } from './blob-batch'
+import { coEvents, coRows, parseCoId, putCo, readCo, type CoRow } from './co-entries'
 
 /** Local lowercase-hex SHA-256, duplicated (like sync.ts's own) to keep this
  * module free of an import cycle. Used to check a pulled `att-` blob's bytes
@@ -101,6 +102,12 @@ interface SharedEventRow {
   event: StoredEvent
 }
 
+/** What the owner still gives us. Nothing once the grant is gone: the statement
+ * that closed the role went with it, so the last one read here still says open. */
+export function standingAccess(share: Share): Access | undefined {
+  return share.stale ? undefined : share.access
+}
+
 export function listShares(): Promise<Share[]> {
   return getAll<Share>('shares')
 }
@@ -122,9 +129,16 @@ export async function removeShare(ownerEd: string): Promise<void> {
   openKeys.delete(ownerEd)
 }
 
-/** This owner's cached events, newest-diff-agnostic (callers sort/group as
- * needed — same contract as `events.ts`'s `allEvents`). */
+/** What this device holds of someone's record: their own entries and a
+ * co-manager's (callers sort/group as needed — same contract as `events.ts`'s
+ * `allEvents`). */
 export async function sharedEventsFor(ownerEd: string): Promise<StoredEvent[]> {
+  const own = await ownerEventsFor(ownerEd)
+  return [...own, ...(await coEvents(ownerEd, own))]
+}
+
+/** Their own entries alone. */
+export async function ownerEventsFor(ownerEd: string): Promise<StoredEvent[]> {
   const rows = await getAllFromIndex<SharedEventRow>(
     'shared_events',
     'by-owner',
@@ -293,6 +307,22 @@ async function applySharedSealed(
     await put('attachments', { sha256, mime, size: bytes.length, bytes, capturedAt: new Date().toISOString() })
     return
   }
+  if (blobId.startsWith('co-')) {
+    const read = await readCo(share.ownerEd, blobId, openKeyFor(share).open(sealed, aad(blobId)))
+    if (!read) throw new Error(`shared blob ${blobId}: not what its id says`)
+    const { row, attachment } = read
+    if (row.kind === 'ev' && share.access && !admits(share.access, (row.body as StoredEvent).event)) {
+      leftOut.add(blobId)
+      return
+    }
+    if (attachment) {
+      const { mime, bytes } = attachment
+      await put('attachments', { sha256: row.ref, mime, size: bytes.length, bytes, capturedAt: new Date().toISOString() })
+    }
+    await putCo(row)
+    known.add(blobId)
+    return
+  }
   if (!blobId.startsWith('ev-')) return
 
   const eventId = blobId.slice('ev-'.length)
@@ -371,6 +401,8 @@ async function batchPullShare(
         // Under a role, only once the entries that point at them are in.
         if (share.access?.categories) continue
         if ((await get('attachments', id.slice('att-'.length))) !== undefined) continue
+      } else if (parseCoId(id)?.kind === 'ev') {
+        if (known.has(id) || leftOut.has(id)) continue
       } else {
         continue
       }
@@ -446,24 +478,42 @@ async function applyRoles(client: SharingClient, share: Share, ids: string[]): P
 async function removeUncovered(ownerEd: string, access: Access): Promise<void> {
   const rows = await getAll<SharedEventRow>('shared_events')
   const gone = rows.filter((r) => r.ownerEd === ownerEd && !admits(access, r.event.event))
-  if (gone.length === 0) return
+  const goneCo = (await coRows(ownerEd)).filter((r) => r.kind === 'ev' && !admits(access, (r.body as StoredEvent).event))
   for (const r of gone) await del('shared_events', [ownerEd, r.id])
+  for (const r of goneCo) await del('co_entries', [ownerEd, r.id])
   const removed = new Set(gone)
   const kept = new Set(
-    [...(await getAll<StoredEvent>('events')), ...rows.filter((r) => !removed.has(r)).map((r) => r.event)].map(attachmentOf),
+    [
+      ...(await getAll<StoredEvent>('events')),
+      ...rows.filter((r) => !removed.has(r)).map((r) => r.event),
+      ...(await getAll<CoRow>('co_entries')).filter((r) => r.kind === 'ev').map((r) => r.body as StoredEvent),
+    ].map(attachmentOf),
   )
-  for (const sha256 of new Set(gone.map((r) => attachmentOf(r.event)))) {
+  const events = [...gone.map((r) => r.event), ...goneCo.map((r) => r.body as StoredEvent)]
+  for (const sha256 of new Set(events.map(attachmentOf))) {
     if (sha256 && !kept.has(sha256)) await del('attachments', sha256)
   }
+}
+
+/** Decide which co-manager entries in someone's record count. */
+async function settleShared(ownerEd: string): Promise<void> {
+  // Dynamic: co-access.ts reaches curation.ts, which needs sync.ts loaded first.
+  const { settleCo } = await import('./co-access')
+  const roles = await getAllFromIndex<SharedRoleRow>('shared_roles', 'by-owner', IDBKeyRange.only(ownerEd))
+  await settleCo(ownerEd, {
+    owner: ownerEd,
+    statements: roles.map((r) => r.statement),
+    events: await ownerEventsFor(ownerEd),
+    curation: [],
+  })
 }
 
 /**
  * Pull every accepted share's new events. Mirrors sync.ts's own-vault pull
  * (list, diff, fetch, open, verify) against the owner's keyring, plus an author
- * check: a shared vault is single-writer by contract, so an event whose signature
- * verifies but whose author isn't the vault owner must still be rejected — the
- * relay could otherwise splice in a foreign-signed event without breaking the
- * crypto.
+ * check: an event among the owner's that someone else signed is rejected, since
+ * everyone the record is shared with could seal one. A co-manager's come under
+ * their own prefix and count by the owner's role statements (co-access.ts).
  *
  * State tracking deliberately has no separate "sync" bookkeeping: the known set
  * for each owner is read straight from `shared_events`' `by-owner` index, which
@@ -488,23 +538,27 @@ export async function pullShared(): Promise<void> {
       if (stale) continue
       share.leftOut?.forEach((id) => leftOut.add(id))
 
-      const known = new Set((await sharedEventsFor(share.ownerEd)).map((e) => e.event.id))
+      const known = new Set([
+        ...(await ownerEventsFor(share.ownerEd)).map((e) => e.event.id),
+        ...(await coRows(share.ownerEd)).map((r) => r.id),
+      ])
 
       // The blobs this pull is actually missing: how many there are is what
       // picks between the two paths below.
       const events = ids.filter((id) => {
-        const eventId = id.slice('ev-'.length)
-        return id.startsWith('ev-') && !known.has(eventId) && !leftOut.has(eventId)
+        const key = id.startsWith('ev-') ? id.slice('ev-'.length) : parseCoId(id)?.kind === 'ev' ? id : null
+        return key !== null && !known.has(key) && !leftOut.has(key)
       })
       const missingDocuments = async (): Promise<string[]> => {
         // Under a role, only the documents behind entries it let in.
-        const wanted = share.access?.categories
-          ? new Set((await sharedEventsFor(share.ownerEd)).map(attachmentOf))
-          : null
+        const held = new Set((await sharedEventsFor(share.ownerEd)).map(attachmentOf))
+        const everything = !share.access?.categories
         const missing: string[] = []
         for (const id of ids) {
-          const sha256 = id.slice('att-'.length)
-          if (!id.startsWith('att-') || (wanted && !wanted.has(sha256))) continue
+          const co = parseCoId(id)
+          if (!id.startsWith('att-') && co?.kind !== 'att') continue
+          const sha256 = co ? co.hash : id.slice('att-'.length)
+          if (!held.has(sha256) && (co || !everything)) continue
           if ((await get('attachments', sha256)) === undefined) missing.push(id)
         }
         return missing
@@ -522,7 +576,8 @@ export async function pullShared(): Promise<void> {
         supportsBatchSharedList(client) &&
         (await batchPullShare(client, share, known, leftOut))
       if (!walked) await fetchEach(events)
-      if (!walked || share.access?.categories) await fetchEach(await missingDocuments())
+      await settleShared(share.ownerEd)
+      await fetchEach(await missingDocuments())
     } catch (err) {
       // Left for the next pull rather than aborting every other share.
       console.warn(`shared pull for ${share.ownerEd} failed:`, err)

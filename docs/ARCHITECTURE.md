@@ -45,13 +45,12 @@ What Svastha deliberately does not do, and why:
   never be revoked, so shared management is a grant, not a second seed holder.
 
 Reversed on 30 December 2026. Search by meaning is built (see "Reading and
-answering"), and so is reading handwriting, with a vision model the owner chooses
-(see "Paper records"). The other is not, and until it lands the sections below
-describe what the code does today:
+answering"), and so are reading handwriting, with a vision model the owner chooses
+(see "Paper records"), and co-managers, so far without screens:
 
-- **One writer per vault.** A co-manager, set up deliberately by the owner, will
-  write into the owner's vault under their own key
-  ([#256](https://github.com/cosmicspork/svastha/issues/256)).
+- **One writer per vault.** A co-manager, set up deliberately by the owner,
+  writes into the owner's vault under their own key
+  ([#256](https://github.com/cosmicspork/svastha/issues/256); see "Co-managers").
 
 ## The trust contract (`crates/core`)
 
@@ -110,8 +109,8 @@ unrecoverable loss is a problem.
 
 The first shipped slice of this model is deliberately narrow: **whole-vault,
 ongoing, read-only sharing between two people.** Each vault
-has a single writer today: the owner logs, the other person reads. (A co-manager
-role will change that; see "Decisions".) The relay learns only the grant edge
+has a single writer unless the owner makes someone a co-manager (see
+"Co-managers"): the owner logs, the other person reads. The relay learns only the grant edge
 (routing metadata, consistent with zero-knowledge); the wrapped vault key travels
 through a store-and-forward mailbox. Richer grant terms remain later work, and
 revocation is still key rotation with the same
@@ -225,6 +224,28 @@ people already trust) and pasted into the other person's Share screen. Neither
 key is secret; what the code saves is transcription, and a short fingerprint
 (derived from the Ed25519 key) lets both sides confirm they exchanged the
 right code before granting anything.
+
+### Co-managers
+
+A co-manager logs and edits without the owner approving each entry. The rules are in
+`spec/README.md`, "Co-manager entries"; the reasons:
+
+- **Their own area at the relay** (`co-{their key}-…`), so a co-manager can never
+  replace or remove what the owner wrote, and the relay can hold them to that
+  without reading anything.
+- **The owner's statements decide, not dates.** A co-manager chooses the date on
+  their own entry. So ending a role lists what the owner had accepted, and nothing
+  written afterwards counts, whatever date, key or relay it comes with.
+- **Stored first, judged after.** A device keeps every well-formed `co-` entry and
+  works out which count from the statements it has, so the two can arrive in any
+  order and a changed role is applied to what is already there.
+- **Kept apart on the device** (the `co_entries` store), because `events` and
+  `curation` are pushed as the owner's own.
+
+Everywhere an entry by a co-manager shows, it says who logged it. A doctor's app
+keeps only what the sharing person signed, so the owner signs those entries again
+for a share, with who logged them in `proposed` and their name in the bundle's
+`people`. The doctor has that on the owner's word.
 
 ## Event model
 
@@ -446,7 +467,7 @@ per-concept status and name overrides (see the doctor-share paragraph above),
 and the recipient — who holds the per-share key but is not the author — must be
 able to reject a record the bundle-builder tampered with. The AEAD seal that authenticated a `cur-*` blob inside the owner's
 own vault says nothing to a recipient outside it; only a signature does.
-Second, **multi-writer vaults** are planned (see "Decisions"), where two writers sharing one
+Second, a vault can have **more than one writer** (see "Co-managers"), where two writers sharing one
 vault key can no longer be told apart by `author` alone — the exact assumption
 the old "deliberately unsigned" design flagged to revisit. This wave is that
 revisit: signing by the same owner identity that signs events settles both,
@@ -487,9 +508,9 @@ the web client's own pull sends back the etag from its last fetch, so unchanged
 curation costs a round trip, not a re-open-and-merge (see
 `spec/README.md`, "Curation etags").
 
-**Owner-only in v1.** Shared read-only pulls fetch only `ev-*`,
-`att-*` and `role-*` blobs (the record, the captured documents its events point
-at, and what the owner lets each person do) — a
+**Not shared with a viewer.** Shared read-only pulls fetch only `ev-*`,
+`att-*`, `role-*` and `co-*` blobs (the record, the captured documents its events
+point at, what the owner lets each person do, and what co-managers logged) — a
 household grant (the code's name for a person-kind grant) never touches
 `cur-*`. The owner's tags, hides, notes, reminders, and live-link records are
 their own working state, not something to project onto someone reading their
@@ -742,11 +763,20 @@ What this gives up: nothing is read or answered while the app is closed, each
 device needs its own endpoint credential, and a household has no shared
 answerer.
 
-The proposal path does not depend on who proposes. A granted identity can
-deposit proposals through the mailbox, and the owner reviews them in the same
-inbox; the contributor role
-([#255](https://github.com/cosmicspork/svastha/issues/255)) builds on that. The
-mailbox kinds only the node used still decode and are ignored, so an old message
+The proposal path does not depend on who proposes. A **contributor** logs through
+the ordinary forms on a record shared with them, and the app seals each save to
+the owner as a proposal instead of writing it. The owner's device checks the role
+on arrival, not just the contributor's app on sending: a relay lets any identity
+deposit into any mailbox, so the check that counts is the one the owner's own
+signed statement decides. What passes waits in the same inbox as a page read on
+the device, and the owner stays the only writer of the record.
+
+Two limits follow from the mailbox. An item holds 4 KiB, so a page cannot be
+suggested. And an owner's device needs the contributor's X25519 key to answer,
+which only the device that made the grant holds: approving on another one still
+reaches the contributor, as the entry itself, but a rejection made there does not.
+
+The mailbox kinds only the node used still decode and are ignored, so an old message
 cannot wedge a client.
 
 ## Web (`web`)
@@ -838,6 +868,7 @@ by prefix:
 | `vault.key` | the vault **keyring** — each epoch key wrapped to the owner's own X25519 key, serialized into one blob (a legacy single wrapped key still reads as an epoch-0 keyring). See "Key epochs" in `spec/README.md`. |
 | `doc-{sha256_hex}` | one imported source document's verbatim bytes (name + base64 bytes, JSON), keyed by its own content hash |
 | `att-{sha256_hex}` | one captured document's bytes (mime + base64 bytes, JSON — a photographed paper record or an attached PDF), keyed by the plaintext content hash the event's `attachment` value carries |
+| `co-{writer_hex}-{ev\|cur\|att}-{hash}` | what a co-manager wrote, sealed like the owner's own of that kind. Only `cur` is replaced in place. See "Co-manager entries" in `spec/README.md`. |
 | `role-{id_hex}` | one sealed `SignedRoleStatement` (JSON): what the owner lets one person do. Immutable. See "Role statement" in `spec/README.md`. |
 | `cur-{sha256_hex(key)}` | one sealed `SignedCurationRecord` (JSON — a tag, note, hide, favorite, a concept-level status/name/regimen/allergy/priority record, a target on a measure, or a reminder; see the Event model's "Curation overlay" subsection), keyed by the hash of its own app-level `key`. Unlike `ev-`/`doc-`/`att-`, this blob is **mutable**: a write `PUT`s over the existing id rather than minting a new one. |
 

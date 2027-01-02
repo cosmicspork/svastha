@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { get as storeGet } from 'svelte/store'
-import { deleteDb } from '../db'
+import { del, deleteDb, put } from '../db'
 import {
   classifyMailboxItem,
   configureMailbox,
   teardownMailbox,
   pullMailbox,
   resolveProposalIfDone,
+  dropUncovered,
+  sendSuggestion,
+  withdrawSuggestion,
   type MailboxClient,
   type MailboxIdentity,
   type Envelope,
@@ -15,12 +18,17 @@ import { pendingInvites, type KeyHandoffInfo } from '../shared'
 import { getProposal, upsertProposal, putProposer, buildProposalRecord } from '../proposals'
 import { listChatTurns } from '../chat'
 import { notifications, loadNotifications } from '../notifications'
+import { putGrantMeta } from '../grants'
+import { getSuggestion, putSuggestion, suggestionsFor, type Suggestion } from '../suggestions'
+import type { Role, RoleStatement } from '../roles'
 
 beforeEach(async () => {
   await deleteDb()
   teardownMailbox()
   pendingInvites.set([])
   notifications.set([])
+  // The tests below that are not about roles use a sender enrolled before them.
+  await putProposer({ ed: NODE, x25519: NODE_X, label: 'Home node' })
 })
 
 const NODE = 'a'.repeat(64)
@@ -362,6 +370,7 @@ describe('resolveProposalIfDone', () => {
   })
 
   it('defers the reply (keeps the record) when the proposer key is unknown', async () => {
+    await del('proposers', NODE)
     await seedResolved()
     const client = fakeClient([])
     configureMailbox(client, fakeIdentity(), verifyOk)
@@ -431,5 +440,307 @@ describe('messages a retired processing node left behind', () => {
       verifyOk,
     )
     expect(await pullMailbox()).toMatchObject({ ignored: 2, dropped: 0 })
+  })
+})
+
+// --- suggestions from a contributor ---
+
+const PAL = 'b'.repeat(64)
+const PAL_X = 'c'.repeat(64)
+
+let statedAt = 0
+/** What the owner has on file about PAL. Later calls are later statements. */
+async function state(over: Partial<RoleStatement> & { role?: Role } = {}): Promise<void> {
+  statedAt += 10
+  await put('roles', {
+    id: `r-${statedAt}`,
+    author: OWNER,
+    signature: 'ok',
+    grantee: PAL,
+    role: 'contributor',
+    categories: ['symptom', 'food'],
+    open: true,
+    issued_at: statedAt,
+    ...over,
+  })
+}
+
+// The content id, standing in for core's: it changes with anything in the
+// content, and it throws on a shape core would not decode.
+const contentId = (json: string): string => {
+  const c = JSON.parse(json)
+  if (!['observation', 'nutrition_intake'].includes(c.kind) || typeof c.provenance?.source !== 'string') {
+    throw new Error('not an event')
+  }
+  return `id:${json}`
+}
+const SYMPTOM = { kind: 'observation', code: null, value: { text: 'dizzy' } }
+const FOOD = { kind: 'nutrition_intake', code: null, value: { text: 'soup' } }
+const VITAL = {
+  kind: 'observation',
+  code: { system: 'http://loinc.org', code: '8480-6', display: 'Systolic' },
+  value: { quantity: { value: '150', unit: null } },
+}
+function suggested(of: object, over: object = {}) {
+  const content = { ...of, effective_at: '2026-12-26T18:15:00+05:30', provenance: { source: 'self', source_doc: null } }
+  // In the order the app hashes them.
+  const c = content as typeof content & typeof SYMPTOM
+  const ordered = { kind: c.kind, code: c.code, effective_at: c.effective_at, value: c.value, provenance: c.provenance }
+  return { event: { id: contentId(JSON.stringify(ordered)), ...ordered, ...over } }
+}
+function from(ed: string, id: string, proposals: unknown, sent_at = 1000): { id: string; from: string; env: Envelope } {
+  bodies.set(id, new TextEncoder().encode(JSON.stringify({ proposals })))
+  return { id: `item-${id}`, from: ed, env: envelope('proposal', id, ed, { sent_at }) }
+}
+const listen = (items: Parameters<typeof fakeClient>[0]) => {
+  const client = fakeClient(items)
+  configureMailbox(client, fakeIdentity(), verifyOk, undefined, contentId)
+  return client
+}
+const waiting = async (id: string) => (await getProposal(id))?.drafts.map((d) => d.event.kind)
+
+describe('a suggestion counts only from a contributor, in their categories', () => {
+  beforeEach(() => (statedAt = 0))
+
+  it('files one from an open contributor role', async () => {
+    await state()
+    listen([from(PAL, 's1', [suggested(SYMPTOM)])])
+    expect(await pullMailbox()).toMatchObject({ proposalsAdded: 1, dropped: 0 })
+    expect(await waiting('s1')).toEqual(['observation'])
+  })
+
+  it.each([
+    ['nobody the owner has shared with', async () => {}],
+    ['a viewer', () => state({ role: 'viewer' })],
+    ['a role this build does not know', () => state({ role: 'superuser' as Role })],
+    ['a role its own holder signed', () => state({ author: PAL })],
+    ['a role stated about someone else', () => state({ grantee: NODE })],
+    [
+      'a contributor since revoked',
+      async () => {
+        await state()
+        await state({ open: false })
+      },
+    ],
+    [
+      'a contributor since made a viewer',
+      async () => {
+        await state()
+        await state({ role: 'viewer' })
+      },
+    ],
+  ])('drops one from %s', async (_who, setUp) => {
+    await setUp()
+    listen([from(PAL, 's1', [suggested(SYMPTOM)])])
+    expect(await pullMailbox()).toMatchObject({ proposalsAdded: 0, dropped: 1 })
+    expect(await getProposal('s1')).toBeUndefined()
+  })
+
+  it('keeps only the entries inside their categories, whatever they came with', async () => {
+    await state()
+    listen([from(PAL, 's1', [suggested(VITAL), suggested(FOOD)]), from(PAL, 's2', [suggested(VITAL)])])
+    expect(await pullMailbox()).toMatchObject({ proposalsAdded: 1, dropped: 1 })
+    expect(await waiting('s1')).toEqual(['nutrition_intake'])
+    expect(await getProposal('s2')).toBeUndefined()
+  })
+
+  it('drops an entry that is malformed or carries an id that is not its own', async () => {
+    await state()
+    listen([
+      from(PAL, 's1', [suggested(SYMPTOM, { value: { text: 'something else' } })]),
+      from(PAL, 's2', [suggested(SYMPTOM, { provenance: null })]),
+      from(PAL, 's3', [null, 7, {}]),
+      from(PAL, 's4', 'nonsense'),
+      from(PAL, 's5', [suggested(FOOD)]),
+    ])
+    expect(await pullMailbox()).toMatchObject({ proposalsAdded: 1, dropped: 4 })
+    expect(await waiting('s5')).toEqual(['nutrition_intake'])
+  })
+
+  it('a statement about a node enrolled before roles takes over from its enrolment', async () => {
+    listen([from(NODE, 's1', [suggested(SYMPTOM)])])
+    expect(await pullMailbox()).toMatchObject({ proposalsAdded: 1 })
+    await state({ grantee: NODE, open: false })
+    await pullMailbox()
+    expect(await getProposal('s1')).toBeUndefined()
+  })
+
+  it('deletes what was refused, but not what may rest on a role still on its way here', async () => {
+    await state({ open: false })
+    const client = listen([
+      from(PAL, 'before', [suggested(SYMPTOM)], statedAt - 1),
+      from(PAL, 'after', [suggested(FOOD)], statedAt + 1),
+    ])
+    await pullMailbox()
+    expect(client.deleted).toEqual(['item-before'])
+    await state()
+    await pullMailbox()
+    expect(await waiting('after')).toEqual(['nutrition_intake'])
+  })
+})
+
+describe('what is already waiting follows the role', () => {
+  beforeEach(async () => {
+    statedAt = 0
+    await state()
+  })
+
+  it('goes when the role is revoked', async () => {
+    const client = listen([from(PAL, 's1', [suggested(SYMPTOM)])])
+    await pullMailbox()
+    await state({ open: false })
+    await dropUncovered()
+    expect(await getProposal('s1')).toBeUndefined()
+    expect(client.deleted).toEqual(['item-s1'])
+    expect(client.put).toEqual([])
+  })
+
+  it('loses only the category that was taken back', async () => {
+    listen([from(PAL, 's1', [suggested(SYMPTOM), suggested(FOOD)])])
+    await pullMailbox()
+    await state({ categories: ['food'] })
+    await pullMailbox()
+    expect(await waiting('s1')).toEqual(['nutrition_intake'])
+  })
+
+  it('leaves a page read on this device alone', async () => {
+    listen([])
+    await upsertProposal(
+      buildProposalRecord({
+        id: 'page',
+        fromEd: OWNER,
+        mailboxItemId: '',
+        sentAt: 1,
+        drafts: [suggested(VITAL) as never],
+        local: true,
+      }),
+    )
+    await dropUncovered()
+    expect(await waiting('page')).toEqual(['observation'])
+  })
+
+  it('is answered once another device has approved it, and not for an entry the owner logged', async () => {
+    await putGrantMeta({ ed: PAL, x25519: PAL_X, label: 'Pal', kind: 'household', prefixes: [], issuedAt: '' })
+    const client = listen([from(PAL, 's1', [suggested(SYMPTOM)])])
+    await pullMailbox()
+    await put('events', { ...suggested(SYMPTOM), author: OWNER, signature: 'ok' })
+    await dropUncovered()
+    expect(await waiting('s1')).toEqual(['observation'])
+    await put('events', { ...suggested(SYMPTOM, { proposed: { by: PAL } }), author: OWNER, signature: 'ok' })
+    await dropUncovered()
+    expect(await getProposal('s1')).toBeUndefined()
+    expect(client.put.map((p) => p.recipient)).toEqual([PAL])
+  })
+
+  it('is taken back by its sender, and by nobody else', async () => {
+    listen([from(PAL, 's1', [suggested(SYMPTOM)])])
+    await pullMailbox()
+    listen([{ ...from(NODE, 'x', []), id: 'item-s1' }])
+    await pullMailbox()
+    expect(await waiting('s1')).toEqual(['observation'])
+    const client = listen([{ ...from(PAL, 'y', []), id: 'item-s1' }])
+    await pullMailbox()
+    expect(await getProposal('s1')).toBeUndefined()
+    expect(client.deleted).toEqual(['item-s1'])
+  })
+})
+
+describe('suggesting to someone else', () => {
+  const owner = { ownerEd: PAL, ownerX: PAL_X }
+  const draft = (text: string) => ({
+    kind: 'observation' as const,
+    effective_at: '2026-12-26T18:15:00+05:30',
+    value: { text },
+  })
+  let sealed: { kind: string; body: string }[]
+  const sender = () => {
+    sealed = []
+    const client = fakeClient([])
+    configureMailbox(
+      client,
+      fakeIdentity({
+        // As long as the real one: the sealed body travels as hex.
+        seal_message: (_x, kind, sent_at, body) => {
+          sealed.push({ kind, body: new TextDecoder().decode(body) })
+          return JSON.stringify({ kind, sent_at, id: `m${sealed.length}`, body: 'ab'.repeat(body.length + 60) })
+        },
+      }),
+      verifyOk,
+      undefined,
+      contentId,
+    )
+    return client
+  }
+
+  it('sends one save as one message and remembers it', async () => {
+    const client = sender()
+    await sendSuggestion(owner, [draft('dizzy'), draft('tired')])
+    expect(client.put.map((p) => p.recipient)).toEqual([PAL])
+    const [kept] = await suggestionsFor(PAL)
+    expect(kept.itemId).toBe(client.put[0].id)
+    expect(kept.drafts.map((d) => d.status)).toEqual(['waiting', 'waiting'])
+    expect(JSON.parse(sealed[0].body).proposals.map((p: { event: { id: string } }) => p.event.id)).toEqual(
+      kept.drafts.map((d) => d.event.id),
+    )
+  })
+
+  it('splits what does not fit in one mailbox item', async () => {
+    const client = sender()
+    await sendSuggestion(owner, Array.from({ length: 9 }, (_, i) => draft(`${i} ${'long '.repeat(60)}`)))
+    expect(client.put.length).toBeGreaterThan(1)
+    for (const p of client.put) expect(p.bytes.length).toBeLessThanOrEqual(4096)
+    expect((await suggestionsFor(PAL)).flatMap((s) => s.drafts)).toHaveLength(9)
+  })
+
+  it('sends nothing when one entry is too long by itself', async () => {
+    const client = sender()
+    await expect(sendSuggestion(owner, [draft('dizzy'), draft('x'.repeat(4000))])).rejects.toThrow('too long')
+    expect(client.put).toEqual([])
+    expect(await suggestionsFor(PAL)).toEqual([])
+  })
+
+  it('withdraws by leaving nothing under the same item', async () => {
+    const client = sender()
+    const [s] = await sendSuggestion(owner, [draft('dizzy')])
+    await withdrawSuggestion(s, PAL_X)
+    expect(client.put[1].id).toBe(client.put[0].id)
+    expect(JSON.parse(sealed.at(-1)!.body)).toEqual({ proposals: [] })
+    expect(await suggestionsFor(PAL)).toEqual([])
+  })
+
+  describe('and the answer', () => {
+    const kept: Suggestion = {
+      id: 'm1',
+      ownerEd: PAL,
+      itemId: 'i1',
+      sentAt: 1,
+      drafts: [suggested(SYMPTOM), suggested(FOOD)].map(({ event }) => ({ event: event as never, status: 'waiting' })),
+    }
+    const [a, b] = kept.drafts.map((d) => d.event.id)
+    const answer = (ed: string, body: unknown) => {
+      bodies.set('ans', new TextEncoder().encode(JSON.stringify(body)))
+      return listen([{ id: 'item-ans', from: ed, env: envelope('proposal_result', 'ans', ed) }])
+    }
+    const statuses = async () => (await getSuggestion('m1'))!.drafts.map((d) => d.status)
+    beforeEach(() => putSuggestion(kept))
+
+    it('is recorded per entry and removed from the mailbox', async () => {
+      const client = answer(PAL, { proposal_id: 'm1', accepted: [a], rejected: [b, 'not-mine'] })
+      await pullMailbox()
+      expect(await statuses()).toEqual(['approved', 'rejected'])
+      expect(client.deleted).toEqual(['item-ans'])
+    })
+
+    it.each([
+      ['from someone who was not asked', NODE, { proposal_id: 'm1', accepted: [a], rejected: [] }],
+      ['to something this device did not send', PAL, { proposal_id: 'm9', accepted: [a], rejected: [] }],
+      ['that is malformed', PAL, { proposal_id: 'm1', accepted: 'all' }],
+      ['that is nothing', PAL, null],
+    ])('%s changes nothing and stays for another device', async (_what, ed, body) => {
+      const client = answer(ed, body)
+      expect(await pullMailbox()).toMatchObject({ ignored: 1 })
+      expect(await statuses()).toEqual(['waiting', 'waiting'])
+      expect(client.deleted).toEqual([])
+    })
   })
 })

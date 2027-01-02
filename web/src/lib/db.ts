@@ -137,6 +137,21 @@ export const MIGRATIONS: ((db: IDBDatabase, tx: IDBTransaction) => void)[] = [
     const shared = db.createObjectStore('shared_roles', { keyPath: ['ownerEd', 'id'] })
     shared.createIndex('by-owner', 'ownerEd')
   },
+  // v13: what this device suggested for other people's records (see
+  // lib/suggestions.ts). Never synced: the entries belong to the record they
+  // were sent to, and join it only when its owner signs them.
+  (db) => {
+    const suggestions = db.createObjectStore('suggestions', { keyPath: 'id' })
+    suggestions.createIndex('by-owner', 'ownerEd')
+  },
+  // v14: what co-managers wrote, in this record and in each one shared with this
+  // device (see lib/co-entries.ts). Apart from `events` and `curation`, which are
+  // pushed as the owner's own.
+  (db) => {
+    const entries = db.createObjectStore('co_entries', { keyPath: ['vault', 'id'] })
+    entries.createIndex('by-vault', 'vault')
+    entries.createIndex('by-ref', ['vault', 'kind', 'ref'])
+  },
 ]
 
 function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {

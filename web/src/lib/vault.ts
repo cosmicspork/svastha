@@ -9,7 +9,7 @@ import type { RelayClient } from './relay'
 import { session } from './session.svelte'
 import { resealVaultKey } from './keyvault'
 import { fromHex } from './hex'
-import { WasmKeyring, verify_message } from './svastha'
+import { WasmKeyring, event_id, verify_message } from './svastha'
 import { KeyringBlobKey, isKeyringContainer } from './keyring'
 import { setOnCaughtUp, syncInit, rekey } from './sync'
 import { refreshLiveLinks } from './liveShare'
@@ -100,12 +100,12 @@ export async function connectRelay(relay: RelayClient): Promise<void> {
   // of them changing interface. `relay` and `identity` satisfy the mailbox/share
   // layers' narrower interfaces structurally.
   setOnCaughtUp(() => void refreshLiveLinks(relay, identity, relay.origin))
-  syncInit(relay, new KeyringBlobKey(keyring, identity))
+  syncInit(relay, new KeyringBlobKey(keyring, identity), identity.ed25519_public_hex)
   configureSharing(relay, identity)
   // The mailbox layer routes an incoming `key_handoff` through this handler so a
   // re-keying (post-rotation) handoff merges into an existing share rather than
   // surfacing a duplicate invite (see shared.ts).
-  configureMailbox(relay, identity, verify_message, handleIncomingKeyHandoff)
+  configureMailbox(relay, identity, verify_message, handleIncomingKeyHandoff, event_id)
   // Web Push subscriptions rot (see push.ts's doc comment); re-assert
   // whatever this device currently holds on every relay (re)connect, not just
   // on the one app-start effect — Sync.svelte's manual "Connect" also lands

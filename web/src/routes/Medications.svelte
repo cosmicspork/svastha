@@ -16,6 +16,7 @@
   import { focusedEventId } from '../lib/spine-focus'
   import { takenMedication, type TakenMedication } from '../lib/addMedication'
   import { navigate } from '../lib/router.svelte'
+  import { provideNamesOf } from '../lib/logged-by'
   import { DetailPane } from '../lib/detail-pane.svelte'
   import SummarySection from '../components/SummarySection.svelte'
   import RowActionSheet from '../components/RowActionSheet.svelte'
@@ -24,6 +25,8 @@
   // The whole med list on one screen, filed the way a person takes them: one
   // shelf per route, alphabetical within, stopped ones folded away. Owner-only in
   // v1 — it reads this device's curation, which a shared record has none of.
+
+  provideNamesOf()
 
   let events = $state<StoredEvent[]>([])
   let hiddenIds = $state<Set<string>>(new Set())

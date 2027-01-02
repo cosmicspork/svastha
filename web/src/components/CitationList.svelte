@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { get } from '../lib/db'
   import { navigate } from '../lib/router.svelte'
   import { focusedEventId } from '../lib/spine-focus'
   import { allProviderNames, withShownProviders } from '../lib/providers'
   import { describeEvent } from '../lib/timeline'
+  import LoggedBy from './LoggedBy.svelte'
   import { formatDay, dayKey } from '../lib/time'
-  import type { StoredEvent } from '../lib/events'
+  import { eventById } from '../lib/events'
 
   // The event content ids an answer cited. Each resolves to a compact reference
   // that deep-links to the event on the spine (see spine-focus.ts). An id the
@@ -28,7 +28,7 @@
     const ids = citations
     void Promise.all(
       ids.map(async (id): Promise<Cited> => {
-        const found = await get<StoredEvent>('events', id)
+        const found = await eventById(id)
         if (!found) return { id, label: 'Not in your record', value: '', day: null, found: false }
         const [stored] = withShownProviders([found], await allProviderNames())
         const { label, value } = describeEvent(stored.event)
@@ -60,6 +60,7 @@
             <span class="cite-label">{c.label}</span>
             {#if c.value}<span class="cite-value data">{c.value}</span>{/if}
             {#if c.day}<span class="cite-day muted">{c.day}</span>{/if}
+            <LoggedBy ids={[c.id]} />
           </button>
         {:else}
           <span class="citation missing muted" data-testid="citation-missing">

@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { navigate } from '../lib/router.svelte'
-  import { getAll } from '../lib/db'
-  import type { StoredEvent } from '../lib/events'
+  import { allEvents, type StoredEvent } from '../lib/events'
   import { loadHiddenIds } from '../lib/curation'
   import { withoutReplacedTranscripts } from '../lib/transcripts'
   import { getShare, sharedEventsFor } from '../lib/shared'
@@ -22,6 +21,8 @@
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import CitationList from '../components/CitationList.svelte'
   import EventDetail from '../components/EventDetail.svelte'
+  import LoggedBy from '../components/LoggedBy.svelte'
+  import { provideNamesOf } from '../lib/logged-by'
   import { describeEvent } from '../lib/timeline'
 
   // Optional `?person=<ed>`: search a shared record instead of your own. The
@@ -29,6 +30,7 @@
   // Read once from the hash query (the router strips the query from its params).
   const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
   const person = params.get('person') ?? undefined
+  provideNamesOf(person)
   // A query carried in the URL so returning here (Back from a hit's timeline
   // jump) restores the search rather than a blank box.
   const initialQuery = params.get('q') ?? ''
@@ -120,7 +122,7 @@
       events = share ? await sharedEventsFor(person) : []
     } else {
       const [stored, hidden, names, descriptions] = await Promise.all([
-        getAll<StoredEvent>('events'),
+        allEvents(),
         loadHiddenIds(),
         allProviderNames(),
         allDescriptions(),
@@ -225,6 +227,7 @@
             <span class="hit-label">{hit.label}</span>
             <span class="hit-sub muted">
               {#if hit.coding}<span class="data">{hit.coding}</span> · {/if}{hit.category}
+              <LoggedBy ids={[hit.event.event.id]} />
             </span>
           </span>
           <span class="caret" class:open aria-hidden="true">›</span>
@@ -239,6 +242,7 @@
               source={hit.event.event.provenance.source}
               sourceDoc={hit.event.event.provenance.source_doc}
               category={categorize(hit.event.event)}
+              ids={[hit.event.event.id]}
               testid="search-event-detail"
             />
             {#if !person && measureKey(hit.event.event)}

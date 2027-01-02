@@ -16,12 +16,16 @@
 import { get, put, getAll } from './db'
 import { verify_event, verify_role } from './svastha'
 import type { StoredEvent } from './events'
+import type { RoleStatement } from './roles'
+import type { CurationRecord } from './curation'
+import type { CoRow } from './co-entries'
 import type { ConditionalBlob } from './relay'
 import { RelayError } from './relay-error'
 import { writable } from 'svelte/store'
 import { pullShared, teardownSharing } from './shared'
 import { pullMailbox, teardownMailbox } from './mailbox'
 import { bytesToBase64, base64ToBytes } from './base64'
+import { coRows, OWN, parseCoId, putCo, readCo } from './co-entries'
 import { runEventStream } from './events-stream'
 import { BATCH_PULL_THRESHOLD, BATCH_PULL_MIN_RATIO, type BlobBodyPage } from './blob-batch'
 
@@ -93,9 +97,10 @@ export interface Codec {
    * once-and-done shortcuts: its ids are always re-pulled (never filtered by
    * `doneIds`), always re-fetched-and-applied (never skipped just because
    * `localHas` is true), and always re-enqueued by a fresh local write (never
-   * skipped by `enqueue`'s "already done" check). Defaults to `false`.
+   * skipped by `enqueue`'s "already done" check). Defaults to `false`. A
+   * function where one prefix holds both kinds (`co-`).
    */
-  mutable?: boolean
+  mutable?: boolean | ((id: string) => boolean)
   localHas(id: string): Promise<boolean>
   localLoad(id: string): Promise<Uint8Array | null>
   remoteApply(id: string, plaintext: Uint8Array): Promise<void>
@@ -112,7 +117,8 @@ function codecFor(id: string): Codec | undefined {
 }
 
 function isMutableId(id: string): boolean {
-  return codecFor(id)?.mutable === true
+  const mutable = codecFor(id)?.mutable
+  return typeof mutable === 'function' ? mutable(id) : mutable === true
 }
 
 /** Every vault-key-sealed blob is bound to its own id as AAD: a malicious
@@ -148,6 +154,9 @@ const eventsCodec: Codec = {
     if (!verify_event(json)) throw new Error(`ev- blob ${id}: signature does not verify`)
     const signed = JSON.parse(json) as StoredEvent
     if (signed.event.id !== eventId) throw new Error(`ev- blob ${id}: embedded id does not match`)
+    // Everyone this record is shared with holds its key. A co-manager's entries
+    // come under `co-`, where their role is checked.
+    if (ownerEd && signed.author !== ownerEd) throw new Error(`ev- blob ${id}: not signed by the owner`)
     await put('events', signed)
   },
 }
@@ -289,6 +298,50 @@ registerCodec({
   },
 })
 
+// --- co-manager entries ('co-') ---
+//
+// Written into this record by someone the owner made a co-manager. Stored as
+// they come; `settleOwn` decides which count.
+registerCodec({
+  prefix: 'co-',
+  mutable: (id) => parseCoId(id)?.kind === 'cur',
+  async localHas(id) {
+    return (await get('co_entries', [OWN, id])) !== undefined
+  },
+  async localLoad(id) {
+    const row = await get<CoRow>('co_entries', [OWN, id])
+    if (!row) return null
+    return row.kind === 'att'
+      ? codecFor(`att-${row.ref}`)!.localLoad(`att-${row.ref}`)
+      : new TextEncoder().encode(JSON.stringify(row.body))
+  },
+  async remoteApply(id, plaintext) {
+    const read = await readCo(OWN, id, plaintext)
+    // Not a failed sync: anyone may fill their own prefix with nonsense, and it
+    // must not stand as an error on the owner's screen.
+    if (!read) return console.warn(`co- blob ${id}: not what its id says, skipped`)
+    if (read.attachment) {
+      const { mime, bytes } = read.attachment
+      await put('attachments', { sha256: read.row.ref, mime, size: bytes.length, bytes, capturedAt: new Date().toISOString() })
+    }
+    await putCo(read.row)
+  },
+})
+
+/** Decide which co-manager entries in this record count. Run after anything
+ * that can change the answer: an entry, a role, or what an entry is about. */
+export async function settleOwn(): Promise<void> {
+  if (!ownerEd) return
+  // Dynamic for the reason given in `configure`.
+  const { settleCo } = await import('./co-access')
+  const [statements, events, curation] = await Promise.all([
+    getAll<RoleStatement>('roles'),
+    getAll<StoredEvent>('events'),
+    getAll<CurationRecord>('curation'),
+  ])
+  await settleCo(OWN, { owner: ownerEd, statements, events, curation })
+}
+
 // --- pure diff functions (unit tested without wasm or a browser) ---
 
 /** Blob ids on the relay this device should pull: known to a registered
@@ -333,10 +386,10 @@ export type ApplyOutcome = 'new' | 'duplicate' | 'merged' | 'unknown'
 export async function applySealedBlob(id: string, sealed: Uint8Array, key: SealKey): Promise<ApplyOutcome> {
   const codec = codecFor(id)
   if (!codec) return 'unknown'
-  if (!codec.mutable && (await codec.localHas(id))) return 'duplicate'
+  if (!isMutableId(id) && (await codec.localHas(id))) return 'duplicate'
   const plaintext = key.open(sealed, aad(id))
   await codec.remoteApply(id, plaintext)
-  return codec.mutable ? 'merged' : 'new'
+  return isMutableId(id) ? 'merged' : 'new'
 }
 
 /** Load one blob's local plaintext through its codec and seal it (AAD = id) —
@@ -351,7 +404,8 @@ export async function sealLocalBlob(id: string, key: SealKey): Promise<Uint8Arra
 
 /** Every blob id representable from this device's local data: an `ev-` per
  * event, a `doc-` per provenance record, an `att-` per captured attachment, a
- * `cur-` per curation key, a `role-` per role statement. `vault.key` is deliberately excluded — it is not a
+ * `cur-` per curation key, a `role-` per role statement, a `co-` per co-manager
+ * entry. `vault.key` is deliberately excluded — it is not a
  * codec (it is the wrapped key itself, carried separately by the export
  * container). */
 export async function listLocalBlobIds(): Promise<string[]> {
@@ -365,7 +419,8 @@ export async function listLocalBlobIds(): Promise<string[]> {
   const curationRecords = await getAll<{ key: string }>('curation')
   const curation = await Promise.all(curationRecords.map((r) => curationBlobIdForKey(r.key)))
   const roles = (await getAll<{ id: string }>('roles')).map((r) => `role-${r.id}`)
-  return [...events, ...docs, ...attachments, ...curation, ...roles]
+  const co = (await coRows(OWN)).map((r) => r.id)
+  return [...events, ...docs, ...attachments, ...curation, ...roles, ...co]
 }
 
 // --- status surface ---
@@ -572,14 +627,18 @@ async function nextPending(): Promise<SyncRecord | undefined> {
 
 let relayClient: BlobClient | null = null
 let vaultKey: SealKey | null = null
+/** Whose record this is. Unset in tests that do not say. */
+let ownerEd: string | undefined
+export const recordOwner = (): string | undefined => ownerEd
 let draining = false
 
 /** Wire the relay client and vault key the engine pushes/pulls through.
  * Split out from `syncInit` so tests can drive `enqueue`/`drain`/`pullAll`
  * against a mock relay without the browser-only wiring (event listeners,
  * timers, the events-hook dynamic import) `syncInit` also does. */
-export function configure(relay: BlobClient, key: SealKey): void {
+export function configure(relay: BlobClient, key: SealKey, owner?: string): void {
   relayClient = relay
+  ownerEd = owner
   vaultKey = key
   // Dynamic import: curation.ts registers its own 'cur-' codec as a
   // top-level side effect (mirrors this file's own ev-/doc- registration
@@ -766,8 +825,11 @@ async function batchPullOwn(
           }
         } catch (err) {
           // One bad frame doesn't end the page: the rest still apply.
-          noteFailure(err)
-          failed = true
+          if (id.startsWith('co-')) console.warn(`co- blob ${id} does not open:`, err)
+          else {
+            noteFailure(err)
+            failed = true
+          }
           handled.add(id)
         }
         // Everything this pull was after is accounted for; the rest of the
@@ -860,13 +922,13 @@ async function pullOnce(): Promise<boolean> {
         // codec's own remoteApply (LWW merge, for cur-) decide. This mirrors
         // `applySealedBlob`'s own duplicate check, but is kept here too so a
         // duplicate skips the `getBlob` round trip entirely.
-        if (!codec.mutable && (await codec.localHas(id))) {
+        if (!isMutableId(id) && (await codec.localHas(id))) {
           // Already have it (e.g. logged before sync was configured) — record
           // done without a redundant round trip.
           await markPulled(id)
           continue
         }
-        if (codec.mutable && supportsConditionalGet(relayClient)) {
+        if (isMutableId(id) && supportsConditionalGet(relayClient)) {
           // A mutable id (today, only cur-) is always re-fetched above — the one
           // namespace worth an etag, since it's the one a client keeps asking
           // about after already having the answer. Send back whatever etag the
@@ -892,11 +954,17 @@ async function pullOnce(): Promise<boolean> {
       } catch (err) {
         // Left un-done on failure (bad open, failed verify, network hiccup) —
         // retried on the next pull rather than dropped.
-        noteFailure(err)
-        if (isNetworkError(err) || err instanceof RelayError) missed = true
+        if (id.startsWith('co-') && !isNetworkError(err) && !(err instanceof RelayError)) {
+          console.warn(`co- blob ${id} does not open:`, err)
+        } else {
+          noteFailure(err)
+          if (isNetworkError(err) || err instanceof RelayError) missed = true
+        }
       }
     }
     caughtUp = !missed
+
+    await settleOwn()
 
     const localEventIds = (await getAll<StoredEvent>('events')).map((e) => e.event.id)
     const toPush = idsToPush(localEventIds, new Set(remoteIds), doneIds)
@@ -985,9 +1053,9 @@ function handleVisibility(): void {
  * `connectRelay` is the one place that enforces this ordering — call that,
  * not this function directly, from UI code.
  */
-export function syncInit(relay: BlobClient, key: SealKey): void {
+export function syncInit(relay: BlobClient, key: SealKey, owner?: string): void {
   if (relayClient) return
-  configure(relay, key)
+  configure(relay, key, owner)
   patchStatus({
     configured: true,
     online: isOnline(),

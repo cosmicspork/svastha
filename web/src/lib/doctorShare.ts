@@ -14,6 +14,7 @@ import { WasmDataKey, type WasmIdentity } from './svastha'
 import type { RelayClient } from './relay'
 import type { StoredEvent } from './events'
 import {
+  allCurationByPrefix,
   hiddenConceptsFrom,
   hiddenIdsFrom,
   normalizePriority,
@@ -34,6 +35,7 @@ import { fromHex } from './hex'
 import { bytesToBase64, base64ToBytes } from './base64'
 import { attachmentBytes } from './attachments'
 import { getProvenance } from './provenance'
+import { LOGGED_BY, personName } from './logged-by'
 import { get, getAll, put } from './db'
 
 /** Token alphabet: URL-safe base64 minus the dot the relay would also allow —
@@ -208,10 +210,47 @@ export interface ShareBundle {
    * filter by prefix), which is why adding a namespace here does not move
    * `ShareBundle.v`. See {@link curationForBundle}. */
   curation?: SignedCurationRecord[]
+  /** What the owner calls each co-manager an entry here was logged by, keyed by
+   * the identity in that entry's `proposed.by`. */
+  people?: Record<string, string>
   /** Present when the owner's devices keep replacing this bundle (see
    * liveShare.ts), with the instant the link ends. `created_at` is then when it
    * was last updated. An old recipient ignores it and shows a snapshot. */
   live?: { ends: string }
+}
+
+type BundleSigner = Pick<WasmIdentity, 'ed25519_public_hex' | 'sign_event' | 'sign_curation'>
+
+/**
+ * Sign what a co-manager wrote as the owner, since a recipient keeps only what
+ * the owner signed. An entry says so itself, in `proposed`: every recipient's
+ * check covers that field, including one from before co-managers, where a new
+ * field would fail it.
+ */
+export function signAsOwner(
+  events: StoredEvent[],
+  curation: SignedCurationRecord[],
+  identity: BundleSigner,
+): { events: StoredEvent[]; curation: SignedCurationRecord[]; writers: Set<string> } {
+  const owner = identity.ed25519_public_hex
+  const writers = new Set<string>()
+  return {
+    events: events.map((se) => {
+      if (se.author === owner) return se
+      writers.add(se.author)
+      const { kind, code, effective_at, value, provenance } = se.event
+      const proposed = { by: se.author, method: LOGGED_BY }
+      return JSON.parse(
+        identity.sign_event(JSON.stringify({ kind, code, effective_at, value, provenance, proposed })),
+      ) as StoredEvent
+    }),
+    curation: curation.map((r) => {
+      if (r.author === owner) return r
+      const { key, value, updated_at } = r
+      return JSON.parse(identity.sign_curation(JSON.stringify({ key, value, updated_at }))) as SignedCurationRecord
+    }),
+    writers,
+  }
 }
 
 /** The distinct content hashes of every attachment referenced by these events,
@@ -358,9 +397,10 @@ export interface ShareSource {
 }
 
 export async function loadShareSource(): Promise<ShareSource> {
+  const { allEvents } = await import('./events')
   const [events, curation] = await Promise.all([
-    getAll<StoredEvent>('events'),
-    getAll<SignedCurationRecord>('curation'),
+    allEvents(),
+    allCurationByPrefix('') as Promise<SignedCurationRecord[]>,
   ])
   const loaded = [...BUNDLE_CURATION_PREFIXES, ...DOCUMENT_PREFIXES, 'hide:']
   return { events, curation: curation.filter((r) => loaded.some((p) => r.key.startsWith(p))) }
@@ -394,6 +434,7 @@ export function buildBundle(
   attachments: Record<string, string> = {},
   curation: SignedCurationRecord[] = [],
   documents: Record<string, { name: string; bytes: string }> = {},
+  people: Record<string, string> = {},
 ): ShareBundle {
   const bundle: ShareBundle = {
     v: 1,
@@ -404,6 +445,7 @@ export function buildBundle(
   if (Object.keys(attachments).length > 0) bundle.attachments = attachments
   if (Object.keys(documents).length > 0) bundle.documents = documents
   if (curation.length > 0) bundle.curation = curation
+  if (Object.keys(people).length > 0) bundle.people = people
   return bundle
 }
 
@@ -417,12 +459,15 @@ export function buildBundle(
  * the per-loop behavior documented below. `events` must already be
  * scope-filtered; `curation` already narrowed to the in-scope concepts. */
 export async function assembleShareBundle(
-  events: StoredEvent[],
-  signerEd25519Hex: string,
-  curation: SignedCurationRecord[],
+  scoped: StoredEvent[],
+  identity: BundleSigner,
+  scopedCuration: SignedCurationRecord[],
   createdAtIso: string,
   live?: ShareBundle['live'],
 ): Promise<ShareBundle> {
+  const { events, curation, writers } = signAsOwner(scoped, scopedCuration, identity)
+  const people: Record<string, string> = {}
+  for (const ed of writers) people[ed] = await personName(ed)
   // Inline the bytes of any captured paper record in scope, so the recipient
   // (no vault key, no relay auth) can open them from the bundle itself.
   const attachments: Record<string, string> = {}
@@ -442,7 +487,7 @@ export async function assembleShareBundle(
     const doc = await getProvenance(sha256)
     if (doc) documents[sha256] = { name: doc.name, bytes: bytesToBase64(doc.bytes) }
   }
-  const bundle = buildBundle(events, signerEd25519Hex, createdAtIso, attachments, curation, documents)
+  const bundle = buildBundle(events, identity.ed25519_public_hex, createdAtIso, attachments, curation, documents, people)
   return live ? { ...bundle, live } : bundle
 }
 
@@ -546,7 +591,7 @@ export async function createDoctorShare(params: {
   const keyBytes = generateShareKey()
 
   const createdAtIso = new Date().toISOString()
-  const bundle = await assembleShareBundle(events, identity.ed25519_public_hex, curation, createdAtIso)
+  const bundle = await assembleShareBundle(events, identity, curation, createdAtIso)
   // A share is capped tighter than a blob (relay's 8 MiB share ceiling). Catch
   // it here with an honest message rather than letting the PUT 413 — attachments
   // and source documents are what can push a scoped subset over.

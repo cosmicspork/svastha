@@ -59,7 +59,7 @@ export const ROLES: Record<Role, { label: string; summary: string; can: string[]
 
 /** The roles this build can carry out. One is listed here only once its
  * mechanism works end to end. */
-export const OFFERED_ROLES: readonly Role[] = ['viewer']
+export const OFFERED_ROLES: readonly Role[] = ['viewer', 'contributor']
 
 /** What a new grant starts with: every category that is not sensitive. */
 export const DEFAULT_CATEGORIES = CATEGORIES.filter((c) => !CATEGORY_META[c].sensitive)
@@ -93,6 +93,13 @@ export function accessFrom(statement: RoleStatement | undefined): Access {
 
 export function admits(access: Access, event: Categorizable): boolean {
   return access.categories === null || access.categories.includes(categorize(event))
+}
+
+/** Whether someone with this access may suggest this entry. Both ends ask: the
+ * sender's app before it offers a form, and the owner's on arrival, which is the
+ * one that counts. */
+export function maySuggest(access: Access, event: Categorizable): boolean {
+  return access.open && access.role === 'contributor' && admits(access, event)
 }
 
 /** "Vitals, Symptoms and Meds". */

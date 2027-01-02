@@ -83,10 +83,12 @@ export function setDestinationHidden(prefs: NavPrefs, key: string, hide: boolean
   return { ...prefs, hidden: hide ? [...rest, key] : rest }
 }
 
-/** The destinations of someone else's record: what a read-only share can show. */
-export function personDestinations(ed: string): Destination[] {
+/** The destinations of someone else's record: what a share can show, and a way
+ * to suggest entries for it where its owner takes them. */
+export function personDestinations(ed: string, suggests = false): Destination[] {
   return [
     { key: 'today', label: 'Today', icon: 'today', href: `#/person/${ed}`, hint: '' },
+    ...(suggests ? [{ key: 'log', label: 'Suggest', icon: 'log' as const, hint: '' }] : []),
     { key: 'timeline', label: 'Timeline', icon: 'timeline', href: `#/person/${ed}/timeline`, hint: '' },
     { key: 'summary', label: 'Summary', icon: 'summary', href: `#/person/${ed}/summary`, hint: '' },
     { key: 'search', label: 'Search', icon: 'search', href: `#/search?person=${ed}`, hint: '' },
@@ -105,6 +107,8 @@ export const BACK_TO_OWN: Destination = {
  * "you are here" mark; undefined where the screen is under none of them. */
 export function destinationOf(pattern: string): string | undefined {
   if (pattern === '/' || pattern === '/person/:ed' || pattern === '/measure/:key') return 'today'
+  // Today is where a person's suggestions are listed and opened from.
+  if (pattern === '/person/:ed/suggestions') return 'today'
   const first = pattern.startsWith('/person/:ed/') ? pattern.split('/')[3] : pattern.split('/')[1]
   return {
     log: 'log',

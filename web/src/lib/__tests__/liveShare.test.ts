@@ -21,6 +21,8 @@ vi.mock('../svastha', () => ({
   },
 }))
 
+vi.mock('../session.svelte', () => ({ session: { identity: null } }))
+
 import type { WasmIdentity } from '../svastha'
 import { allLiveLinks, getCuration, normalizeLiveLink, writeCuration, signerFor, type LiveLink } from '../curation'
 import { deleteDb, del, get, put } from '../db'

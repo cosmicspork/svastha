@@ -1,12 +1,15 @@
 import { expect, type Browser, type Page } from '@playwright/test'
 import {
-  onboardViaUI,
-  exchangeCode,
-  shareWith,
+  acceptInviteFrom,
   connectRelayViaUI,
-  openLog,
+  exchangeCode,
   logBP,
   logFood,
+  onboardViaUI,
+  openLog,
+  openSuggest,
+  sendSuggested,
+  shareWith,
   syncNowAndWait,
   syncUntil,
   waitForPushed,
@@ -309,6 +312,54 @@ async function seedPeople(page: Page, browser: Browser): Promise<string> {
   return baileyEd
 }
 
+/** Devi shares as well, and takes suggestions: one approved, one rejected and
+ * one still waiting. Returns Devi's key. */
+async function seedContributed(page: Page, browser: Browser): Promise<string> {
+  const context = await browser.newContext()
+  const devi = await context.newPage()
+  await onboardViaUI(devi)
+  await connectRelayViaUI(devi)
+  await logBP(devi, '141', '88')
+  await waitForPushed(devi)
+  const ed = (await exchangeCode(devi, 'Devi')).split(':')[1]
+  await shareWith(devi, await exchangeCode(page, 'Alex'), async () => {
+    await devi.getByTestId('role-contributor').click()
+  })
+  await acceptInviteFrom(page, 'Devi')
+  // The role lands with the first pull, after the invite has gone.
+  await syncUntil(page, async () => {
+    await page.evaluate(() => (window.location.hash = '#/'))
+    await page.evaluate((ed) => (window.location.hash = `#/person/${ed}`), ed)
+    await expect(page.getByTestId('person-suggest')).toBeVisible({ timeout: 2000 })
+  })
+
+  for (const symptom of ['headache', 'fatigue']) {
+    await openSuggest(page, ed, 'symptom')
+    await page.getByTestId(`symptom-${symptom}`).click()
+    await sendSuggested(page)
+  }
+  await syncUntil(devi, async () => {
+    await devi.evaluate(() => (window.location.hash = '#/'))
+    await devi.evaluate(() => (window.location.hash = '#/proposals'))
+    await expect(devi.getByTestId('proposal-draft')).toHaveCount(2, { timeout: 3000 })
+  })
+  await devi.getByTestId('proposal-draft').filter({ hasText: 'Headache' }).getByTestId('draft-approve').click()
+  await expect(devi.getByTestId('proposal-draft')).toHaveCount(1)
+  await devi.getByTestId('draft-reject').click()
+  await expect(devi.getByTestId('proposals-empty')).toBeVisible()
+  await syncUntil(page, async () => {
+    await page.evaluate((ed) => (window.location.hash = `#/person/${ed}/suggestions`), ed)
+    await expect(page.locator('[data-outcome="approved"]')).toBeVisible({ timeout: 3000 })
+    await expect(page.locator('[data-outcome="rejected"]')).toBeVisible({ timeout: 3000 })
+  })
+  await openSuggest(page, ed, 'vitals')
+  await page.getByTestId('bp-systolic').fill('150')
+  await page.getByTestId('bp-diastolic').fill('88')
+  await sendSuggested(page)
+  await context.close()
+  return ed
+}
+
 /** Create a doctor link with the default scope and return its fragment. */
 async function seedDoctorLink(page: Page): Promise<string> {
   await page.evaluate(() => (window.location.hash = '#/share/doctor'))
@@ -389,9 +440,10 @@ export async function seedVault(page: Page, browser: Browser): Promise<Record<st
   await seedAnswer(page)
   await seedHandwriting(page)
   const ed = await seedPeople(page, browser)
+  const takes = await seedContributed(page, browser)
   const frag = await seedDoctorLink(page)
   await seedLiveLinks(page)
   const live = await seedWatchedLiveLink(browser)
   await waitForPushed(page)
-  return { ed, frag, live }
+  return { ed, takes, frag, live }
 }

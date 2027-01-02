@@ -212,6 +212,7 @@ mod tests {
         Grant {
             prefixes: prefixes.iter().map(|s| s.to_string()).collect(),
             expires_at,
+            write: false,
         }
     }
 

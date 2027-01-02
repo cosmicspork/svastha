@@ -219,6 +219,23 @@ export async function acceptInviteFrom(page: Page, name: string): Promise<void> 
   await expect(invite).toHaveCount(0, { timeout: 30_000 })
 }
 
+/** Open a form to suggest an entry for the record of `ed`, from that record. */
+export async function openSuggest(page: Page, ed: string, kind: string): Promise<void> {
+  await page.evaluate(() => (window.location.hash = '#/'))
+  await page.evaluate((ed) => (window.location.hash = `#/person/${ed}`), ed)
+  await page.getByTestId('person-suggest').click()
+  await page.getByTestId(`log-${kind}`).click()
+  await expect(page.getByTestId('log-target')).toBeVisible()
+}
+
+/** Send the open suggestion form and go back to the person's Today. */
+export async function sendSuggested(page: Page): Promise<void> {
+  await page.getByTestId('save').click()
+  await expect(page.getByTestId('suggestion-sent')).toBeVisible()
+  await page.getByTestId('suggestion-done').click()
+  await expect(page.getByTestId('person-suggestions')).toBeVisible()
+}
+
 /** Revoke a person from Your people and wait for the new key. */
 export async function revokePerson(page: Page, ed: string): Promise<void> {
   await page.evaluate(() => (window.location.hash = '#/'))

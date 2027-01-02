@@ -36,6 +36,13 @@
     type PendingInvite,
     type Share,
   } from '../lib/shared'
+  import { suggestKinds } from '../lib/log-target'
+  import { suggestionsChanged } from '../lib/suggestions'
+  import { isWaiting, viewSuggestions, type SuggestionView } from '../lib/suggestions-view'
+  import { provideNamesOf } from '../lib/logged-by'
+  import LoggedBy from '../components/LoggedBy.svelte'
+  import LogSheet from '../components/LogSheet.svelte'
+  import SuggestionRow from '../components/SuggestionRow.svelte'
   import ShareScope from '../components/ShareScope.svelte'
   import InstallSheet from '../components/InstallSheet.svelte'
   import MeasureTile from '../components/MeasureTile.svelte'
@@ -45,9 +52,12 @@
   // of their curation, which a share does not carry, so it shows what was last
   // measured rather than what they chose to watch.
   let { ed }: { ed?: string } = $props()
+  // svelte-ignore state_referenced_locally
+  const reloadNames = provideNamesOf(ed)
 
   const VITALS_SHOWN = 6
   const RESULTS_SHOWN = 3
+  const SUGGESTIONS_SHOWN = 2
   const MEDS_SHOWN = 6
   const SYMPTOMS_SHOWN = 4
 
@@ -62,6 +72,9 @@
     regimen: new Map() as Awaited<ReturnType<typeof allRegimens>>,
     reminders: new Map() as Awaited<ReturnType<typeof allReminders>>,
   })
+  let sent = $state.raw<SuggestionView[]>([])
+  let suggesting = $state(false)
+  const suggests = $derived(suggestKinds(share).length > 0)
   let dictionary = $state.raw<Map<string, string>>(new Map())
   let loaded = $state(false)
   let showInstallSheet = $state(false)
@@ -71,9 +84,11 @@
 
   async function load(): Promise<void> {
     now = new Date()
+    void reloadNames()
     if (ed) {
       share = await getShare(ed)
       events = share ? await sharedEventsFor(ed) : []
+      sent = share ? await viewSuggestions(share) : []
     } else {
       const [own, hiddenIds, priorities, targets, status, names, regimen, reminders] = await Promise.all([
         allEvents(),
@@ -91,6 +106,10 @@
     loaded = true
   }
   onMount(load)
+  // An answer, or a suggestion taken back, while this is open.
+  $effect(() => {
+    if (ed && $suggestionsChanged > 0) void load()
+  })
 
   // Left open overnight, yesterday's list would still be standing here.
   function onVisible(): void {
@@ -198,9 +217,34 @@
 {:else if loaded}
   <div data-testid="today">
     <h1 style:color={share ? `var(--person-${share.hue})` : undefined}>{share ? share.label || fingerprint(share.ownerEd) : 'Today'}</h1>
-    <p class="muted sub">{today}{share ? ' · Read-only' : ''}</p>
+    <p class="muted sub">{today}{share ? (suggests ? ' · You can suggest entries' : ' · Read-only') : ''}</p>
     {#if share?.stale}
       <p class="muted" data-testid="person-stale">No longer shared with you.</p>
+    {/if}
+
+    {#if suggests}
+      <button type="button" class="tonal suggest" onclick={() => (suggesting = true)} data-testid="person-suggest">
+        <Icon name="log" /> Suggest an entry
+      </button>
+    {/if}
+    {#if sent.length > 0}
+      <section data-testid="person-suggestions">
+        <div class="heading">
+          <h2>Your suggestions</h2>
+          <span class="muted small">{sent.filter(isWaiting).length} waiting</span>
+          <a href="#/person/{ed}/suggestions">See all</a>
+        </div>
+        {#each sent.slice(0, SUGGESTIONS_SHOWN) as v (v.suggestion.id)}
+          {#each v.entries as { events, outcome } (events[0].id)}
+            <SuggestionRow
+              {events}
+              {outcome}
+              {dictionary}
+              name={share?.label || fingerprint(ed ?? '')}
+            />
+          {/each}
+        {/each}
+      </section>
     {/if}
 
     {#if !ed}
@@ -311,7 +355,7 @@
           </div>
           <ul class="list" data-testid="today-med-list">
             {#each meds.slice(0, MEDS_SHOWN) as r (r.key)}
-              <li><span class="body">{r.label}{#if medText(r)}<span class="muted small">{medText(r)}</span>{/if}</span></li>
+              <li><span class="body">{r.label}{#if medText(r)}<span class="muted small">{medText(r)}</span>{/if} <LoggedBy ids={[r.focusId]} /></span></li>
             {:else}
               <li class="muted">None recorded</li>
             {/each}
@@ -326,7 +370,7 @@
           <ul class="list" data-testid="today-symptom-list">
             {#each symptoms.slice(0, SYMPTOMS_SHOWN) as s (s.id)}
               <li>
-                <span class="body">{s.name}{#if s.at}<span class="muted small">{ago(s.at)}</span>{/if}</span>
+                <span class="body">{s.name}{#if s.at}<span class="muted small">{ago(s.at)}</span>{/if} <LoggedBy ids={[s.id]} /></span>
                 {#if s.severity !== null}<span class="data">{s.severity}/10</span>{/if}
               </li>
             {:else}
@@ -360,7 +404,7 @@
               class="line"
               onclick={href ? () => navigate(href) : undefined}
             >
-              <span class="body">{r.label}{#if r.date}<span class="muted small">{ago(r.date)}</span>{/if}</span>
+              <span class="body">{r.label}{#if r.date}<span class="muted small">{ago(r.date)}</span>{/if} <LoggedBy ids={[r.focusId]} /></span>
               <span class="data">{r.detail}</span>
             </svelte:element>
           {/each}
@@ -375,6 +419,10 @@
 
 <svelte:document onvisibilitychange={onVisible} />
 
+{#if suggesting && share}
+  <LogSheet {share} onclose={() => (suggesting = false)} />
+{/if}
+
 {#if showInstallSheet}
   <InstallSheet onclose={dismissInstall} />
 {/if}
@@ -383,6 +431,13 @@
   h1 {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+
+  .suggest {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    --icon-size: 20px;
   }
 
   .sub {

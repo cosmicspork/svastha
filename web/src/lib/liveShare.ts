@@ -212,8 +212,9 @@ async function currentVersion(link: LiveLink, identity: WasmIdentity): Promise<V
   const now = new Date()
   const { events, curation } = selectForShare(await loadShareSource(), liveScope(link, now), link.past_meds)
   const live = { ends: link.ends }
-  const bundle = await assembleShareBundle(events, identity.ed25519_public_hex, curation, now.toISOString(), live)
-  return { bundle, hash: await contentHash(events, curation), blobs: blobsOf(bundle) }
+  const bundle = await assembleShareBundle(events, identity, curation, now.toISOString(), live)
+  // Of what the bundle says: an entry a co-manager logged has another id in it.
+  return { bundle, hash: await contentHash(bundle.events, bundle.curation ?? []), blobs: blobsOf(bundle) }
 }
 
 /** Remember an upload by the relay's own time for it, which is how another

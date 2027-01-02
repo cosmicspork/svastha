@@ -20,6 +20,7 @@
     type DraftTemplate,
   } from '../../lib/drafts'
   import { loadDocuments } from '../../lib/document-store'
+  import { getLogTarget } from '../../lib/log-target'
   import { storedVisitText, type ProviderInUse, type ProviderNames } from '../../lib/providers'
   import ProviderField from '../ProviderField.svelte'
   import VitalContextPicker from './VitalContextPicker.svelte'
@@ -39,8 +40,11 @@
   let provider = $state('')
   let providers = $state.raw<ProviderInUse[]>([])
   let names = $state.raw<ProviderNames>(new Map())
+  const target = getLogTarget()
   onMount(async () => {
-    ;({ providers, names } = await loadDocuments())
+    // These are from this device's own record, and a rename there says nothing
+    // about someone else's.
+    if (!target) ({ providers, names } = await loadDocuments())
   })
   let reason = $state('')
   let note = $state('')

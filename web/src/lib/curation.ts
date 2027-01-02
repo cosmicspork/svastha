@@ -25,7 +25,8 @@
 // the signer as an explicit parameter instead, which is what keeps them
 // directly unit-testable.
 import { get, put, getAll } from './db'
-import { registerCodec, enqueue, drain, type Codec } from './sync'
+import { registerCodec, enqueue, drain, recordOwner, type Codec } from './sync'
+import { coCuration, OWN } from './co-entries'
 import { verify_curation, type WasmIdentity } from './svastha'
 import { CATEGORIES, type Category } from './category'
 
@@ -181,8 +182,11 @@ function invalidateBlobIdCache(): void {
 
 // --- reads/writes ---
 
-export function getCuration(key: string): Promise<CurationRecord | undefined> {
-  return get<CurationRecord>('curation', key)
+/** The record in force under a key: the later of the owner's and a
+ * co-manager's. */
+export async function getCuration(key: string): Promise<CurationRecord | undefined> {
+  const [own, co] = await Promise.all([get<CurationRecord>('curation', key), coCuration(OWN, key)])
+  return co.reduce<CurationRecord | undefined>(lwwMerge, own)
 }
 
 /** The pure, directly-testable write core: caller supplies the `sign` function
@@ -195,7 +199,9 @@ export async function writeCuration(
   sign: CurationSigner,
   updatedAt: number = Date.now(),
 ): Promise<void> {
-  await put('curation', sign(key, value, updatedAt))
+  // The record it replaces can be a co-manager's, whose clock may be ahead.
+  const replaced = (await coCuration(OWN, key)).map((r) => r.updated_at + 1)
+  await put('curation', sign(key, value, Math.max(updatedAt, ...replaced)))
   invalidateBlobIdCache()
   await enqueue([await keyToBlobId(key)])
   void drain()
@@ -209,8 +215,12 @@ export async function setCuration(key: string, value: unknown): Promise<void> {
 }
 
 export async function allCurationByPrefix(prefix: string): Promise<CurationRecord[]> {
-  const all = await getAll<CurationRecord>('curation')
-  return all.filter((r) => r.key.startsWith(prefix))
+  const [own, co] = await Promise.all([getAll<CurationRecord>('curation'), coCuration(OWN)])
+  const inForce = new Map<string, CurationRecord>()
+  for (const r of [...own, ...co]) {
+    if (r.key.startsWith(prefix)) inForce.set(r.key, lwwMerge(inForce.get(r.key), r))
+  }
+  return [...inForce.values()]
 }
 
 // --- sync codec ('cur-') ---
@@ -271,6 +281,12 @@ export const curationCodec: Codec = {
         console.warn(`cur- blob ${id}: signature does not verify — dropping`)
         return
       }
+    }
+
+    const ownerEd = recordOwner()
+    if (ownerEd && parsed.author !== ownerEd && (parsed as Partial<SignedCurationRecord>).signature !== undefined) {
+      console.warn(`cur- blob ${id}: not signed by the owner — dropping`)
+      return
     }
 
     const local = await get<CurationRecord>('curation', parsed.key)

@@ -6,8 +6,11 @@
 // share viewer drops a tampered event), opens it, and routes it by kind:
 //
 //   key_handoff / legacy deposit -> a household-share invite (shared.ts)
-//   proposal                      -> the proposal inbox (proposals.ts)
-//   anything else (proposal_result, unknown future kinds, and the
+//   proposal                      -> the proposal inbox (proposals.ts), if its
+//                                    sender's role lets them suggest it
+//   proposal_result               -> the owner's answer to what this device
+//                                    suggested (suggestions.ts)
+//   anything else (unknown future kinds, and the
 //                  admin_cmd / admin_reply / chat_msg messages a processing
 //                  node used)     -> ignored, per the spec's additive-versioning
 //                                    "unknown kinds are tolerated" rule
@@ -32,8 +35,18 @@ import {
   removeProposal,
   resultBodyFor,
   getProposer,
+  listProposals,
+  updateProposal,
   type DraftEvent,
+  type ProposalRecord,
 } from './proposals'
+import { getGrantMeta } from './grants'
+import { accessFrom, currentStatement, maySuggest, ownRoles } from './roles'
+import { applyAnswer, putSuggestion, removeSuggestion, type Suggestion } from './suggestions'
+import { get } from './db'
+import { toHex } from './hex'
+import type { Draft } from './drafts'
+import type { StoredEvent } from './events'
 
 /** The mailbox surface this layer needs. `RelayClient` satisfies it
  * structurally (mirrors shared.ts's `SharingClient`). */
@@ -66,23 +79,30 @@ export type VerifyMessage = (envelopeJson: string) => boolean
  * unwrap-and-invite behavior — which is all the unit tests exercise. */
 export type KeyHandoffHandler = (info: KeyHandoffInfo) => Promise<KeyHandoffOutcome>
 
+/** The wasm `event_id`: an event's content id. It throws on a shape core does
+ * not accept, which is what keeps a malformed suggestion out of the inbox. */
+export type EventId = (contentJson: string) => string
+
 // --- wiring ---
 
 let client: MailboxClient | null = null
 let identity: MailboxIdentity | null = null
 let verifyMessage: VerifyMessage | null = null
 let keyHandoffHandler: KeyHandoffHandler | null = null
+let eventId: EventId | null = null
 
 export function configureMailbox(
   c: MailboxClient,
   id: MailboxIdentity,
   verify: VerifyMessage,
   keyHandoff?: KeyHandoffHandler,
+  contentId?: EventId,
 ): void {
   client = c
   identity = id
   verifyMessage = verify
   keyHandoffHandler = keyHandoff ?? null
+  eventId = contentId ?? null
 }
 
 export function teardownMailbox(): void {
@@ -90,6 +110,7 @@ export function teardownMailbox(): void {
   identity = null
   verifyMessage = null
   keyHandoffHandler = null
+  eventId = null
 }
 
 // --- pure classification (unit-tested directly) ---
@@ -205,8 +226,8 @@ export interface MailboxPullResult {
    * a body that would not open, or unparseable bytes — counted and logged the
    * way the share viewer counts dropped events. */
   dropped: number
-  /** Envelopes of a kind this layer does not act on (proposal_result, a
-   * processing node's leftover messages, unknown future kinds) — tolerated and
+  /** Envelopes of a kind this layer does not act on (an answer to a suggestion
+   * another of this identity's devices sent, a processing node's leftover messages, unknown future kinds) — tolerated and
    * skipped, not dropped. */
   ignored: number
 }
@@ -227,6 +248,7 @@ export async function pullMailbox(): Promise<MailboxPullResult> {
   }
   if (!client || !identity || !verifyMessage) return result
 
+  await dropUncovered()
   const items = await client.listMailbox()
   for (const { id: itemId } of items) {
     const fetched = await client.getMailbox(itemId)
@@ -291,13 +313,18 @@ export async function pullMailbox(): Promise<MailboxPullResult> {
         break
       }
       case 'proposal': {
-        const added = await handleProposal(env, itemId, body)
-        if (added) result.proposalsAdded++
+        const outcome = await handleProposal(env, itemId, body)
+        if (outcome === 'added') result.proposalsAdded++
+        if (outcome === 'dropped') result.dropped++
+        break
+      }
+      case 'proposal_result': {
+        if (await handleAnswer(env, body)) await client.deleteMailbox(itemId)
+        else result.ignored++
         break
       }
       default:
-        // proposal_result (echoed to a proposer, not received here), the
-        // chat_msg / admin_reply a retired processing node may have left, and
+        // The chat_msg / admin_reply a retired processing node may have left, and
         // any unknown future kind: tolerated and skipped (spec's
         // additive-versioning rule).
         result.ignored++
@@ -383,31 +410,218 @@ function unwrapsToUs(wrappedHex: string): boolean {
   }
 }
 
-/** Persist a verified proposal batch, deduped by envelope message id. Returns
- * whether it was newly stored. */
-async function handleProposal(env: Envelope, itemId: string, body: Uint8Array): Promise<boolean> {
+// --- who may suggest what ---
+
+/** A test of one sender's entries, and when the statement behind it was made. */
+interface Coverage {
+  covers: (event: DraftEvent) => boolean
+  /** Unix milliseconds; 0 when the owner has stated nothing about them. */
+  statedAt: number
+}
+
+/**
+ * What the owner lets `fromEd` suggest. Only an open contributor role counts,
+ * and only inside its categories. The one sender accepted with no role is an
+ * identity already in the proposer directory: a processing node enrolled before
+ * roles, whose last proposals can still be waiting. Nothing adds to that
+ * directory now, and a statement about the same identity takes over from it.
+ */
+async function coverageFor(fromEd: string): Promise<Coverage> {
+  const statement = currentStatement(await ownRoles(), identity!.ed25519_public_hex, fromEd)
+  if (!statement) {
+    const enrolled = (await getProposer(fromEd)) !== undefined
+    return { covers: () => enrolled, statedAt: 0 }
+  }
+  const access = accessFrom(statement)
+  return { covers: (event) => maySuggest(access, event), statedAt: statement.issued_at }
+}
+
+/**
+ * Take back what is waiting from anyone whose role no longer lets them suggest
+ * it, and settle what was approved on another of the owner's devices. Runs before
+ * each pull, and when a role changes on this device.
+ */
+export async function dropUncovered(): Promise<void> {
+  if (!client || !identity) return
+  for (const record of await listProposals()) {
+    if (record.local || record.resolved) continue
+    const { covers } = await coverageFor(record.fromEd)
+    const settled = new Set<string>()
+    for (const d of record.drafts) {
+      // Only as this sender's: the owner may have logged half of the same reading.
+      const held = d.status === 'pending' ? await get<StoredEvent>('events', d.event.id) : undefined
+      if (held?.event.proposed?.by === record.fromEd) settled.add(d.event.id)
+    }
+    const next = await updateProposal(record.id, (drafts) =>
+      drafts
+        .filter((d) => d.status !== 'pending' || covers(d.event))
+        .map((d) => (d.status === 'pending' && settled.has(d.event.id) ? { ...d, status: 'approved' as const } : d)),
+    )
+    if (!next) continue
+    if (next.drafts.length === 0) await forget(next)
+    else if (next.resolved) await resolveProposalIfDone(next.id)
+  }
+}
+
+/** Drop a proposal here and at the relay, without an answer. */
+async function forget(record: ProposalRecord): Promise<void> {
+  await removeProposal(record.id)
+  await client!.deleteMailbox(record.mailboxItemId).catch((err) => {
+    console.warn(`proposal ${record.id}: could not delete its mailbox item:`, err)
+  })
+}
+
+/** The entry as core reads it, or null for one that is malformed or carries an
+ * id that is not its own. */
+function soundDraft(event: DraftEvent): DraftEvent | null {
+  if (!eventId) return event
+  try {
+    const content = {
+      kind: event.kind,
+      code: event.code ?? null,
+      effective_at: event.effective_at ?? null,
+      value: event.value ?? null,
+      provenance: event.provenance,
+    }
+    return eventId(JSON.stringify(content)) === event.id ? { id: event.id, ...content } : null
+  } catch {
+    return null
+  }
+}
+
+/** File a verified proposal batch, deduped by envelope message id, or take back
+ * an earlier one from the same sender. */
+async function handleProposal(
+  env: Envelope,
+  itemId: string,
+  body: Uint8Array,
+): Promise<'added' | 'known' | 'dropped'> {
   let parsed: ProposalBody
   try {
     parsed = JSON.parse(new TextDecoder().decode(body)) as ProposalBody
   } catch {
     console.warn(`mailbox item ${itemId}: proposal body not valid JSON, dropping`)
+    return 'dropped'
+  }
+  if (!Array.isArray(parsed?.proposals)) return 'dropped'
+
+  if (parsed.proposals.length === 0) {
+    // A withdrawal: nothing, left under the item id of what it takes back.
+    for (const r of await listProposals()) {
+      if (r.mailboxItemId === itemId && r.fromEd === env.from) await removeProposal(r.id)
+    }
+    await client!.deleteMailbox(itemId)
+    return 'known'
+  }
+
+  const { covers, statedAt } = await coverageFor(env.from)
+  const drafts = parsed.proposals.flatMap((p) => {
+    const event = p?.event ? soundDraft(p.event) : null
+    return event && covers(event)
+      ? [{ event, source_blob: p.source_blob, method: p.method, model: p.model }]
+      : []
+  })
+  if (drafts.length === 0) {
+    console.warn(`mailbox item ${itemId}: ${env.from} may not suggest this, dropping`)
+    // Gone for good only if sent before the role that refuses it. A later one may
+    // rest on a role stated on another device, which has yet to reach this one.
+    if (env.sent_at <= statedAt) await client!.deleteMailbox(itemId)
+    return 'dropped'
+  }
+
+  const added = await upsertProposal(
+    buildProposalRecord({ id: env.id, fromEd: env.from, mailboxItemId: itemId, sentAt: env.sent_at, drafts }),
+  )
+  return added ? 'added' : 'known'
+}
+
+/** Record an owner's answer to a suggestion. False leaves it in the mailbox:
+ * another of this identity's devices may have sent what it answers. */
+async function handleAnswer(env: Envelope, body: Uint8Array): Promise<boolean> {
+  try {
+    const answer = JSON.parse(new TextDecoder().decode(body)) as Parameters<typeof applyAnswer>[1]
+    if (typeof answer.proposal_id !== 'string' || !Array.isArray(answer.accepted) || !Array.isArray(answer.rejected)) {
+      return false
+    }
+    return await applyAnswer(env.from, answer)
+  } catch {
     return false
   }
-  if (!Array.isArray(parsed.proposals) || parsed.proposals.length === 0) return false
+}
 
-  const record = buildProposalRecord({
-    id: env.id,
-    fromEd: env.from,
-    mailboxItemId: itemId,
-    sentAt: env.sent_at,
-    drafts: parsed.proposals.map((p) => ({
-      event: p.event,
-      source_blob: p.source_blob,
-      method: p.method,
-      model: p.model,
-    })),
+// --- suggesting to someone else ---
+
+/** The relay refuses a larger mailbox item (`MAILBOX_MAX_BODY`). */
+const MAILBOX_ITEM_MAX = 4096
+
+/**
+ * Seal entries to the owner of a shared record, for them to approve, and leave
+ * them in their mailbox. The entries of one save travel as one message, or as
+ * several when they would not fit in one. All are sealed before any is sent, so
+ * one that is too long leaves nothing half sent.
+ */
+export async function sendSuggestion(
+  owner: { ownerEd: string; ownerX: string },
+  drafts: Draft[],
+): Promise<Suggestion[]> {
+  if (!client || !identity || !eventId) throw new Error('Not connected to the relay. Try again in a moment.')
+  const me = identity
+  const idOf = eventId
+  const events = drafts.map((d): DraftEvent => {
+    const content = {
+      kind: d.kind,
+      code: d.code ?? null,
+      effective_at: d.effective_at,
+      value: d.value,
+      provenance: { source: 'self', source_doc: null },
+    }
+    return { id: idOf(JSON.stringify(content)), ...content }
   })
-  return upsertProposal(record)
+
+  const sentAt = Date.now()
+  const utf8 = new TextEncoder()
+  const seal = (batch: DraftEvent[]): { batch: DraftEvent[]; bytes: Uint8Array; id: string }[] => {
+    const body = utf8.encode(JSON.stringify({ proposals: batch.map((event) => ({ event })) }))
+    const envelope = me.seal_message(fromHex(owner.ownerX), 'proposal', sentAt, body)
+    const bytes = utf8.encode(envelope)
+    if (bytes.length <= MAILBOX_ITEM_MAX) return [{ batch, bytes, id: (JSON.parse(envelope) as Envelope).id }]
+    if (batch.length === 1) throw new Error('This is too long to send. Shorten it and try again.')
+    const half = Math.ceil(batch.length / 2)
+    return [...seal(batch.slice(0, half)), ...seal(batch.slice(half))]
+  }
+
+  const sent: Suggestion[] = []
+  for (const { batch, bytes, id } of seal(events)) {
+    // Random, because the relay lets any identity write over an item whose id it
+    // can guess.
+    const itemId = `suggestion-${toHex(crypto.getRandomValues(new Uint8Array(16)))}`
+    await client.putMailbox(owner.ownerEd, itemId, bytes)
+    const suggestion: Suggestion = {
+      id,
+      ownerEd: owner.ownerEd,
+      itemId,
+      sentAt,
+      drafts: batch.map((event) => ({ event, status: 'waiting' })),
+    }
+    await putSuggestion(suggestion)
+    sent.push(suggestion)
+  }
+  return sent
+}
+
+/** Take a suggestion back: an empty proposal over the item it was left under.
+ * The owner's app drops what it filed from that item when it next syncs. */
+export async function withdrawSuggestion(s: Suggestion, ownerX: string): Promise<void> {
+  if (!client || !identity) throw new Error('Not connected to the relay. Try again in a moment.')
+  const utf8 = new TextEncoder()
+  const envelope = identity.seal_message(
+    fromHex(ownerX),
+    'proposal',
+    Date.now(),
+    utf8.encode(JSON.stringify({ proposals: [] })),
+  )
+  await client.putMailbox(s.ownerEd, s.itemId, utf8.encode(envelope))
+  await removeSuggestion(s.id)
 }
 
 // --- resolution: echo the decision back to the proposer ---
@@ -421,8 +635,8 @@ async function handleProposal(env: Envelope, itemId: string, body: Uint8Array): 
  *
  * The reply is sealed to the proposer's **X25519** key, which the incoming
  * `proposal` envelope does not carry (it carries only the proposer's Ed25519
- * `from`). We resolve it from the `proposers` directory (see proposals.ts). If
- * it is unknown, the local resolution still stands —
+ * `from`). We resolve it from the record of the grant this device issued, or
+ * the `proposers` directory (see proposals.ts). If it is unknown, the local resolution still stands —
  * approved events were already signed and synced — but the reply is deferred
  * and `resultSent` stays false, so a later pass can complete it once the key is
  * known. Returns whether resolution completed.
@@ -441,11 +655,11 @@ export async function resolveProposalIfDone(proposalId: string): Promise<boolean
   }
 
   if (!client || !identity) return false
-  const proposer = await getProposer(record.fromEd)
+  const proposer = (await getGrantMeta())[record.fromEd] ?? (await getProposer(record.fromEd))
   if (!proposer) {
     // Can't seal the reply without the proposer's X25519 key. Leave the item in
     // the mailbox and the record unsent; approvals already landed regardless.
-    console.warn(`proposal ${proposalId}: proposer ${record.fromEd} not in directory — reply deferred`)
+    console.warn(`proposal ${proposalId}: proposer ${record.fromEd} has no known key, reply deferred`)
     await markResultSent(proposalId, false)
     return false
   }

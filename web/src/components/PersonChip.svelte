@@ -4,6 +4,7 @@
   import { navigate, route } from '../lib/router.svelte'
   import { listShares, type Share } from '../lib/shared'
   import { fingerprint } from '../lib/exchange'
+  import { suggestKinds } from '../lib/log-target'
   import Avatar from './Avatar.svelte'
   import Sheet from './Sheet.svelte'
 
@@ -34,6 +35,9 @@
     ed ? (person ? nameOf(person) : 'Not shared') : ownName || 'My record',
   )
 
+  const allows = (s: Share | undefined) =>
+    suggestKinds(s).length > 0 ? 'you can suggest entries' : 'read-only'
+
   async function openSheet(): Promise<void> {
     await load()
     open = true
@@ -49,7 +53,7 @@
   type="button"
   class="chip"
   aria-haspopup="dialog"
-  aria-label="Record open: {shown}{ed ? ', read-only' : ''}. Switch record"
+  aria-label="Record open: {shown}{ed ? `, ${allows(person)}` : ''}. Switch record"
   onclick={openSheet}
   data-testid="person-chip"
 >
@@ -83,7 +87,7 @@
             <span class="body">
               <b>{nameOf(share)}</b>
               <span class="muted">
-                {share.stale ? 'No longer shared with you' : 'Read-only'}{share.ownerEd === ed ? ', open now' : ''}
+                {share.stale ? 'No longer shared with you' : allows(share).replace(/^./, (c) => c.toUpperCase())}{share.ownerEd === ed ? ', open now' : ''}
               </span>
             </span>
           </button>

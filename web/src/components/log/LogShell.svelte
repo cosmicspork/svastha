@@ -5,8 +5,11 @@
   import { logEvent } from '../../lib/events'
   import { fromTemplates, toTemplate, type Draft, type DraftTemplate } from '../../lib/drafts'
   import { addFavorite } from '../../lib/favorites'
+  import { getLogTarget } from '../../lib/log-target'
   import type { Category } from '../../lib/category'
   import Favorites from '../Favorites.svelte'
+  import SentSheet from './SentSheet.svelte'
+  import TargetNote from './TargetNote.svelte'
 
   let {
     title,
@@ -44,6 +47,8 @@
     children: Snippet
   } = $props()
 
+  const target = getLogTarget()
+
   let earlier = $state(false)
   let earlierValue = $state('')
 
@@ -73,6 +78,7 @@
   const canSave = $derived(buildDrafts('2000-01-01T00:00:00+00:00') !== null)
 
   let saving = $state(false)
+  let sent = $state(false)
   let error = $state('')
   let toast = $state<{ label: string; templates: DraftTemplate[] } | null>(null)
   let favorited = $state(false)
@@ -90,6 +96,11 @@
     saving = true
     error = ''
     try {
+      if (target) {
+        await target.save(drafts)
+        sent = true
+        return
+      }
       await logEvent(drafts)
       if (fromForm) await afterSave?.(drafts)
       favorited = false
@@ -130,18 +141,22 @@
   }
 
   function cancel() {
-    navigate('#/')
+    navigate(target ? `#/person/${target.ed}` : '#/')
   }
 </script>
 
 <div class="head">
   <span class="dot" style:background={`var(--cat-${category})`}></span>
-  <h1>{title}</h1>
+  <h1>{title}{target ? ` for ${target.name}` : ''}</h1>
 </div>
 
-{#key favoritesVersion}
-  <Favorites {category} onPick={onPrefill} onInstant={instantLog} />
-{/key}
+{#if target}
+  <TargetNote {target} />
+{:else}
+  {#key favoritesVersion}
+    <Favorites {category} onPick={onPrefill} onInstant={instantLog} />
+  {/key}
+{/if}
 
 <form
   class="stack"
@@ -175,15 +190,17 @@
 <div class="action-bar">
   <div class="action-bar-inner dock">
     <button type="button" class="ghost" onclick={cancel} data-testid="log-cancel">Cancel</button>
-    <button
-      type="button"
-      class="tonal"
-      disabled={saving || !canSave}
-      onclick={() => save(true)}
-      data-testid="save-another"
-    >
-      Save & another
-    </button>
+    {#if !target}
+      <button
+        type="button"
+        class="tonal"
+        disabled={saving || !canSave}
+        onclick={() => save(true)}
+        data-testid="save-another"
+      >
+        Save & another
+      </button>
+    {/if}
     <button
       type="button"
       class="primary"
@@ -191,10 +208,20 @@
       onclick={() => save(false)}
       data-testid="save"
     >
-      {saveLabel}
+      {target ? `Send to ${target.name}` : saveLabel}
     </button>
   </div>
 </div>
+
+{#if target && sent}
+  <SentSheet
+    {target}
+    onanother={() => {
+      sent = false
+      onReset()
+    }}
+  />
+{/if}
 
 {#if toast}
   <div class="toast" role="status" data-testid="save-toast">

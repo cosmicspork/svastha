@@ -51,6 +51,8 @@ export function watchedMeasures(
 
 export interface Tile {
   key: string
+  /** The latest reading's entry. */
+  id: string
   name: string
   value: string
   unit: string
@@ -104,6 +106,7 @@ export function measureTile(
   const standings: (Standing | null)[] = readingStandings(latest, key, targets)
   return {
     key,
+    id: latest.id,
     name: measureName(key, opts.nameIndex ?? buildCodeNameIndex(events), dictionary),
     value: latest.shown,
     unit: series[0].unit,

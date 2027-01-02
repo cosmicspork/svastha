@@ -339,6 +339,24 @@ export async function markResultSent(proposalId: string, sent: boolean): Promise
   if (written) await refreshPendingProposals()
 }
 
+/** Rework a stored proposal's drafts in one transaction. Returns the new record,
+ * or undefined when `fn` changed nothing. */
+export async function updateProposal(
+  proposalId: string,
+  fn: (drafts: ProposalDraft[]) => ProposalDraft[],
+): Promise<ProposalRecord | undefined> {
+  const { written, value } = await mutate<ProposalRecord>(STORE, proposalId, (record) => {
+    if (!record) return undefined
+    const drafts = fn(record.drafts)
+    if (drafts.length === record.drafts.length && drafts.every((d, i) => d === record.drafts[i])) return undefined
+    const next = { ...record, drafts }
+    return { ...next, resolved: isResolved(next) }
+  })
+  if (!written) return undefined
+  await refreshPendingProposals()
+  return value
+}
+
 /** Forget a resolved proposal locally (e.g. after the reply is sent and the
  * mailbox item cleaned up). The inbox keeps only live work. */
 export async function removeProposal(proposalId: string): Promise<void> {

@@ -433,6 +433,13 @@ pub fn verify_curation(signed_json: &str) -> Result<bool, JsError> {
     Ok(signed.verify())
 }
 
+/// The id a role statement's `accepted` list names a curation record by, as hex.
+#[wasm_bindgen]
+pub fn curation_id(signed_json: &str) -> Result<String, JsError> {
+    let signed: SignedCurationRecord = serde_json::from_str(signed_json).map_err(to_js)?;
+    Ok(hex::encode(signed.record.id()))
+}
+
 /// Verify a `SignedRoleStatement` JSON string: is its id the one its fields hash
 /// to, signed by its `author`? The caller still checks that `author` is the owner
 /// of the record it was found in.

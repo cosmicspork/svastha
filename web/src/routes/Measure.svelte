@@ -46,11 +46,14 @@
   } from '../lib/targets'
   import { desktop, tablet } from '../lib/detail-pane.svelte'
   import EventDetail from '../components/EventDetail.svelte'
+  import LoggedBy from '../components/LoggedBy.svelte'
+  import { provideNamesOf } from '../lib/logged-by'
   import MeasureChart from '../components/MeasureChart.svelte'
   import ReminderSheet from '../components/ReminderSheet.svelte'
   import TargetSheet from '../components/TargetSheet.svelte'
 
   let { key }: { key: string } = $props()
+  provideNamesOf()
 
   let events = $state.raw<StoredEvent[]>([])
   let hiddenIds = $state.raw<Set<string>>(new Set())
@@ -186,6 +189,7 @@
       <span class="unit">{measure.series[0].unit}</span>
       {@render flag(latest)}
       <span class="muted">{when(latest)}</span>
+      <LoggedBy ids={[latest.id]} />
     </p>
     <div class="acts">
     <button type="button" class="watch" aria-pressed={pins.length > 0} onclick={toggleWatch} data-testid="measure-watch">
@@ -301,6 +305,7 @@
                 {when(r)} · {contextLabel(r) ? `${contextLabel(r)} · ` : ''} {friendlySource(r.event.provenance.source)}{r.converted
                   ? ` · Stored as ${r.stored}`
                   : ''}
+                <LoggedBy ids={[r.id]} />
               </span>
             </button>
             {#if open}
@@ -312,6 +317,7 @@
                 source={r.event.provenance.source}
                 sourceDoc={r.event.provenance.source_doc}
                 category={categorize(r.event)}
+                ids={[r.id]}
                 testid="measure-reading-detail"
               />
               {#if r.at}
