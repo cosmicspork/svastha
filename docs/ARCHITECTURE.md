@@ -44,7 +44,8 @@ What Svastha deliberately does not do, and why:
 - **Seeds are never co-held between capable adults.** Whoever holds a seed can
   never be revoked, so shared management is a grant, not a second seed holder.
 
-Reversed on 30 December 2026. Until each lands, the sections below describe what
+Reversed on 30 December 2026. Search by meaning is built (see "Reading and
+answering"), and so are co-managers. Until the rest lands, the sections below describe what
 the code does today:
 
 - **One writer per vault.** A co-manager, set up deliberately by the owner,
@@ -52,8 +53,6 @@ the code does today:
   ([#256](https://github.com/cosmicspork/svastha/issues/256); see "Co-managers").
 - **No handwriting.** Handwritten pages will be readable by a vision model the
   owner chooses ([#261](https://github.com/cosmicspork/svastha/issues/261)).
-- **No search by meaning.** It will sit alongside keyword search, on the device
-  ([#260](https://github.com/cosmicspork/svastha/issues/260)).
 
 ## The trust contract (`crates/core`)
 
@@ -164,7 +163,7 @@ recipient's clinician summary shows the owner's real current-vs-past list,
 display-name overrides, schedule/route/prescriber detail, allergy reactions and
 severity, pinned problems leading the list, and targets beside the readings they
 cover, not a flat all-active guess. Only those six namespaces cross
-the boundary (never tags, hides, notes, favorites, or reminders), and only for concepts
+the boundary (never tags, hides, notes, favorites, reminders, or live-link records), and only for concepts
 and measures actually in the bundle. A cleared `target:` record is not carried. A `priority:` record crosses only when its value is a
 pin: a concept the owner *hid* never reaches the bundle at all — the sheet drops
 its events before the scope filter, alongside event-level hides — so neither it
@@ -189,6 +188,34 @@ take the summary view, where they read as "Taken recently". Adding a
 namespace here is additive: the array is tagged by each record's own key, so a
 recipient predating `regimen:` verifies those records and then ignores them,
 and the bundle version does not move.
+
+A doctor share can also be a **live link**: the same token, key and QR, with the
+bundle replaced whenever something in scope changes, until it is revoked or
+reaches the end date its owner chose (at most a year). The scope is kept as
+choices, not as a list of entries (explicit categories, "the last N months", and
+whether stopped medications are included), and every update evaluates it afresh
+through the same code a snapshot uses, so a concept hidden later is gone from the
+next update. Three rules were chosen together:
+
+- **The 30-day cap stands, and updating renews it.** An update asks for the end
+  date and the relay clamps it, so a link that no device updates for 30 days ends
+  for good. A link forgotten is a link that dies.
+- **Ended is final.** The relay refuses an upload to a revoked or expired share
+  with `410`, in one step with the write, so a device that has not heard of a
+  revocation cannot reopen the link. An upload used to revive one. The app makes
+  live links only on a relay that says it does this (`share-final` in
+  `/v0/info`).
+- **Any of the owner's devices keeps it current.** The token, key and scope sync
+  as a `live:` curation record (below). The exposure is small, since each of those
+  devices already holds the whole record. A device updates a link only after a
+  pull that reached everything on the relay. One that is behind for another reason
+  can still publish older data, until the next device's update corrects it.
+
+An update that would pass the 8 MiB cap is not sent: the last version stays up
+and the app says so. The bundle says it is live and when it ends, and its
+`created_at` is when it was last updated, which the doctor's page shows along with
+the fact that it is not real-time. The relay learns when each update happens and
+how large it is.
 
 Identity exchange for this slice is a single self-describing code —
 `svastha1:{ed25519_hex}:{x25519_hex}:{label}` — shown as a QR and as
@@ -296,6 +323,9 @@ author }` — plus a `signature`:
 
 - `key` namespaces what's being curated: `tag:{event_id}` (`{ tags: string[]
   }`), `note:{event_id}` (`{ text }`), `hide:{event_id}` (`{ hidden: true }`),
+  `label:{event_id}` (`{ text }`, the owner's own name for that one entry,
+  cleared with an empty text; it stays on the timeline and, like a tag or a
+  hide, never leaves the vault in a share),
   and `fav:{category}:{hash}` (a favorited draft template, keyed on a hash of
   its label — see below). The web client also curates folded *clinical
   concepts* (every event sharing a `{kind}|{system}|{code}`, the summary's
@@ -346,7 +376,7 @@ author }` — plus a `signature`:
   `person:{ed25519_hex}` (`{ label }`) is what the owner calls someone they share
   with. The key tells the relay nothing it does not have from the grant.
 
-  Last, `reminder:{id}` (`{ log, measure?, repeat, days?, every?, start, at,
+  After it, `reminder:{id}` (`{ log, measure?, repeat, days?, every?, start, at,
   paused?, skipped? }` — something the owner wants to be reminded to log, and
   when). The `id` is random, because one measure can have several reminders.
   `log` is a log kind (`web/src/lib/log-kinds.ts`) and `measure` narrows it to
@@ -365,6 +395,15 @@ author }` — plus a `signature`:
   start of its day, and one that is neither logged nor skipped waits until the
   next takes its place. A reminder never leaves the vault, in a doctor share or
   a grant, and the relay holds it as one more sealed `cur-*` blob.
+  Last, `live:{id}` (`{ token, key, relay, label, categories, months,
+  past_meds, created, ends }` — a doctor link the owner's devices keep current).
+  `key` is the per-share key, `months` is 3, 6, 12 or null for all dates, and
+  `created` and `ends` are ISO 8601 instants. The `id` is random and is not the
+  token, because a record's blob id is a hash of its key and the relay knows the
+  token. Ending the link replaces `token` and `key` with `ended: 'revoked' |
+  'expired'`, which wipes them from every device that syncs, and clearing it from
+  the list leaves the empty object. A live link's record never leaves the vault,
+  in a doctor share or a grant.
   For a medication, `status:`, `name:`, `regimen:` and `priority:` key on the
   **standing** medication only: a
   `medication_dose` reads its statement's records through
@@ -379,7 +418,7 @@ author }` — plus a `signature`:
   single fields: a malformed limit or unit, or a `low` above its `high`, voids
   the whole value, since what was left would flag readings against a target
   nobody set. A reminder is read the same way: half a schedule is a different
-  schedule.
+  schedule. So is a live link, where half a scope could be a wider one.
   `core` is namespace-agnostic — the key is an opaque string to the contract,
   so new namespaces need no contract change.
 
@@ -469,12 +508,12 @@ curation costs a round trip, not a re-open-and-merge (see
 `att-*`, `role-*` and `co-*` blobs (the record, the captured documents its events
 point at, what the owner lets each person do, and what co-managers logged). Only a
 co-manager also fetches `cur-*` (see "Co-managers"): no viewer's or contributor's
-grant admits it. The owner's tags, hides, notes, and reminders are
+grant admits it. The owner's tags, hides, notes, reminders, and live-link records are
 their own working state, not something to project onto someone reading their
 shared record. The one exception is the *doctor share*, which bundles the
 owner's `status:`/`name:` records for the shared concepts inside the sealed
 bundle (not via a `cur-*` pull) so the clinician summary reads correctly; tags,
-hides, notes, favorites, and reminders still never leave the vault. `regimen:`,
+hides, notes, favorites, reminders, and live-link records still never leave the vault. `regimen:`,
 `allergy:`, `target:` and pinned `priority:` records cross only inside a doctor-share bundle,
 verify-or-drop, for the concepts and measures that bundle already carries — never through a `cur-*` pull and
 never to a household grant.
@@ -686,7 +725,15 @@ this was retired in [#262](https://github.com/cosmicspork/svastha/issues/262).
   cites the event ids it drew from, and an answer that cannot be grounded is an
   honest "couldn't answer".
 
-The app ships no language models. Coding and answering go to a user-supplied
+- **Search by meaning.** Off until the owner downloads a small sentence model,
+  served from the app's own origin and checked against hashes built into the
+  app. It runs in a Web Worker on the device. Each entry becomes one or more
+  vectors in IndexedDB, at rest as the entry itself is. That index is derived
+  data: never signed, synced, exported or sent, dropped with the record it came
+  from, and rebuilt when the model changes. Ask fuses it with the keyword rank,
+  over candidates the sensitive-category scope has already filtered.
+
+That model only compares texts; the app ships none that writes. Coding and answering go to a user-supplied
 OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, or a cloud endpoint the
 user explicitly chooses), which is how AI features stay compatible with a
 zero-knowledge relay: the trust decision about who sees plaintext belongs to the
@@ -768,6 +815,21 @@ record carries its own AEAD associated data, and the passkey wraps bind the
 credential id into theirs. The at-rest keyvault format lives entirely in the web
 client (`web/src/lib/keyvault.ts`); it is below the wire contract, so it needs no
 `spec/` or `CONTRACT_VERSION` change.
+
+**Adding a device by QR.** An unlocked device can hand its seed phrase and relay
+address to a new one, so nobody has to type 24 words. After the passphrase is
+entered again it shows a QR holding both, sealed as a `core` envelope under
+PBKDF2-SHA256 (600,000 iterations, a fresh salt) of a one-time code shown beside
+it and typed on the new device. The code is 15 random letters, about 68 bits:
+the QR can be photographed and guessed at offline with nothing to limit the
+tries, and a seed cannot be changed afterwards, so the code has to carry the
+strength a six-digit one could not. The envelope also names the identity's
+Ed25519 key, and the new device stores nothing until the seed it opened has
+derived that key. The screen closes after two minutes and when the app is left.
+That limits who can see it and does not revoke a copy: whoever has both the QR
+and the code has the seed. The relay is not involved, and the format
+(`web/src/lib/deviceHandoff.ts`) is below the wire contract, like the keyvault.
+Typing the phrase always remains possible.
 
 ## Sync and backup (web)
 

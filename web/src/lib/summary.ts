@@ -43,7 +43,7 @@ import {
   type RegimenRoute,
 } from './curation'
 import { dayKey, isoToMillis, toLocalIso } from './time'
-import { renderDosage } from './dosage'
+import { asPrescribed, renderDosage } from './dosage'
 
 /** The cycle section's shape: exactly {@link cycleStats}' non-null result. */
 export type CycleSummary = CycleStats
@@ -693,7 +693,7 @@ export type MedFrequency = { kind: 'owner' | 'prescribed'; text: string } | { ki
 export function medicationFrequency(row: SummaryRow): MedFrequency {
   const schedule = row.regimen?.schedule?.trim()
   if (schedule) return { kind: 'owner', text: schedule }
-  if (row.prescribed) return { kind: 'prescribed', text: `As prescribed: ${row.prescribed}` }
+  if (row.prescribed) return { kind: 'prescribed', text: asPrescribed(row.prescribed) }
   return { kind: 'missing' }
 }
 

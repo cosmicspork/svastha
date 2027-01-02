@@ -26,7 +26,7 @@ export interface RecordSoFar {
 
 /** The namespaces a co-manager may write. Everything else in the overlay is the
  * owner's own setting. */
-const BY_EVENT = ['hide:', 'tag:', 'note:']
+const BY_EVENT = ['hide:', 'tag:', 'note:', 'label:']
 const BY_CONCEPT = ['status:', 'name:', 'regimen:', 'allergy:', 'priority:']
 
 /**
