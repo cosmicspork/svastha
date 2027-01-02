@@ -2,7 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { onboardViaUI, PASSPHRASE } from './helpers'
 
 // The medications page (`#/medications`): the whole med list filed by route,
-// with as-needed as a chip rather than a shelf and past meds folded away.
+// with as-needed as a chip rather than a shelf and stopped meds folded away.
 // Shelving reads the owner's `regimen:` curation and nothing else — the app
 // never parses a route out of a drug name — so an unfiled med sits in the
 // unlabelled catch-all at the top until someone files it.
@@ -209,10 +209,10 @@ test('medications page: as-needed is a chip on a current row, never a shelf of i
   await expect(lisinopril.getByTestId('summary-frequency-missing')).toHaveText('Frequency not recorded')
   // No "As needed" shelf exists on this page — the chip is the whole story.
   await expect(page.getByTestId('summary-section-as-needed')).toHaveCount(0)
-  await expect(page.getByTestId('page-past-toggle')).toHaveCount(0)
+  await expect(page.getByTestId('page-stopped-toggle')).toHaveCount(0)
 })
 
-test('medications page: past meds fold behind a toggle and a row jumps to the timeline', async ({
+test('medications page: stopped meds fold behind a toggle and a row jumps to the timeline', async ({
   page,
 }) => {
   await onboardViaUI(page)
@@ -226,14 +226,34 @@ test('medications page: past meds fold behind a toggle and a row jumps to the ti
   await openMedications(page)
 
   await expect(shelf(page, 'summary-section-by-mouth')).toHaveCount(0)
-  const toggle = page.getByTestId('page-past-toggle')
-  await expect(toggle).toContainText('2 past')
-  await expect(page.getByTestId('summary-section-past')).toBeHidden()
+  const toggle = page.getByTestId('page-stopped-toggle')
+  await expect(toggle).toContainText('2 stopped')
+  await expect(page.getByTestId('summary-section-stopped')).toBeHidden()
   await toggle.click()
-  await expect(shelf(page, 'summary-section-past').getByTestId('summary-label')).toHaveText([
+  await expect(shelf(page, 'summary-section-stopped').getByTestId('summary-label')).toHaveText([
     'Amoxicillin',
     'Metformin',
   ])
+
+  // --- marked current again, it goes back to its shelf ---
+  const metformin = shelf(page, 'summary-section-stopped').filter({ hasText: 'Metformin' })
+  await metformin.getByTestId('summary-row-trigger').click()
+  await metformin.getByTestId('summary-row-curate').click()
+  await page.getByTestId('action-toggle-status').click()
+  await expect(shelf(page, 'summary-section-needs-a-route').filter({ hasText: 'Metformin' })).toHaveCount(1)
+  await expect(toggle).toContainText('1 stopped')
+
+  // --- searching opens the group; clearing closes it again ---
+  await toggle.click()
+  await expect(page.getByTestId('summary-section-stopped')).toBeHidden()
+  await page.getByTestId('medications-filter').fill('amox')
+  await expect(shelf(page, 'summary-section-stopped').getByTestId('summary-label')).toHaveText(['Amoxicillin'])
+  await expect(page.getByTestId('summary-section-stopped')).toBeVisible()
+  await expect(page.getByTestId('summary-section-needs-a-route')).toHaveCount(0)
+  await page.getByTestId('medications-filter').fill('nothing like this')
+  await expect(page.getByTestId('medications-no-match')).toBeVisible()
+  await page.getByTestId('medications-filter').fill('')
+  await expect(page.getByTestId('summary-section-stopped')).toBeHidden()
 
   // --- a row jumps to its own entry on the timeline, focused ---
   const lisinopril = page
@@ -249,7 +269,7 @@ test('medications page: past meds fold behind a toggle and a row jumps to the ti
   await expect(highlighted).toContainText('Lisinopril')
 })
 
-test('medications page: printing reveals the collapsed past meds', async ({ page }) => {
+test('medications page: printing reveals the collapsed stopped meds', async ({ page }) => {
   await onboardViaUI(page)
   await seedMeds(page)
   await setStatusFor(page, '6809', 'inactive')
@@ -257,7 +277,7 @@ test('medications page: printing reveals the collapsed past meds', async ({ page
   await unlock(page)
   await openMedications(page)
 
-  const past = page.getByTestId('summary-section-past')
+  const past = page.getByTestId('summary-section-stopped')
   await expect(past).toBeHidden()
 
   await page.emulateMedia({ media: 'print' })
@@ -265,7 +285,7 @@ test('medications page: printing reveals the collapsed past meds', async ({ page
   // Paper has no toggle, so a printed med list must carry the past group — the
   // group is in the DOM all along, hidden by a screen-only rule.
   await expect(past).toBeVisible()
-  await expect(page.getByTestId('page-past-toggle')).toBeHidden()
+  await expect(page.getByTestId('page-stopped-toggle')).toBeHidden()
   await expect(page.getByTestId('medications-print')).toBeHidden()
 
   await page.emulateMedia({ media: 'screen' })

@@ -32,7 +32,7 @@ export type AddMedicationPlan =
       regimen: Regimen | undefined
       /** A past medication of the same name is being taken again: the new
        * statement folds into it, so it has to become current or it would land
-       * straight back under "Past". */
+       * straight back under "Stopped". */
       reactivate: boolean
     }
 

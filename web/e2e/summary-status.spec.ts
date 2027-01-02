@@ -1,8 +1,8 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { onboardViaUI, PASSPHRASE } from './helpers'
 
-// Owner-side curation over the clinician summary: mark a medication "past" and
-// see it leave Current for the collapsed Past group (and stay there across a
+// Owner-side curation over the clinician summary: mark a medication stopped and
+// see it leave Current for the collapsed Stopped group (and stay there across a
 // reload — the status is a signed `cur-` record on disk), then rename a concept
 // and see the override lead the row with its source code demoted beneath it.
 // Curation is owner-only, so this drives the real signing path end to end.
@@ -47,14 +47,14 @@ async function openSummary(page: Page): Promise<void> {
   await expect(page.getByTestId('clinician-summary')).toBeVisible()
 }
 
-// The Current meds group is the SummarySection titled "Medications"; the Past
-// group is its sibling, titled "Past". Both live under the (untestid'd)
+// The Current meds group is the SummarySection titled "Medications"; the Stopped
+// group is its sibling, titled "Stopped". Both live under the (untestid'd)
 // split-group wrapper.
 function currentMeds(page: Page) {
   return page.getByTestId('summary-section-medications').getByTestId('summary-row')
 }
-function pastMeds(page: Page) {
-  return page.getByTestId('summary-section-past').getByTestId('summary-row')
+function stoppedMeds(page: Page) {
+  return page.getByTestId('summary-section-stopped').getByTestId('summary-row')
 }
 
 /** Expand a row and open its status/name sheet from the panel. The trigger is
@@ -69,7 +69,7 @@ async function openCurate(row: Locator): Promise<void> {
   await expect(row.page().getByTestId('row-action-sheet')).toBeVisible()
 }
 
-test('curate the clinician summary: mark a med past (persistent) and rename a concept', async ({ page }) => {
+test('curate the clinician summary: mark a med stopped (persistent) and rename a concept', async ({ page }) => {
   await onboardViaUI(page)
   await seedCodedMeds(page)
 
@@ -87,18 +87,24 @@ test('curate the clinician summary: mark a med past (persistent) and rename a co
   await page.getByTestId('action-toggle-status').click()
 
   await expect(currentMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(0)
-  const pastToggle = page.getByTestId('meds-past-toggle')
-  await expect(pastToggle).toContainText('1 past')
-  await pastToggle.click()
-  await expect(pastMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(1)
+  const stoppedToggle = page.getByTestId('meds-stopped-toggle')
+  await expect(stoppedToggle).toContainText('1 stopped')
+  await stoppedToggle.click()
+  await expect(stoppedMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(1)
 
   // --- persists across a reload (signed cur- record on disk) ---
   await page.reload()
   await unlock(page)
   await openSummary(page)
   await expect(currentMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(0)
-  await page.getByTestId('meds-past-toggle').click()
-  await expect(pastMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(1)
+  await page.getByTestId('meds-stopped-toggle').click()
+  await expect(stoppedMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(1)
+
+  // --- and back: marked current, it leaves the group, which goes with it ---
+  await openCurate(stoppedMeds(page).filter({ hasText: 'Lisinopril' }))
+  await page.getByTestId('action-toggle-status').click()
+  await expect(currentMeds(page).filter({ hasText: 'Lisinopril' })).toHaveCount(1)
+  await expect(page.getByTestId('meds-stopped-toggle')).toHaveCount(0)
 
   await openCurate(currentMeds(page).filter({ hasText: 'Metformin' }))
   await page.getByTestId('action-name-input').fill('BP + sugar combo')

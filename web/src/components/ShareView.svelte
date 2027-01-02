@@ -151,7 +151,7 @@
 
   // The verified `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` overlay the share carried, folded
   // into the concept maps the summary renders from — so a recipient sees the
-  // owner's real Current/Past split, name overrides, and how each medication is
+  // owner's real Current/Stopped split, name overrides, and how each medication is
   // actually taken, not a flat all-active list. Each reducer prefix-filters the
   // one array, so a namespace this build does not know is simply skipped.
   const statusMap = $derived(result?.status === 'ok' ? statusMapFrom(result.bundle.curation) : new Map())
@@ -308,7 +308,7 @@
       {#if bundle.droppedCuration > 0}
         <p class="warn" data-testid="share-curation-warning">
           {bundle.droppedCuration}
-          {bundle.droppedCuration === 1 ? 'detail' : 'details'} the sender added — a current/past mark, a pin, a
+          {bundle.droppedCuration === 1 ? 'detail' : 'details'} the sender added — a current or stopped mark, a pin, a
           renamed entry, or how a medication is taken — could not be verified and {bundle.droppedCuration ===
           1
             ? 'was'

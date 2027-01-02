@@ -471,13 +471,13 @@ export const STATES: SweepState[] = [
     act: (page) => shown(page, 'summary-empty'),
   },
   {
-    id: 'summary-past',
+    id: 'summary-stopped',
     area: 'record',
     route: '/summary',
-    title: 'Summary with past medications open',
+    title: 'Summary with stopped medications open',
     act: async (page) => {
-      await byId(page, 'meds-past-toggle').click()
-      await shown(page, 'summary-section-past')
+      await byId(page, 'meds-stopped-toggle').click()
+      await shown(page, 'summary-section-stopped')
     },
   },
   {
@@ -511,13 +511,23 @@ export const STATES: SweepState[] = [
     act: (page) => shown(page, 'medications-empty'),
   },
   {
-    id: 'medications-past',
+    id: 'medications-stopped',
     area: 'medications',
     route: '/medications',
-    title: 'Medications with past meds open',
+    title: 'Medications with stopped medications open',
     act: async (page) => {
-      await byId(page, 'page-past-toggle').click()
-      await shown(page, 'summary-section-past')
+      await byId(page, 'page-stopped-toggle').click()
+      await shown(page, 'summary-section-stopped')
+    },
+  },
+  {
+    id: 'medications-search',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, search finds a stopped one',
+    act: async (page) => {
+      await byId(page, 'medications-filter').fill('amox')
+      await shown(page, 'summary-section-stopped')
     },
   },
   {

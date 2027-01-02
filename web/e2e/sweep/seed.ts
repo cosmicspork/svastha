@@ -160,7 +160,7 @@ async function curate(page: Page): Promise<void> {
 
   await openCurate(page, 'Amoxicillin')
   await page.getByTestId('action-toggle-status').click()
-  await expect(page.getByTestId('page-past-toggle')).toContainText('1 past')
+  await expect(page.getByTestId('page-stopped-toggle')).toContainText('1 stopped')
 
   await page.evaluate(() => (window.location.hash = '#/summary'))
   await expect(page.getByTestId('clinician-summary')).toBeVisible()

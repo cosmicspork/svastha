@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, PASSPHRASE } from './helpers'
+import { connectRelayViaUI, onboardViaUI, PASSPHRASE } from './helpers'
 
 // The Summary page as a visit-time reference: medications in name order with
 // their dose, sections windowed to the last year, codes off the face and behind
@@ -335,14 +335,14 @@ test('summary: a regimen adds a sub-line, and as-needed meds split into their ow
   await openSummary(page)
 
   // The scheduled group loses the PRN med; "As needed" is a sub-group of
-  // current, so nothing has moved to Past.
+  // current, so nothing has moved to Stopped.
   await expect(meds(page).getByTestId('summary-label')).toHaveText(['amoxicillin', 'Lisinopril'])
   const prn = page.getByTestId('summary-section-as-needed')
   await expect(prn.getByTestId('summary-label')).toHaveText(['Zolpidem'])
   await expect(prn.getByTestId('summary-row').getByTestId('summary-prn-chip')).toContainText(
     'As needed',
   )
-  await expect(page.getByTestId('meds-past-toggle')).toHaveCount(0)
+  await expect(page.getByTestId('meds-stopped-toggle')).toHaveCount(0)
 
   // The frequency line is the owner's schedule (the prescriber lives in the
   // panel), and a med with no schedule or recorded dosage says so.
@@ -452,4 +452,46 @@ test('summary: sections run allergies, problems, meds, vitals, results, then imm
     'summary-section-recent-results',
     'summary-section-immunizations',
   ])
+})
+
+test('a row with no date shows no date, on the summary and to a doctor-link reader', async ({ browser, page }) => {
+  await onboardViaUI(page)
+  await page.evaluate(
+    async ({ rxnorm }) => {
+      const { logEvent } = await import('/src/lib/events.ts')
+      await logEvent([
+        { kind: 'medication_statement', code: { system: rxnorm, code: '29046', display: 'Lisinopril' }, effective_at: null, value: null },
+        { kind: 'condition', code: { system: 'http://snomed.info/sct', code: '195967001', display: 'Asthma' }, effective_at: null, value: null },
+        { kind: 'condition', code: { system: 'http://snomed.info/sct', code: '73211009', display: 'Diabetes' }, effective_at: '2021-01-01T00:00:00+00:00', value: null },
+      ])
+    },
+    { rxnorm: RXNORM },
+  )
+  await page.reload()
+  await unlock(page)
+  await openSummary(page)
+
+  const check = async (view: Page) => {
+    const problems = view.getByTestId('summary-section-problems').getByTestId('summary-row')
+    await expect(problems.getByTestId('summary-label')).toHaveText(['Diabetes', 'Asthma'])
+    await expect(problems.nth(0).locator('.date')).toHaveText(/2021/)
+    // Absent, not empty: an empty element is still a stop for a screen reader.
+    await expect(problems.nth(1).locator('.date')).toHaveCount(0)
+    await problems.nth(1).getByTestId('summary-row-trigger').click()
+    await expect(problems.nth(1).getByTestId('summary-row-panel')).toContainText('1 entry')
+    await expect(problems.nth(1).getByTestId('summary-row-panel')).not.toContainText('Recorded')
+    await expect(view.getByTestId('clinician-summary')).not.toContainText(/unknown/i)
+  }
+  await check(page)
+
+  await connectRelayViaUI(page)
+  await page.evaluate(() => (window.location.hash = '#/share/doctor'))
+  await page.getByTestId('new-doctor-link').click()
+  await page.getByTestId('share-create').click()
+  const link = (await page.getByTestId('share-link').innerText()).trim()
+  const reader = await (await browser.newContext()).newPage()
+  await reader.goto(link)
+  await expect(reader.getByTestId('clinician-summary')).toBeVisible()
+  await check(reader)
+  await reader.context().close()
 })
