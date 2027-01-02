@@ -61,6 +61,17 @@ describe('watchedMeasures', () => {
 })
 
 describe('measureTile', () => {
+  it('has a chart once two visible readings can be joined, oldest first', () => {
+    const now = new Date('2026-07-05T12:00:00Z')
+    const events = [reading(HR, '60', day(1)), reading(HR, '120', day(2))]
+    const targets = new Map<string, Target>([['hr', { high: '100', unit: '/min' }]])
+    const chart = measureTile('hr', events, { targets, now })!.chart!
+    expect(chart.readings.map((r) => r.shown)).toEqual(['60', '120'])
+    expect(chart.bands).toEqual([{ low: null, high: 100 }])
+    expect(chart.standings.get(events[1].event.id)).toEqual(['above'])
+    expect(measureTile('hr', events, { now, hiddenIds: new Set([events[0].event.id]) })!.chart).toBeNull()
+  })
+
   it('shows the latest visible reading, whatever order the store gives', () => {
     const events = [reading(HR, '70', day(3)), reading(HR, '60', day(1)), reading(HR, '99', day(4))]
     const tile = measureTile('hr', events, { hiddenIds: new Set([events[2].event.id]) })!
