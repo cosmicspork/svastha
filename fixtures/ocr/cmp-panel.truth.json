@@ -3,6 +3,18 @@
   "note": "The existing cmp-panel transcript, typeset as a page.",
   "hazard": "None deliberately — the control. Same rows as cmp-panel.lines.json, so a reader that scores badly here scores badly on the easiest page there is.",
   "synthetic": true,
+  "lines": [
+    "Springfield Community Laboratory",
+    "Patient: Synthetic Test",
+    "Collected: 2026-01-14",
+    "Comprehensive Metabolic Panel",
+    "Analyte Result Unit Reference",
+    "Sodium 139 mmol/L 135-145",
+    "Potassium 4.1 mmol/L 3.5-5.1",
+    "Chloride 104 mmol/L 98-107",
+    "Glucose 105 mg/dL 70-99",
+    "Creatinine 0.9 mg/dL 0.6-1.2"
+  ],
   "expected": [
     {
       "analyte": "Sodium",

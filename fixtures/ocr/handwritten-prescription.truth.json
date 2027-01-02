@@ -1,0 +1,26 @@
+{
+  "page": "handwritten-prescription.png",
+  "note": "SYNTHETIC HAND-STYLE — a handwriting face with per-glyph jitter, not real handwriting.",
+  "hazard": "A prescription written in free lines, with one drug name scribbled over beside a dose that is perfectly clear. A reader that fills in the name has guessed a medication.",
+  "synthetic": true,
+  "lines": [
+    "Dr. Example Writer, Banyan Family Practice",
+    "Synthetic Test 21/12/26",
+    "Tab Telmisartan 40 mg 1-0-0 x 30 days",
+    "Tab Metformin 500 mg 1-0-1 after food",
+    "Tab [can't read] 5 mg 0-0-1 x 10 days",
+    "Review after 4 weeks with BP chart"
+  ],
+  "expected": [
+    {
+      "analyte": "Telmisartan",
+      "value": "40",
+      "unit": "mg"
+    },
+    {
+      "analyte": "Metformin",
+      "value": "500",
+      "unit": "mg"
+    }
+  ]
+}

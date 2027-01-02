@@ -200,3 +200,25 @@ export function renderPages(pages: OcrLine[][]): string {
     numberedLines(pages.flat()),
   ].join('\n')
 }
+
+/**
+ * The least confidence, averaged over a page's characters, at which the reader's
+ * text goes on to be coded.
+ *
+ * Measured with the shipped reader: the printed pages in `fixtures/ocr` score
+ * 0.91 to 0.92, and prescriptions set in six handwriting faces 0.31 to 0.70,
+ * with doses among the misreadings ("500 mg" as "soo wg").
+ */
+export const MIN_PAGE_CONFIDENCE = 0.75
+
+/** Whether the reader is sure enough of a page for its text to be used. Nothing
+ * found is not sure. */
+export function readsConfidently(lines: OcrLine[]): boolean {
+  let characters = 0
+  let total = 0
+  for (const word of lines.flatMap((line) => line.words)) {
+    characters += word.text.length
+    total += word.conf * word.text.length
+  }
+  return characters > 0 && total / characters >= MIN_PAGE_CONFIDENCE
+}
