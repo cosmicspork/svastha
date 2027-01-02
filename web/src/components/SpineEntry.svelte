@@ -11,6 +11,7 @@
     entry,
     animate,
     delay,
+    nested = false,
     tags = [],
     hidden = false,
     editable = true,
@@ -25,6 +26,9 @@
     /** Entrance animation runs only on the spine's first render. */
     animate: boolean
     delay: number
+    /** An item inside a visit card: the card's heading already carries the dot
+     * on the rule and the time. */
+    nested?: boolean
     /** When this id is one of the entry's events, the row scrolls into view and
      * pulses — the deep-link target a citation on the ask screen jumps to. */
     highlightEventId?: string | null
@@ -130,10 +134,12 @@
     data-flare={entry.flare}
     data-highlighted={highlighted}
   >
-    <span
-      class="dot"
-      style:background={entry.flare ? 'var(--flare)' : `var(--cat-${entry.category})`}
-    ></span>
+    {#if !nested}
+      <span
+        class="dot"
+        style:background={entry.flare ? 'var(--flare)' : `var(--cat-${entry.category})`}
+      ></span>
+    {/if}
     <!-- The whole row toggles the detail panel. The tag/hide controls stay
          siblings (below), never nested, so a tap on them can't also be a tap
          on this button. -->
@@ -160,7 +166,7 @@
         {/if}
       </span>
       <span class="trail">
-        {#if recordedTime}
+        {#if recordedTime && !nested}
           <span class="time muted">{recordedTime}</span>
         {/if}
         <span class="chevron" class:open={expanded} aria-hidden="true">›</span>
@@ -350,7 +356,7 @@
      the rule's left edge, so the dot's center lands at -space-5 + 1px. */
   .dot {
     position: absolute;
-    left: calc(-1 * var(--space-5) - 3px);
+    left: calc(-1 * var(--space-5) - 3px - var(--entry-inset, 0px));
     top: 50%;
     transform: translateY(-50%);
     width: 8px;

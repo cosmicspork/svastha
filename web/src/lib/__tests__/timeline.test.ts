@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { buildTimeline } from '../timeline'
+import { buildTimeline, entryEventIds } from '../timeline'
 import { dayKey } from '../time'
 import type { StoredEvent } from '../events'
-import { MOOD, MOOD_NOTE, GRATITUDE, CYCLE_START, CYCLE_END, CYCLE_FLOW, CYCLE_CLOTS, LOINC, UCUM } from '../codes'
+import { BP_DIASTOLIC, BP_SYSTOLIC, MOOD, MOOD_NOTE, GRATITUDE, CYCLE_START, CYCLE_END, CYCLE_FLOW, CYCLE_CLOTS, LOINC, UCUM } from '../codes'
 
 let nextId = 0
 function ev(partial: Partial<StoredEvent['event']> & { effective_at: string }): StoredEvent {
@@ -545,5 +545,95 @@ describe('buildTimeline: results off one report', () => {
     for (const events of [[diagnosis, result('A', '1')], [result('A', '1'), diagnosis]]) {
       expect(entriesOf(events).map((e) => e.label).sort()).toEqual(['A', 'Asthma'])
     }
+  })
+})
+
+describe('buildTimeline: visit cards', () => {
+  const at = '2026-05-04T10:30:00+05:30'
+  const q = (value: string, code: string) => ({ quantity: { value, unit: { system: UCUM, code } } })
+  const visit = (text = 'Dr. Bhatt — review', when = at) =>
+    ev({ kind: 'encounter', effective_at: when, value: { text } })
+  const systolic = () => ev({ effective_at: at, code: BP_SYSTOLIC, value: q('134', 'mm[Hg]') })
+  const diastolic = () => ev({ effective_at: at, code: BP_DIASTOLIC, value: q('84', 'mm[Hg]') })
+  const pulse = () =>
+    ev({ effective_at: at, code: { system: LOINC, code: '8867-4', display: 'Heart rate' }, value: q('72', '/min') })
+  const med = (text: string, when = at) => ev({ kind: 'medication_statement', effective_at: when, value: { text } })
+  const condition = (text: string) => ev({ kind: 'condition', effective_at: at, value: { text } })
+  const entriesOf = (events: StoredEvent[], filter: Parameters<typeof buildTimeline>[1] = 'all') =>
+    buildTimeline(events, filter).flatMap((d) => d.entries)
+
+  it('folds the vitals, medications and clinical rows of a visit into one entry', () => {
+    // The visit comes last: the store returns hash order, so it is rarely first.
+    const entries = entriesOf([condition('Sinus infection'), med('Telmisartan'), diastolic(), pulse(), systolic(), visit()])
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ label: 'Visit', value: 'Dr. Bhatt — review', category: 'clinical' })
+    expect(entries[0].items.map((i) => [i.category, i.label, i.value])).toEqual([
+      ['vital', 'Blood pressure', '134/84 mm[Hg]'],
+      ['vital', 'Heart rate', '72 /min'],
+      ['med', 'Telmisartan', ''],
+      ['clinical', 'condition', 'Sinus infection'],
+    ])
+  })
+
+  it('gives every item its own detail and ids, apart from the visit', () => {
+    const v = visit()
+    const c1 = condition('Asthma')
+    const c2 = condition('Sinus infection')
+    const [card] = entriesOf([c1, v, c2])
+    expect(card.eventIds).toEqual([v.event.id])
+    expect(card.detail.kind).toBe('encounter')
+    expect(card.items.map((i) => i.eventIds)).toEqual([[c1.event.id], [c2.event.id]])
+    expect(card.items[0].detail.kind).toBe('condition')
+    expect(entryEventIds(card).sort()).toEqual([v, c1, c2].map((e) => e.event.id).sort())
+  })
+
+  it('loses no event, whatever shares the minute', () => {
+    const events = [
+      visit(),
+      systolic(),
+      systolic(),
+      diastolic(),
+      med('A'),
+      med('A'),
+      ev({ kind: 'medication_dose', effective_at: at, value: { text: 'A' } }),
+      ev({ kind: 'nutrition_intake', effective_at: at, value: { text: 'Tea' } }),
+      ev({ effective_at: at, value: { text: 'Headache' } }),
+    ]
+    const entries = entriesOf(events)
+    expect(entries.flatMap(entryEventIds).sort()).toEqual(events.map((e) => e.event.id).sort())
+    // A meal or a symptom in the same minute is not part of the visit.
+    expect(entries.map((e) => e.category).sort()).toEqual(['clinical', 'food', 'symptom'])
+  })
+
+  it('leaves rows at another time alone', () => {
+    const entries = entriesOf([visit(), med('Telmisartan', '2026-05-04T10:31:00+05:30')])
+    expect(entries).toHaveLength(2)
+    expect(entries.every((e) => e.items.length === 0)).toBe(true)
+  })
+
+  it('never folds an import: its records share a date, not a visit', () => {
+    const provenance = { source: 'import:Clinic.xml', source_doc: 'doc' }
+    const imported = ev({ kind: 'medication_statement', effective_at: at, value: { text: 'Metformin' }, provenance })
+    expect(entriesOf([visit(), imported])).toHaveLength(2)
+    expect(entriesOf([ev({ ...visit().event, effective_at: at, id: 'imported-visit', provenance }), med('Telmisartan')])).toHaveLength(2)
+  })
+
+  it('does not guess between two visits logged at the same time', () => {
+    const entries = entriesOf([visit('Dr. A'), visit('Dr. B'), med('Telmisartan')])
+    expect(entries.every((e) => e.items.length === 0)).toBe(true)
+    expect(entries.find((e) => e.category === 'med')).toBeDefined()
+  })
+
+  it('keeps the visit note on the visit itself', () => {
+    const note = ev({ kind: 'document', effective_at: at, value: { text: 'Recheck in March.' } })
+    const [card, ...rest] = entriesOf([note, visit(), med('Telmisartan')])
+    expect(rest).toHaveLength(0)
+    expect(card.notes.map((n) => n.text)).toEqual(['Recheck in March.'])
+    expect(card.items).toHaveLength(1)
+  })
+
+  it('shows a visit reading on its own under the vitals filter', () => {
+    const entries = entriesOf([visit(), systolic(), diastolic()], 'vital')
+    expect(entries.map((e) => e.label)).toEqual(['Blood pressure'])
   })
 })

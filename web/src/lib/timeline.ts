@@ -88,6 +88,15 @@ export interface TimelineEntry {
    * other row. Rendered as titled prose (with a read-more) in the detail
    * panel; an encounter with notes also shows a "N notes" hint. */
   notes: NoteRef[]
+  /** What was recorded as part of a visit, each a full entry of its own so it
+   * keeps its own detail, tags and hide. Empty for every row that is not a
+   * visit card. `eventIds` never includes these; see {@link entryEventIds}. */
+  items: TimelineEntry[]
+}
+
+/** Every event an entry shows as a row, its visit items included. */
+export function entryEventIds(entry: TimelineEntry): string[] {
+  return [...entry.eventIds, ...entry.items.flatMap((i) => i.eventIds)]
 }
 
 export interface TimelineDay {
@@ -313,7 +322,7 @@ function formatGroup(
   events: Ev[],
   nameIndex: Map<string, string>,
   dictionary: Map<string, string>,
-): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes'> {
+): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items'> {
   switch (category) {
     case 'vital':
       return { ...formatVitals(events, nameIndex, dictionary), flare: false }
@@ -343,7 +352,8 @@ function formatGroup(
       if (results) return results
       const first = events[0]
       const coded = first.value && 'coded' in first.value ? first.value.coded : null
-      const humanKind = first.kind.replace(/_/g, ' ')
+      // A visit logged by hand is one text value: "Visit", then who and why.
+      const humanKind = first.kind === 'encounter' && textOf(first) ? 'Visit' : first.kind.replace(/_/g, ' ')
       const resolved =
         resolveDisplay(nameIndex, first.code, dictionary) ?? resolveDisplay(nameIndex, coded, dictionary)
       const label = first.code?.display ?? coded?.display ?? resolved ?? humanKind
@@ -396,7 +406,7 @@ function noteRefsOf(events: Ev[]): NoteRef[] {
 function formatNote(
   events: Ev[],
   notes: NoteRef[],
-): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes'> {
+): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items'> {
   const preview = notes.length > 0 ? firstLinePreview(notes[0].text) : events[0].kind.replace(/_/g, ' ')
   return { label: preview, value: '', hint: undefined, flare: false }
 }
@@ -408,7 +418,7 @@ function formatNote(
 function formatPaperRecord(
   events: Ev[],
   attachments: AttachmentRef[],
-): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes'> {
+): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items'> {
   const caption = events
     .map(textOf)
     .filter((t): t is string => t !== null)
@@ -428,6 +438,33 @@ function formatPaperRecord(
     attachments,
     flare: false,
   }
+}
+
+/** What a visit card holds, in the order it lists them. A symptom or a meal
+ * logged in the same minute is its own moment and keeps its own row. */
+const VISIT_ITEM_CATEGORIES: Category[] = ['vital', 'med', 'clinical']
+
+/** The visits that can own a card, by timestamp: logged by hand, and the only
+ * one at that instant. An import's timestamp is often just a date, so sharing
+ * one says nothing about belonging to the visit. */
+function visitsByTime(events: Ev[]): Map<string, Ev> {
+  const visits = new Map<string, Ev | null>()
+  for (const e of events) {
+    if (e.kind !== 'encounter' || !e.effective_at || e.provenance.source !== 'self') continue
+    visits.set(e.effective_at, visits.has(e.effective_at) ? null : e)
+  }
+  return new Map([...visits].filter((v): v is [string, Ev] => v[1] !== null))
+}
+
+/** One list per visit item: a blood pressure pair is one reading, everything
+ * else stands alone. Two pairs in one minute can't be matched up, so their
+ * halves stay apart rather than being paired by guesswork. */
+function splitItems(events: Ev[]): Ev[][] {
+  const systolic = events.filter((e) => e.code?.code === BP_SYSTOLIC.code)
+  const diastolic = events.filter((e) => e.code?.code === BP_DIASTOLIC.code)
+  const pair = systolic.length === 1 && diastolic.length === 1 ? [systolic[0], diastolic[0]] : []
+  const singles = events.filter((e) => !pair.includes(e)).map((e) => [e])
+  return pair.length > 0 ? [pair, ...singles] : singles
 }
 
 /** An entry plus the scratch a nesting pass needs; the `entry` is what ships. */
@@ -499,11 +536,20 @@ export function buildTimeline(
   // rendering it (e.g. a lab named once at import, repeated undisplayed
   // afterward).
   const nameIndex = buildCodeNameIndex(events)
+  const visits = visitsByTime(
+    events.map(({ event }) => event).filter((e) => filter === 'all' || categorize(e) === filter),
+  )
+  const visitItems = new Map<string, Ev[]>()
   const groups = new Map<string, { effective_at: string; category: Category; events: Ev[] }>()
   for (const { event } of events) {
     if (!event.effective_at) continue
     const category = categorize(event)
     if (filter !== 'all' && category !== filter) continue
+    const visit = visits.get(event.effective_at)
+    if (visit && visit !== event && event.provenance.source === 'self' && VISIT_ITEM_CATEGORIES.includes(category)) {
+      visitItems.set(visit.id, [...(visitItems.get(visit.id) ?? []), event])
+      continue
+    }
     // A dose and a statement logged in the same minute are different facts
     // ("I took this" / "I take this") and get a row each.
     // Likewise a result and the diagnosis or visit a source dated the same day.
@@ -514,8 +560,7 @@ export function buildTimeline(
     groups.set(key, group)
   }
 
-  const built: Built[] = []
-  for (const group of groups.values()) {
+  const entryFor = (group: { effective_at: string; category: Category; events: Ev[] }): TimelineEntry => {
     const first = group.events[0]
     const attachments = group.category === 'note' ? attachmentRefs(group.events) : []
     // A paper record's caption text event is its label, not detail-panel
@@ -527,25 +572,37 @@ export function buildTimeline(
           ? formatPaperRecord(group.events, attachments)
           : formatNote(group.events, notes)
         : formatGroup(group.category, group.events, nameIndex, dictionary)
-    built.push({
-      entry: {
-        effective_at: group.effective_at,
-        category: group.category,
-        eventIds: group.events.map((e) => e.id),
-        detail: {
-          kind: first.kind,
-          code: first.code,
-          source: first.provenance.source,
-          sourceDoc: first.provenance.source_doc,
-        },
-        notes,
-        ...formatted,
+    return {
+      effective_at: group.effective_at,
+      category: group.category,
+      eventIds: group.events.map((e) => e.id),
+      detail: {
+        kind: first.kind,
+        code: first.code,
+        source: first.provenance.source,
+        sourceDoc: first.provenance.source_doc,
       },
-      isEncounter: group.events.some((e) => e.kind === 'encounter'),
-      sourceDoc: first.provenance.source_doc,
-      nested: false,
-    })
+      notes,
+      items: group.events.flatMap((e) => itemsOf(e)),
+      ...formatted,
+    }
   }
+  const itemsOf = (visit: Ev): TimelineEntry[] =>
+    splitItems(visitItems.get(visit.id) ?? [])
+      .map((item) => entryFor({ effective_at: visit.effective_at!, category: categorize(item[0]), events: item }))
+      // The store returns hash order, so sort for a card that stays put.
+      .sort(
+        (a, b) =>
+          VISIT_ITEM_CATEGORIES.indexOf(a.category) - VISIT_ITEM_CATEGORIES.indexOf(b.category) ||
+          `${a.label} ${a.value}`.localeCompare(`${b.label} ${b.value}`),
+      )
+
+  const built: Built[] = [...groups.values()].map((group) => ({
+    entry: entryFor(group),
+    isEncounter: group.events.some((e) => e.kind === 'encounter'),
+    sourceDoc: group.events[0].provenance.source_doc,
+    nested: false,
+  }))
 
   nestNotesUnderEncounters(built)
 

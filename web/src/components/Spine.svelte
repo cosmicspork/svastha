@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import { get, put } from '../lib/db'
   import { allEvents, type StoredEvent } from '../lib/events'
-  import { buildTimeline, categoriesPresent } from '../lib/timeline'
+  import { buildTimeline, categoriesPresent, entryEventIds } from '../lib/timeline'
   import { buildCodeNameIndex } from '../lib/code-names'
   import { measureName, measuresIn } from '../lib/measure'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
@@ -107,7 +107,7 @@
       .map((day) => ({
         ...day,
         entries: day.entries.filter((e) =>
-          e.eventIds.some((id) => (tagsByEvent.get(id) ?? []).some((t) => selectedTags.has(t))),
+          entryEventIds(e).some((id) => (tagsByEvent.get(id) ?? []).some((t) => selectedTags.has(t))),
         ),
       }))
       .filter((day) => day.entries.length > 0)
@@ -135,7 +135,7 @@
     // Expand the day-cap so the target day is actually rendered. Search hits and
     // citations point at any event in the record; one older than the newest
     // `visibleDays` never mounts, so nothing scrolls and you land at the top.
-    const idx = filteredDays.findIndex((d) => d.entries.some((e) => e.eventIds.includes(id)))
+    const idx = filteredDays.findIndex((d) => d.entries.some((e) => entryEventIds(e).includes(id)))
     if (idx >= 0 && idx >= visibleDays) visibleDays = idx + 1
     const timer = setTimeout(() => focusedEventId.set(null), 4000)
     return () => clearTimeout(timer)
@@ -377,6 +377,24 @@
 
 </script>
 
+{#snippet row(entry: TimelineEntry, delay: number, nested = false)}
+  <SpineEntry
+    {entry}
+    {animate}
+    {delay}
+    {nested}
+    tags={readonly ? [] : (tagsByEvent.get(entry.eventIds[0]) ?? [])}
+    hidden={!readonly && hiddenEvents.has(entry.eventIds[0])}
+    editable={!readonly}
+    highlightEventId={highlightId}
+    onTagsChanged={handleTagsChanged}
+    onToggleHidden={handleToggleHidden}
+    onOpenViewer={(e) => (viewerEntry = e)}
+    onOpenSourceDoc={() => openSourceDoc(entry)}
+    measures={readonly ? [] : measuresOf(entry)}
+  />
+{/snippet}
+
 {#if loaded}
   {#if events.length > 0 && filterChips.length > 1}
     <div class="filters" data-testid="spine-filters">
@@ -432,20 +450,19 @@
                not unique once a same-minute dose and statement get a row each
                (see timeline.ts's grouping). No event is in two entries. -->
           {#each day.entries as entry, i (entry.eventIds[0])}
-            <SpineEntry
-              {entry}
-              {animate}
-              delay={Math.min((dayOffsets[dayIndex] + i) * 20, 250)}
-              tags={readonly ? [] : (tagsByEvent.get(entry.eventIds[0]) ?? [])}
-              hidden={!readonly && hiddenEvents.has(entry.eventIds[0])}
-              editable={!readonly}
-              highlightEventId={highlightId}
-              onTagsChanged={handleTagsChanged}
-              onToggleHidden={handleToggleHidden}
-              onOpenViewer={(e) => (viewerEntry = e)}
-              onOpenSourceDoc={() => openSourceDoc(entry)}
-              measures={readonly ? [] : measuresOf(entry)}
-            />
+            {@const delay = Math.min((dayOffsets[dayIndex] + i) * 20, 250)}
+            {#if entry.items.length > 0}
+              <div class="visit" data-testid="visit-card">
+                {@render row(entry, delay)}
+                <ul class="visit-items">
+                  {#each entry.items as item (item.eventIds[0])}
+                    <li>{@render row(item, delay, true)}</li>
+                  {/each}
+                </ul>
+              </div>
+            {:else}
+              {@render row(entry, delay)}
+            {/if}
           {/each}
         </section>
       {/each}
@@ -531,6 +548,25 @@
   .day-head {
     position: relative;
     padding: var(--space-1) 0;
+  }
+
+  /* A visit and what was recorded at it, as one card. */
+  .visit {
+    /* The heading's dot sits on the rule, so it has to step back out past the
+       card's own padding and border. */
+    --entry-inset: calc(var(--space-3) + 1px);
+    margin: var(--space-2) 0;
+    padding: var(--space-1) var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+
+  .visit-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--border);
   }
 
   .tick {
