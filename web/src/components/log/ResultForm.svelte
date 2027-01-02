@@ -252,7 +252,7 @@
 </div>
 
 <div class="action-bar">
-  <div class="action-bar-inner">
+  <div class="action-bar-inner dock">
     <button type="button" class="ghost" onclick={() => navigate(target ? `#/person/${target.ed}` : '#/')} data-testid="log-cancel">Cancel</button>
     {#if !target}
       <button
