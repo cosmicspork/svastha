@@ -294,6 +294,32 @@ function formatCycle(events: Ev[]): { label: string; value: string } {
   return { label, value: '' }
 }
 
+/** Several entries on one row, each by name and amount. No hint: one entry's
+ * code would read as if it covered them all. */
+function formatTogether(
+  events: Ev[],
+  nameIndex: Map<string, string>,
+  dictionary: Map<string, string>,
+): { label: string; value: string; flare: false } {
+  const named = events
+    .map((e) => {
+      const coded = e.value && 'coded' in e.value ? e.value.coded : null
+      const name =
+        e.code?.display ??
+        coded?.display ??
+        resolveDisplay(nameIndex, e.code, dictionary) ??
+        resolveDisplay(nameIndex, coded, dictionary) ??
+        textOf(e) ??
+        e.kind.replace(/_/g, ' ')
+      const q = quantityOf(e)
+      return q ? `${name} ${renderQuantity(q)}` : name
+    })
+    .sort((a, b) => a.localeCompare(b))
+  const rest = named.length - NAMED_TOGETHER
+  const label = named.slice(0, NAMED_TOGETHER).join(', ') + (rest > 0 ? ` and ${rest} more` : '')
+  return { label, value: '', flare: false }
+}
+
 function formatMedOrFood(
   events: Ev[],
   nameIndex: Map<string, string>,
@@ -305,7 +331,8 @@ function formatMedOrFood(
     .map(textOf)
     .filter((t): t is string => t !== null)
     .sort((a, b) => a.localeCompare(b))
-  if (texts.length > 0) return { label: texts.join(', '), value: '', flare: false }
+  if (texts.length === events.length) return { label: texts.join(', '), value: '', flare: false }
+  if (events.length > 1) return formatTogether(events, nameIndex, dictionary)
 
   // Quick-logged food and free-text meds write a text value, but imported
   // medications (and the doses logged against them) carry the name in
@@ -320,8 +347,8 @@ function formatMedOrFood(
   return { label, value: q ? renderQuantity(q) : '', hint, flare: false }
 }
 
-/** Results named on one timeline row before the rest are counted. */
-const RESULTS_NAMED = 4
+/** Entries named on one timeline row before the rest are counted. */
+const NAMED_TOGETHER = 4
 
 /** Several results off one report share its date, so they share a row: name
  * them, where the single-event format below would show only the first. */
@@ -340,8 +367,8 @@ function formatResults(
   }
   // The store returns hash order, so sort for a row that stays put.
   parts.sort((a, b) => a.localeCompare(b))
-  const rest = parts.length - RESULTS_NAMED
-  const named = parts.slice(0, RESULTS_NAMED).join(' · ')
+  const rest = parts.length - NAMED_TOGETHER
+  const named = parts.slice(0, NAMED_TOGETHER).join(' · ')
   return { label: `${parts.length} results`, value: rest > 0 ? `${named} · and ${rest} more` : named, flare: false }
 }
 
@@ -390,6 +417,7 @@ function formatGroup(
       // provenance the label dropped.
       const results = formatResults(events, nameIndex, dictionary)
       if (results) return results
+      if (events.length > 1) return formatTogether(events, nameIndex, dictionary)
       const first = events[0]
       const coded = first.value && 'coded' in first.value ? first.value.coded : null
       // A visit logged by hand is one text value: "Visit", then who and why.

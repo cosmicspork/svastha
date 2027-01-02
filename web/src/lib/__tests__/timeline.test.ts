@@ -734,3 +734,46 @@ describe('buildTimeline: curating one item of a grouped entry', () => {
     ])
   })
 })
+
+describe('buildTimeline: several coded entries sharing a time', () => {
+  const at = '2026-05-04T00:00:00+00:00'
+  const coded = (kind: 'medication_statement' | 'condition' | 'nutrition_intake', code: string, display: string) =>
+    ev({ kind, effective_at: at, code: { system: 'urn:test', code, display } })
+  const only = (events: StoredEvent[]) => {
+    const entries = buildTimeline(events, 'all').flatMap((d) => d.entries)
+    expect(entries).toHaveLength(1)
+    return entries[0]
+  }
+
+  it.each(['medication_statement', 'condition', 'nutrition_intake'] as const)('names every %s', (kind) => {
+    const entry = only([coded(kind, '2', 'Metformin'), coded(kind, '1', 'Lisinopril')])
+    expect(entry.label).toBe('Lisinopril, Metformin')
+    // One item's code would read as if it covered them all.
+    expect(entry.hint).toBeUndefined()
+  })
+
+  it('names a typed medication beside a coded one', () => {
+    const typed = ev({ kind: 'medication_statement', effective_at: at, value: { text: 'Vitamin D' } })
+    expect(only([coded('medication_statement', '1', 'Lisinopril'), typed]).label).toBe('Lisinopril, Vitamin D')
+  })
+
+  it('keeps each dose beside its own medication', () => {
+    const dose = (name: string, value: string) =>
+      ev({
+        kind: 'medication_dose',
+        effective_at: at,
+        code: { system: 'urn:test', code: name, display: name },
+        value: { quantity: { value, unit: { system: UCUM, code: 'mg' } } },
+      })
+    const entry = only([dose('Metformin', '500'), dose('Lisinopril', '10')])
+    expect(entry.label).toBe('Took Lisinopril 10 mg, Metformin 500 mg')
+    expect(entry.value).toBe('')
+  })
+
+  it('names an uncoded diagnosis by its words, and counts a long list', () => {
+    const typed = ev({ kind: 'condition', effective_at: at, value: { text: 'Sinus infection' } })
+    const many = ['A', 'B', 'C', 'D', 'E'].map((n) => coded('condition', n, n))
+    expect(only([typed, coded('condition', '1', 'Asthma')]).label).toBe('Asthma, Sinus infection')
+    expect(only(many).label).toBe('A, B, C, D and 1 more')
+  })
+})
