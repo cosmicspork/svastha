@@ -35,9 +35,8 @@ export async function onboardViaUI(page: Page, passphrase: string = PASSPHRASE):
   await page.getByTestId('passphrase-confirm').fill(passphrase)
   await page.getByTestId('set-passphrase-submit').click()
 
-  // Home is a dashboard now (the spine moved to its own Timeline page); the
-  // records section is its stable "unlocked and on Home" marker.
-  await expect(page.getByTestId('home-records')).toBeVisible()
+  // The stable "unlocked and on Today" marker, empty record or not.
+  await expect(page.getByTestId('today')).toBeVisible()
   await dismissInstallSheet(page)
   return words
 }

@@ -18,11 +18,11 @@ test('a measure page draws mixed units on one axis and shows each reading as sto
   await logGlucose(page, 'mmol/L', '7.4', 9)
   await logGlucose(page, 'mg/dL', '121', 2)
 
-  // From the home card.
+  // From Today, which offers what has readings while nothing is watched.
   await page.evaluate(() => {
     window.location.hash = '#/'
   })
-  await page.getByTestId('glance-vital-glucose').click()
+  await page.getByTestId('today-suggest-glucose').click()
   await expect(page).toHaveURL(/#\/measure\/glucose$/)
   await expect(page.getByTestId('measure-name')).toHaveText('Glucose')
   await expect(page.getByTestId('measure-series')).toHaveCount(1)

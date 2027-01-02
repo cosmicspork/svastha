@@ -229,7 +229,7 @@ async function shareWith(page: Page, code: string): Promise<void> {
 
 /** Bailey shares their record with the owner and the owner accepts (so the
  * person routes have content and Your people shows both directions); Casey's
- * invite is left pending so Home, Sharing and Notifications show one. Returns
+ * invite is left pending so Today, Sharing and Notifications show one. Returns
  * Bailey's key. */
 async function seedPeople(page: Page, browser: Browser): Promise<string> {
   const ownerCode = await exchangeCode(page, 'Alex')
@@ -272,7 +272,7 @@ async function seedPeople(page: Page, browser: Browser): Promise<string> {
   // mount shows all of Bailey's entries (see share.spec.ts).
   await expect(async () => {
     await page.evaluate(() => (window.location.hash = '#/'))
-    await page.evaluate((ed) => (window.location.hash = `#/person/${ed}`), baileyEd)
+    await page.evaluate((ed) => (window.location.hash = `#/person/${ed}/timeline`), baileyEd)
     for (const text of ['132/84', 'lentil soup']) {
       await expect(page.getByTestId('spine-entry').filter({ hasText: text })).toBeVisible({ timeout: 2000 })
     }

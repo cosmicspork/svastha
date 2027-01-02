@@ -13,7 +13,7 @@
   import { refreshDictionaryStatus } from './lib/dictionary'
   import Onboard from './routes/Onboard.svelte'
   import Unlock from './routes/Unlock.svelte'
-  import Home from './routes/Home.svelte'
+  import Today from './routes/Today.svelte'
   import RecordView from './routes/RecordView.svelte'
   import Search from './routes/Search.svelte'
   import Log from './routes/Log.svelte'
@@ -177,7 +177,7 @@
     {:else if route.path === '/proposals'}
       <Proposals />
     {:else if route.path === '/person/:ed'}
-      <RecordView ed={route.params.ed} view="timeline" />
+      {#key route.params.ed}<Today ed={route.params.ed} />{/key}
     {:else if route.path === '/person/:ed/timeline'}
       <RecordView ed={route.params.ed} view="timeline" />
     {:else if route.path === '/person/:ed/summary'}
@@ -195,7 +195,7 @@
     {:else if route.path === '/medications/pharmacy'}
       <MedicationsPharmacy />
     {:else}
-      <Home />
+      <Today />
     {/if}
   {/if}
 

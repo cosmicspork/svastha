@@ -92,8 +92,10 @@ test('a fasting target in one unit flags a fasting reading in the other, and not
   await expect(page.getByTestId('measure-target')).toContainText('Fasting: 80 to 130 mg/dL')
   await expect(page.getByTestId('measure-reading').getByTestId('measure-flag')).toHaveText('Above target')
 
+  await page.getByTestId('measure-watch').click()
+  await expect(page.getByTestId('measure-watch')).toHaveAttribute('aria-pressed', 'true')
   await go(page, '#/')
-  await expect(page.getByTestId('glance-flag-glucose')).toHaveText('Latest: above target')
+  await expect(page.getByTestId('today-flag-glucose')).toHaveText('Above target')
 })
 
 test('a doctor share shows the target beside the reading it covers', async ({ page, browser }) => {

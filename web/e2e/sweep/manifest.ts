@@ -239,6 +239,31 @@ async function storeTargets(page: Page, targets: Record<string, object>): Promis
     }, keys)
 }
 
+/** Put measures on the owner's Watched list. */
+async function storeWatched(page: Page, measures: string[]): Promise<Cleanup> {
+  const keys = await page.evaluate(async (measures) => {
+    const from = (path: string) => import(path)
+    const { put } = await from('/src/lib/db.ts')
+    const { allEvents } = await from('/src/lib/events.ts')
+    const { measureKey } = await from('/src/lib/measure.ts')
+    const { conceptKey } = await from('/src/lib/summary.ts')
+    const keys: string[] = []
+    for (const measure of measures) {
+      const found = (await allEvents()).find((e: { event: object }) => measureKey(e.event) === measure)
+      if (!found) throw new Error(`no ${measure} reading to watch`)
+      keys.push(`priority:${conceptKey(found.event)}`)
+      await put('curation', { key: keys.at(-1), value: { priority: 'pinned' }, updated_at: Date.now(), author: '', signature: '' })
+    }
+    return keys
+  }, measures)
+  return () =>
+    page.evaluate(async (keys) => {
+      const from = (path: string) => import(path)
+      const { del } = await from('/src/lib/db.ts')
+      for (const key of keys) await del('curation', key)
+    }, keys)
+}
+
 const both =
   (a: Cleanup, b: Cleanup): Cleanup =>
   async () => {
@@ -378,14 +403,33 @@ export const STATES: SweepState[] = [
   },
 
   // --- home ---
-  { id: 'home', area: 'home', route: '/', title: 'Home dashboard', note: 'With a pending invite banner (Casey).' },
+  { id: 'home', area: 'home', route: '/', title: 'Today', note: 'With a pending invite banner (Casey), and nothing watched.' },
+  {
+    id: 'home-watched',
+    area: 'home',
+    route: '/',
+    title: 'Today, with measures watched',
+    arrange: (page) => storeWatched(page, ['bp', 'hr']),
+    act: (page) => shown(page, 'today-tile-bp'),
+  },
+  {
+    id: 'home-switch-record',
+    area: 'home',
+    route: '/',
+    title: 'Switching to another record',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'person-chip').click()
+      await shown(page, 'open-own')
+    },
+  },
   {
     id: 'home-empty',
     area: 'home',
     route: '/',
-    title: 'Home, no entries',
+    title: 'Today, no entries',
     context: 'empty',
-    act: (page) => shown(page, 'home-records'),
+    act: (page) => shown(page, 'today-empty'),
   },
   {
     id: 'home-install-sheet',
@@ -780,10 +824,14 @@ export const STATES: SweepState[] = [
     id: 'home-target',
     area: 'home',
     route: '/',
-    title: 'Home: the newest reading is outside its target',
+    title: 'Today: a watched reading is outside its target',
     context: 'empty',
-    arrange: async (page) => both(await storeGlucose(page, 13), await storeTargets(page, { glucose: { high: '100', unit: 'mg/dL' } })),
-    act: (page) => shown(page, 'glance-flag-glucose'),
+    arrange: async (page) => {
+      const glucose = await storeGlucose(page, 13)
+      const target = await storeTargets(page, { glucose: { high: '100', unit: 'mg/dL' } })
+      return both(await storeWatched(page, ['glucose']), both(target, glucose))
+    },
+    act: (page) => shown(page, 'today-flag-glucose'),
   },
   {
     id: 'measure-single',
@@ -981,7 +1029,7 @@ export const STATES: SweepState[] = [
   },
 
   // --- a shared record, read-only ---
-  { id: 'person', area: 'person', route: '/person/{ed}', title: "Bailey's record (default view)" },
+  { id: 'person', area: 'person', route: '/person/{ed}', title: "Bailey's Today" },
   { id: 'person-timeline', area: 'person', route: '/person/{ed}/timeline', title: "Bailey's timeline" },
   { id: 'person-summary', area: 'person', route: '/person/{ed}/summary', title: "Bailey's summary" },
 

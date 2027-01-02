@@ -1,6 +1,7 @@
 <script lang="ts">
   import { navigate, back, route } from '../lib/router.svelte'
   import { unreadCount } from '../lib/notifications'
+  import PersonChip from './PersonChip.svelte'
   import NotificationSheet from './NotificationSheet.svelte'
   import UpdateSheet from './UpdateSheet.svelte'
 
@@ -28,10 +29,7 @@
 </script>
 
 <header class="app-header">
-  <!-- On home (no back button) the wordmark IS the page heading — Home renders
-       no h1 of its own, so the name isn't doubled up. Sub-screens keep their
-       own h1 and the wordmark drops back to a span. -->
-  <svelte:element this={showBack ? 'span' : 'h1'} class="wordmark">Svastha</svelte:element>
+  <PersonChip />
 
   <div class="actions">
     {#if showSearch}
@@ -111,16 +109,8 @@
     margin-bottom: var(--space-4);
   }
 
-  .wordmark {
-    /* Identical rendering whether it's the home h1 or a sub-screen span. */
-    margin: 0;
-    font-family: var(--font-display);
-    font-size: var(--text-xl);
-    font-weight: normal;
-    line-height: 1;
-  }
-
   .actions {
+    flex: none;
     display: flex;
     align-items: center;
     gap: var(--space-1);

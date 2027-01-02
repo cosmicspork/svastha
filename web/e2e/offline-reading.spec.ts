@@ -71,7 +71,7 @@ test('a device that switched reading on reads a new photograph with the network 
   await page.reload()
   await page.getByTestId('unlock-passphrase').fill('correct horse battery staple')
   await page.getByTestId('unlock-submit').click()
-  await expect(page.getByTestId('home-records')).toBeVisible()
+  await expect(page.getByTestId('today')).toBeVisible()
   expect(await page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
 
   await page.evaluate(() => (window.location.hash = '#/settings/ai'))
