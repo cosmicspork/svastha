@@ -3,6 +3,7 @@ import { encounterDraft } from '../drafts'
 import type { StoredEvent } from '../events'
 import type { CurationRecord } from '../curation'
 import {
+  groupProviders,
   normalizeProvider,
   providerNamesFrom,
   providersInUse,
@@ -210,5 +211,27 @@ describe('withShownProviders', () => {
   it('returns everything else as it was', () => {
     const note = visit('Dr Rao', '', { kind: 'document' })
     expect(withShownProviders([note], names)[0]).toBe(note)
+  })
+})
+
+describe('groupProviders', () => {
+  const p = (name: string, kind?: 'doctor' | 'lab') => ({ name, kind, documents: 1, visits: 0 })
+  const all = [p('Clearline', 'lab'), p('Dr. Rao', 'doctor'), p('Somewhere')]
+
+  it('groups by kind, doctors first, and keeps one with no kind in sight', () => {
+    expect(groupProviders(all, '').map((g) => [g.title, g.providers.map((x) => x.name)])).toEqual([
+      ['Doctors', ['Dr. Rao']],
+      ['Labs', ['Clearline']],
+      ['Other providers', ['Somewhere']],
+    ])
+  })
+
+  it('calls them providers when none has a kind', () => {
+    expect(groupProviders([p('Somewhere')], '').map((g) => g.title)).toEqual(['Providers'])
+  })
+
+  it('finds one by any part of its name, in any case', () => {
+    expect(groupProviders(all, ' RAO ').flatMap((g) => g.providers.map((x) => x.name))).toEqual(['Dr. Rao'])
+    expect(groupProviders(all, 'nobody')).toEqual([])
   })
 })

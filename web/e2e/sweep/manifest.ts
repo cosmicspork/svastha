@@ -913,18 +913,64 @@ export const STATES: SweepState[] = [
     route: '/documents',
     title: 'Documents',
     arrange: storeDocuments,
+    act: (page) => shown(page, 'provider-group'),
+  },
+  {
+    id: 'documents-find-none',
+    area: 'documents',
+    route: '/documents',
+    title: 'Documents: no provider by that name',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'providers-find').fill('nobody')
+      await shown(page, 'providers-none')
+    },
+  },
+  {
+    id: 'documents-all',
+    area: 'documents',
+    route: '/documents/all',
+    title: 'Every document',
+    arrange: storeDocuments,
     act: (page) => shown(page, 'documents-list'),
+  },
+  {
+    id: 'documents-provider',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents from one doctor',
+    arrange: storeDocuments,
+    act: (page) => shown(page, 'provider-visits'),
+  },
+  {
+    id: 'documents-provider-filtered',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents from one doctor, none match',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'filter-type-prescription').click()
+      await byId(page, 'filter-date').selectOption({ label: 'Last 3 months' })
+      await shown(page, 'documents-no-match')
+    },
+  },
+  {
+    id: 'documents-provider-missing',
+    area: 'documents',
+    route: '/documents/from/Nobody',
+    title: 'Documents from a provider nothing names',
+    act: (page) => shown(page, 'provider-missing'),
   },
   {
     id: 'documents-rename',
     area: 'documents',
-    route: '/documents',
+    route: '/documents/from/Dr.%20Rivera',
     title: 'Documents: rename a provider',
     note: 'To a name already used, so the sheet warns that the two become one.',
     full: false,
     arrange: storeDocuments,
     act: async (page) => {
-      await page.getByTestId('provider-row').filter({ hasText: 'Dr. Rivera' }).click()
+      await byId(page, 'provider-rename').click()
       await byId(page, 'provider-name').fill('Clearline Labs')
       await shown(page, 'provider-merge')
     },
@@ -1022,6 +1068,29 @@ export const STATES: SweepState[] = [
   },
   logState('cycle', 'Log cycle'),
   logState('visit', 'Log a visit'),
+  {
+    ...logState('visit', 'Log a visit: searching for a diagnosis'),
+    id: 'log-visit-diagnosis',
+    act: async (page) => {
+      // The sweep's vault has no dictionary, so give it just these entries. The
+      // module caches its index until the page reloads.
+      await page.evaluate(async () => {
+        const from = (path: string) => import(path)
+        const { loadDictionaryIndex } = await from('/src/lib/dictionary.ts')
+        const index = await loadDictionaryIndex()
+        for (const [code, name] of [
+          ['G62.9', 'Polyneuropathy, unspecified'],
+          ['G90.09', 'Other idiopathic peripheral autonomic neuropathy'],
+          ['G57', 'Neuropathy of lower limb'],
+        ]) {
+          index.set(`http://hl7.org/fhir/sid/icd-10-cm|${code}`, name)
+        }
+      })
+      await byId(page, 'visit-conditions-toggle').click()
+      await byId(page, 'visit-condition-0-name').fill('neurop')
+      await shown(page, 'visit-condition-0-matches')
+    },
+  },
   logState('work', 'Log work'),
   logState('result', 'Add a result: choose a test'),
   {

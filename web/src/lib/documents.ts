@@ -16,10 +16,12 @@ import {
   shownName,
   storedName,
   visitProvider,
+  visitReason,
   type ProviderInUse,
   type ProviderKind,
   type ProviderNames,
 } from './providers'
+import { dayKey } from './time'
 import { buildTimeline, UNTITLED_RECORD, type AttachmentRef, type TimelineDay } from './timeline'
 
 export const DOCUMENT_TYPES = ['prescription', 'lab_report', 'imaging', 'discharge_summary', 'bill', 'other'] as const
@@ -155,6 +157,90 @@ export function providerList(
     documents.flatMap((d) => d.description?.provider ?? []),
     events.flatMap(({ event }) => (hiddenIds.has(event.id) ? [] : (visitProvider(event) ?? []))),
   )
+}
+
+// --- finding one ---
+
+/** The day a document is sorted and filtered by: the date on it, or when it was
+ * captured if the owner gave none. */
+export const documentDay = (d: CapturedDocument): string => d.description?.date ?? dayKey(d.capturedAt)
+
+/** `3m` and `12m` count back from today; anything else but `all` is a year. */
+export type DateRange = string
+
+export function dateRanges(days: string[]): { key: DateRange; label: string }[] {
+  const years = [...new Set(days.map((d) => d.slice(0, 4)))].sort().reverse()
+  return [
+    { key: 'all', label: 'Any time' },
+    { key: '3m', label: 'Last 3 months' },
+    { key: '12m', label: 'Last 12 months' },
+    ...years.map((y) => ({ key: y, label: y })),
+  ]
+}
+
+/** The same day of the month, or the last one where that month is shorter. */
+function monthsBefore(today: string, months: number): string {
+  const [y, m, d] = today.split('-').map(Number)
+  const last = new Date(Date.UTC(y, m - months, 0)).getUTCDate()
+  return new Date(Date.UTC(y, m - 1 - months, Math.min(d, last))).toISOString().slice(0, 10)
+}
+
+export function inRange(day: string, range: DateRange, today: string): boolean {
+  if (range === 'all') return true
+  if (range === '3m' || range === '12m') return day >= monthsBefore(today, range === '3m' ? 3 : 12) && day <= today
+  return day.startsWith(range)
+}
+
+export interface DocumentFilter {
+  /** As shown; absent for every document. */
+  provider?: string
+  type?: DocumentType
+  range?: DateRange
+}
+
+/** Newest first, by {@link documentDay}. */
+export function filterDocuments(
+  documents: CapturedDocument[],
+  { provider, type, range = 'all' }: DocumentFilter,
+  names: ProviderNames,
+  today: string,
+): CapturedDocument[] {
+  return documents
+    .filter((d) => {
+      const from = d.description?.provider
+      if (provider !== undefined && (!from || shownName(names, from) !== provider)) return false
+      return (!type || d.description?.type === type) && inRange(documentDay(d), range, today)
+    })
+    .sort((a, b) => documentDay(b).localeCompare(documentDay(a)) || b.capturedAt.localeCompare(a.capturedAt))
+}
+
+export function typesPresent(documents: CapturedDocument[]): { type: DocumentType; count: number }[] {
+  return DOCUMENT_TYPES.map((type) => ({
+    type,
+    count: documents.filter((d) => d.description?.type === type).length,
+  })).filter((t) => t.count > 0)
+}
+
+export interface Visit {
+  id: string
+  reason: string
+  at: string
+}
+
+/** The visits logged with a provider, newest first. */
+export function visitsWith(
+  provider: string,
+  events: StoredEvent[],
+  hiddenIds: ReadonlySet<string>,
+  names: ProviderNames,
+): Visit[] {
+  return events
+    .flatMap(({ event }): Visit[] => {
+      const typed = hiddenIds.has(event.id) ? null : visitProvider(event)
+      if (typed === null || shownName(names, typed) !== provider || !event.effective_at) return []
+      return [{ id: event.id, reason: visitReason(event), at: event.effective_at }]
+    })
+    .sort((a, b) => b.at.localeCompare(a.at))
 }
 
 // --- in words ---
