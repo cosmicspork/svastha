@@ -59,6 +59,7 @@ export const KNOWN_PATTERNS: readonly string[] = [
   '/correlate',
   '/records/add',
   '/records/remove',
+  '/records/handover',
   '/measure/:key',
 ]
 

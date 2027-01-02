@@ -910,6 +910,23 @@ Removing a record deletes its database, and with it the seed sealed there. The r
 in the device database is marked first, so that a removal cut short is finished at
 the next start and is never listed again. What the relay holds stays.
 
+**Handing a record over** ([#257](https://github.com/cosmicspork/svastha/issues/257)).
+Whoever has held a seed can never be revoked, so giving someone the seed of their
+record leaves two holders. The clean way is for them to make a record of their own
+and take the entries into it. They travel as a file (`web/src/lib/handover.ts`):
+
+- The sender seals everything with a fresh key wrapped to the new identity's X25519
+  key, from a sharing code whose fingerprint both compare. What a co-manager logged
+  is first signed by the old owner, as for a doctor share, and names them.
+- The new owner's device checks that the identity named in the file signed every
+  entry and note, and signs each again. An entry's id is a hash of its content, so
+  it does not change.
+- Grants, roles and doctor links do not move. A `live:` record in a file is refused:
+  the new owner's devices would go on sending their record to whoever made it.
+
+The format is below the wire contract, like a backup. The relay is not involved, and
+the old copy there still opens with the old seed until it is deleted.
+
 ## Sync and backup (web)
 
 Every signed event is sealed under the vault data key and pushed to the relay,

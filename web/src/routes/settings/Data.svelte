@@ -5,6 +5,7 @@
   import { session } from '../../lib/session.svelte'
   import { getAll } from '../../lib/db'
   import Sheet from '../../components/Sheet.svelte'
+  import TakeOver from '../../components/TakeOver.svelte'
   import {
     listLocalBlobIds,
     sealLocalBlob,
@@ -431,6 +432,8 @@
   {#if importError}
     <p class="error" data-testid="import-backup-error">{importError}</p>
   {/if}
+
+  <TakeOver />
 </section>
 
 {#if showExportConfirm}
