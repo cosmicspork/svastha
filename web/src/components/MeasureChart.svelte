@@ -10,6 +10,8 @@
     labelledby,
     bands = [],
     standings = new Map(),
+    height = 200,
+    plain = false,
   }: {
     /** Oldest first, all dated. */
     readings: Reading[]
@@ -17,15 +19,18 @@
     lines: string[]
     unit: string
     span: [number, number]
-    /** The id of the text that says the same thing in words. */
-    labelledby: string
+    /** The id of the text that says the same thing in words. Without one the
+     * chart is hidden from screen readers, so what is around it must say it. */
+    labelledby?: string
     /** The target to draw for each line, in the chart's unit. */
     bands?: (Band | null)[]
     /** Where each reading stands against its target, by reading id. */
     standings?: Map<string, (Standing | null)[]>
+    height?: number
+    /** No legend, for a chart too small to need one explained. */
+    plain?: boolean
   } = $props()
 
-  const HEIGHT = 200
   const PAD = { top: 12, right: 12, bottom: 24, left: 40 }
   let width = $state(340)
 
@@ -40,7 +45,7 @@
   }
   function y(value: number): number {
     const [low, high] = [ticks[0], ticks.at(-1)!]
-    return PAD.top + ((high - value) / (high - low)) * (HEIGHT - PAD.top - PAD.bottom)
+    return PAD.top + ((high - value) / (high - low)) * (height - PAD.top - PAD.bottom)
   }
 
   const isOut = (s: Standing | null | undefined): boolean => s === 'above' || s === 'below'
@@ -83,11 +88,13 @@
   )
 </script>
 
-<div class="chart" bind:clientWidth={width}>
+<!-- Spans, because a tile on Today puts the chart inside a button. -->
+<span class="chart" bind:clientWidth={width}>
   <svg
     {width}
-    height={HEIGHT}
-    role="img"
+    {height}
+    role={labelledby ? 'img' : undefined}
+    aria-hidden={labelledby ? undefined : true}
     aria-labelledby={labelledby}
     onpointermove={point}
     onpointerdown={point}
@@ -97,7 +104,7 @@
     {#each bands as band, i (i)}
       {#if band}
         {@const top = band.high === null ? PAD.top : y(band.high)}
-        {@const bottom = band.low === null ? HEIGHT - PAD.bottom : y(band.low)}
+        {@const bottom = band.low === null ? height - PAD.bottom : y(band.low)}
         <g data-testid="measure-band">
           <!-- Two filled bands would blend into one; with two lines, each
                target is only its limits. -->
@@ -117,9 +124,9 @@
       <text x={PAD.left - 8} y={y(tick)} dy="0.32em" text-anchor="end">{tick}</text>
     {/each}
     {#each dates as d (d.anchor)}
-      <text x={d.x} y={HEIGHT - 6} text-anchor={d.anchor}>{d.text}</text>
+      <text x={d.x} y={height - 6} text-anchor={d.anchor}>{d.text}</text>
     {/each}
-    {#if pointed}<line class="cross" x1={pointedX} x2={pointedX} y1={PAD.top} y2={HEIGHT - PAD.bottom} />{/if}
+    {#if pointed}<line class="cross" x1={pointedX} x2={pointedX} y1={PAD.top} y2={height - PAD.bottom} />{/if}
     {#each drawn as line, i (i)}
       <polyline class="line" class:second={i === 1} points={line.map((p) => `${p.x},${p.y}`).join(' ')} />
       {#each line as p, j (p.id)}
@@ -132,14 +139,14 @@
     {/each}
   </svg>
   {#if pointed}
-    <div class="tip" style:left="{Math.min(Math.max(pointedX, 64), width - 64)}px" aria-hidden="true">
+    <span class="tip" style:left="{Math.min(Math.max(pointedX, 64), width - 64)}px" aria-hidden="true">
       <strong>{pointed.shown} {unit}</strong>
       <span>{pointedDay}</span>
-    </div>
+    </span>
   {/if}
-</div>
+</span>
 
-{#if lines.length > 1 || limits.length > 0 || anyOut}
+{#if !plain && (lines.length > 1 || limits.length > 0 || anyOut)}
   <div class="legend" aria-hidden="true">
     {#each lines as line, i (line)}
       <span>
@@ -167,6 +174,7 @@
 
 <style>
   .chart {
+    display: block;
     position: relative;
   }
 

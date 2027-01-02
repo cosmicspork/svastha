@@ -13,6 +13,8 @@
     type Swipe,
   } from '../lib/swipe'
 
+  import { DetailPane } from '../lib/detail-pane.svelte'
+
   let {
     title,
     rows,
@@ -35,6 +37,7 @@
     onmeasure,
     hasMeasure = () => true,
     targetOf = () => '',
+    detail = new DetailPane(),
     rowAction,
   }: {
     title: string
@@ -97,6 +100,9 @@
     hasMeasure?: (row: SummaryRow) => boolean
     /** The owner's target for what a row measures, in words, or ''. */
     targetOf?: (row: SummaryRow) => string
+    /** Which rows are open, shared by the sections of one list so that a wide
+     * screen shows one of them beside it. */
+    detail?: DetailPane
     /** A control beside the row, for the one thing a section's rows are there to
      * have done. Beside and not inside: the row is itself a button. */
     rowAction?: Snippet<[SummaryRow]>
@@ -107,16 +113,6 @@
   const canCurate = $derived(!readonly && onrowtap !== undefined)
   const canViewTimeline = $derived(onviewtimeline !== undefined)
   const grouped = $derived(allergy && !!groups)
-
-  // Which rows are expanded. A Set, not a single key: comparing two labs means
-  // reading both panels at once.
-  let expanded = $state<Set<string>>(new Set())
-  function toggle(key: string): void {
-    const next = new Set(expanded)
-    if (next.has(key)) next.delete(key)
-    else next.add(key)
-    expanded = next
-  }
 
   // --- swipe: right = curate, left = see on timeline ---
   // One finger at a time, so a single active-row cursor is enough; the gesture
@@ -168,7 +164,7 @@
       swallowClick = false
       return
     }
-    toggle(key)
+    detail.press(key)
   }
 
   /** date-part only, parsed as local midnight to avoid a timezone shift on a
@@ -237,7 +233,7 @@
 {#snippet rowList(list: SummaryRow[])}
       <ul class="rows">
         {#each list as row (row.key)}
-          {@const open = expanded.has(row.key)}
+          {@const open = detail.isOpen(row.key)}
           {@const dx = offset(row)}
           <li
             class="row-item"
@@ -260,7 +256,8 @@
                 {/if}
                 <button
                   type="button"
-                  class="row"
+                  class="row md-row"
+                  class:picked={open}
                   class:sliding={activeKey === row.key && isSwiping(swipe)}
                   class:armed={Math.abs(dx) >= SWIPE_THRESHOLD_PX}
                   style:transform={dx === 0 ? undefined : `translateX(${dx}px)`}
@@ -387,8 +384,9 @@
             <!-- Always in the DOM (so aria-controls resolves and the grid-rows
                  expand animates); collapsed to 0fr until open. Same idiom as
                  the timeline's provenance panel. -->
-            <div class="panel-wrap" class:open>
-              <div class="panel-inner">
+            <div class="panel-wrap md-pane" class:open>
+              <div class="panel-inner md-card">
+                <p class="md-title">{row.label}</p>
                 <dl class="panel {hueClass}" id={panelId(row.key)} data-testid="summary-row-panel">
                   {#if row.coding}
                     <div class="prow">
@@ -588,12 +586,14 @@
      this frame, so it never slides or clips with the face. */
   .face {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
   }
 
   .swipe-frame {
-    flex: 1;
+    /* Where a list column is narrow, the action drops under the row. */
+    flex: 1 1 14rem;
     min-width: 0;
     position: relative;
     overflow: hidden;

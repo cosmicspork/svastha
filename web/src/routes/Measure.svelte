@@ -48,6 +48,7 @@
     sharedTarget,
     targetsText,
   } from '../lib/targets'
+  import { desktop, tablet } from '../lib/detail-pane.svelte'
   import EventDetail from '../components/EventDetail.svelte'
   import LoggedBy from '../components/LoggedBy.svelte'
   import { provideNamesOf } from '../lib/logged-by'
@@ -265,6 +266,8 @@
         <p class="muted">These cannot be converted to {measure.series[0].unit || 'the unit above'}, so they are shown apart.</p>
       {/if}
 
+      <div class="split lead">
+      <div class="keep">
       {#if series.readings.length === 1}
         <p class="muted" data-testid="measure-single">
           One reading so far. A line appears once there are two.
@@ -277,6 +280,7 @@
             unit={series.unit}
             span={chartSpan(inRange, range, now)}
             labelledby="measure-words-{i}"
+            height={desktop.current ? 360 : tablet.current ? 280 : 200}
             bands={(measure.lines.length > 0 ? measure.lines : ['']).map((_, line) =>
               bandIn(sharedTarget(inRange, key, line, targets), series, substanceOf(key)),
             )}
@@ -298,6 +302,8 @@
         {/if}
       {/if}
 
+      </div>
+      <div>
       <h3>Every reading</h3>
       <ul>
         {#each series.readings.slice(0, limit) as r (r.id)}
@@ -344,6 +350,8 @@
           Show older readings
         </button>
       {/if}
+      </div>
+      </div>
     </section>
   {:else}
     {@render targetRow()}
@@ -483,6 +491,17 @@
     color: var(--flare-ink);
     font-family: var(--font-body);
     font-size: var(--text-sm);
+  }
+
+  @media screen and (min-width: 720px) {
+    h3 {
+      margin-top: 0;
+    }
+
+    .segments,
+    .target {
+      max-width: var(--read);
+    }
   }
 
   ul {

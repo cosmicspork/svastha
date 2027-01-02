@@ -26,7 +26,7 @@ const OUT = process.env.SWEEP_OUT ?? 'sweep-out'
 const list = (v: string | undefined) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined)
 const only = list(process.env.SWEEP_ONLY)
 const stateFilter = process.env.SWEEP_STATE || undefined
-const sizes = (list(process.env.SWEEP_SIZES) ?? ['phone', 'desktop']) as Size[]
+const sizes = (list(process.env.SWEEP_SIZES) ?? Object.keys(SIZES)) as Size[]
 const schemes = (list(process.env.SWEEP_SCHEMES) ?? SCHEMES) as Scheme[]
 // Long pages are cut here; the rest is rarely different and makes huge files.
 const MAX_HEIGHT = 6000
@@ -145,6 +145,8 @@ async function shootOnce(
         await waitUntilSettled(page, label)
       }
     }
+    const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    if (over > 0) shooting.bucket?.pageErrors.add(`scrolls sideways by ${over}px at ${size} width`)
     await page.screenshot({ path: join(OUT, file), animations: 'disabled' })
     return Date.now() - started
   }

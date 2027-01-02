@@ -79,7 +79,9 @@ async function stored(page: Page): Promise<unknown[]> {
         req.onsuccess = () => resolve(req.result)
         req.onerror = () => reject(req.error)
       })
-      for (const store of ['keyvault', 'prefs', 'events']) {
+      for (const store of ['keyvault', 'prefs', 'events', 'records']) {
+        // The device's own database holds no entries, and a record's no list.
+        if (!db.objectStoreNames.contains(store)) continue
         const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
           const req = db.transaction(store).objectStore(store).getAllKeys()
           req.onsuccess = () => resolve(req.result)
