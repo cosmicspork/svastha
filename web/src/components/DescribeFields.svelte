@@ -59,6 +59,8 @@
   }
 
   .small {
+    display: block;
+    margin-top: var(--space-1);
     font-size: var(--text-sm);
   }
 </style>

@@ -94,7 +94,8 @@ describe('providerNamesFrom', () => {
   it('settles a tie the same way on every device', () => {
     const a = rec('a', { name: 'Dr. Rao', display: 'First' }, 10)
     const b = rec('b', { name: 'Dr. Rao', display: 'Second' }, 10)
-    expect(shownName(providerNamesFrom([a, b]), 'Dr. Rao')).toBe(shownName(providerNamesFrom([b, a]), 'Dr. Rao'))
+    expect(shownName(providerNamesFrom([a, b]), 'Dr. Rao')).toBe('First')
+    expect(shownName(providerNamesFrom([b, a]), 'Dr. Rao')).toBe('First')
   })
 
   it('ignores other namespaces and malformed records', () => {

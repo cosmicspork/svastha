@@ -13,6 +13,7 @@ import {
 import { allEvents, type StoredEvent } from './events'
 import {
   allProviderNames,
+  kindOf,
   renameProvider,
   shownName,
   visitProvider,
@@ -53,8 +54,9 @@ export async function saveDescriptionForm(pageIds: string[], form: DescriptionFo
   const names = await allProviderNames()
   const description = readDescriptionForm(form, names)
   await setDescription(pageIds, description ?? {})
-  if (description?.provider && form.kind) {
-    const shown = shownName(names, description.provider)
-    await renameProvider(names, [description.provider], shown, { name: shown, kind: form.kind })
+  const shown = description?.provider && shownName(names, description.provider)
+  // A kind picked before the name was changed to one that has its own is stale.
+  if (shown && form.kind && !kindOf(names, shown)) {
+    await renameProvider(names, [description!.provider!], shown, { name: shown, kind: form.kind })
   }
 }

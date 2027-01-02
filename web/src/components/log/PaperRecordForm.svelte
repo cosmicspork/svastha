@@ -2,12 +2,12 @@
   import { onMount } from 'svelte'
   import { navigate } from '../../lib/router.svelte'
   import { toLocalIso } from '../../lib/time'
-  import { logEvent } from '../../lib/events'
+  import { allEvents, logEvent } from '../../lib/events'
   import { enqueue, drain } from '../../lib/sync'
   import { storeAttachment, type PendingAttachment } from '../../lib/attachments'
   import { paperRecordDrafts } from '../../lib/drafts'
   import { loadDocuments, saveDescriptionForm } from '../../lib/document-store'
-  import { descriptionForm, isPage, readDescriptionForm } from '../../lib/documents'
+  import { captureTime, descriptionForm, isPage, readDescriptionForm } from '../../lib/documents'
   import type { ProviderInUse, ProviderNames } from '../../lib/providers'
   import DescribeFields from '../DescribeFields.svelte'
   import AttachmentPicks from './AttachmentPicks.svelte'
@@ -64,6 +64,16 @@
     photos.length <= 1 ? 'Save' : hasPdf ? `Save ${photos.length} items` : `Save ${photos.length} pages`,
   )
 
+  // The same on a second try, which then logs the same pages again rather than
+  // a second document beside a half-logged one.
+  let timed: { asked: string; at: string } | null = null
+
+  async function captureAt(): Promise<string> {
+    const asked = effectiveAt()
+    if (timed?.asked !== asked) timed = { asked, at: captureTime(asked, await allEvents()) }
+    return timed.at
+  }
+
   async function logCapture(): Promise<string[]> {
     // Store the bytes first so a device that pulls the events can already
     // fetch their att- blobs; then enqueue those blobs (logEvent only handles
@@ -72,7 +82,7 @@
     for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
     await enqueue(captured.map((c) => `att-${c.sha256}`))
     void drain()
-    const logged = await logEvent(paperRecordDrafts(captured, caption, effectiveAt()))
+    const logged = await logEvent(paperRecordDrafts(captured, caption, await captureAt()))
     return logged.filter(({ event }) => isPage(event)).map(({ event }) => event.id)
   }
 

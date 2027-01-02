@@ -131,6 +131,18 @@ export function capturedDocuments(
     })
 }
 
+/** When to log a capture made at `at`. Entries are timed to the minute and the
+ * same time makes one document, so a second capture in a minute takes the next
+ * free second of it: its description must not land on the first. */
+export function captureTime(at: string, events: StoredEvent[]): string {
+  const taken = new Set(events.flatMap(({ event }) => (isPage(event) ? [event.effective_at] : [])))
+  for (let s = Number(at.slice(17, 19)); s < 60; s++) {
+    const time = `${at.slice(0, 17)}${String(s).padStart(2, '0')}${at.slice(19)}`
+    if (!taken.has(time)) return time
+  }
+  return at
+}
+
 /** The one list of providers, over the documents and visits not hidden. */
 export function providerList(
   documents: CapturedDocument[],

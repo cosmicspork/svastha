@@ -144,7 +144,9 @@ for) records for the concepts and measures its events fold into — as signed re
 recipient's clinician summary shows the owner's real current-vs-past list,
 display-name overrides, schedule/route/prescriber detail, allergy reactions and
 severity, pinned problems leading the list, and targets beside the readings they
-cover, not a flat all-active guess. Only those six namespaces cross
+cover, not a flat all-active guess. A captured page's `doc:` description
+crosses with its page, and a `provider:` record crosses only when its typed name
+is already in the bundle, on such a description or a visit. Only those eight namespaces cross
 the boundary (never tags, hides, notes, favorites, or reminders), and only for concepts
 and measures actually in the bundle. A cleared `target:` record is not carried. A `priority:` record crosses only when its value is a
 pin: a concept the owner *hid* never reaches the bundle at all — the sheet drops
@@ -309,13 +311,32 @@ author }` — plus a `signature`:
   start of its day, and one that is neither logged nor skipped waits until the
   next takes its place. A reminder never leaves the vault, in a doctor share or
   a grant, and the relay holds it as one more sealed `cur-*` blob.
+  A captured document has `doc:{event_id}` (`{ type?, provider?, date? }` — what
+  the owner says it is), one record for each page's event, written alike to every
+  page of one capture. `type` is `prescription`, `lab_report`, `imaging`,
+  `discharge_summary`, `bill` or `other`; `provider` is a name as typed; `date`
+  is the date on the document, `YYYY-MM-DD`. A cleared description is the empty
+  object. The timeline and a share's date range go by when the page was captured,
+  never by `date`.
+  A provider is a doctor, hospital, lab or pharmacy known only by its name, as
+  typed on a document or in the text of a visit logged by hand (an uncoded
+  `encounter` whose provenance source is `self`, up to the first ` — `). It is
+  not a registry entry and has no identifier, so two with exactly the same name
+  are one. `provider:{id}` (`{ name, display?, kind? }`) is about one typed
+  `name`: `display` is what to show in its place, which is how a rename reaches a
+  signed visit, and `kind` is `doctor`, `hospital`, `lab` or `pharmacy`. Names
+  that show the same are one provider, and renaming it writes a record for each.
+  When two records are about one name the later wins, by the merge rule below and
+  then by the lesser key. The `id` is random and the name stays inside the value
+  because the relay sees a plain hash of every key, and could test it against a
+  list of doctors' names.
   For a medication, `status:`, `name:`, `regimen:` and `priority:` key on the
   **standing** medication only: a
   `medication_dose` reads its statement's records through
   `standingKeyForDose`, so a renamed medication's doses carry the new name,
   and marking it past or hiding it takes its doses with it. No record is ever
   keyed on a dose concept.
-  Readers shape-check a regimen or allergy value tolerantly — an unknown or
+  Readers shape-check a regimen, allergy, document or provider value tolerantly — an unknown or
   wrong-typed field is dropped, never repaired, and an enum matches exactly
   (`'SEVERE'` is not `'severe'`) — so a value written by a newer build normalizes
   rather than crashing a render; a priority value that is not exactly
@@ -418,8 +439,8 @@ shared record. The one exception is the *doctor share*, which bundles the
 owner's `status:`/`name:` records for the shared concepts inside the sealed
 bundle (not via a `cur-*` pull) so the clinician summary reads correctly; tags,
 hides, notes, favorites, and reminders still never leave the vault. `regimen:`,
-`allergy:`, `target:` and pinned `priority:` records cross only inside a doctor-share bundle,
-verify-or-drop, for the concepts and measures that bundle already carries — never through a `cur-*` pull and
+`allergy:`, `target:`, `doc:`, `provider:` and pinned `priority:` records cross only inside a doctor-share bundle,
+verify-or-drop, for the concepts, measures, pages and provider names that bundle already carries — never through a `cur-*` pull and
 never to a household grant.
 
 **Favorites migration.** Favorited quick-log templates used to live in a

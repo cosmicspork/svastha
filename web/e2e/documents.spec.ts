@@ -95,14 +95,13 @@ test('describe at capture, share one provider list with visits, rename it everyw
 test('describe several at once, then edit and clear one', async ({ page }) => {
   await onboardViaUI(page)
   await capture(page, PNG)
-  // Entries are timed to the second, and two captures in one second are one.
-  await page.waitForTimeout(1100)
   await capture(page, PDF)
 
   await openDestination(page, 'Documents')
   await expect(page.getByTestId('documents-undescribed')).toContainText('2 not described yet')
   await page.getByTestId('documents-undescribed').click()
   const save = page.getByTestId('describe-save')
+  await expect(page.getByTestId('describe-choice')).toHaveCount(2)
   for (const choice of await page.getByTestId('describe-choice').all()) await choice.click()
   await expect(save).toBeDisabled()
   await page.getByTestId('describe-provider').fill('Clearline Labs')

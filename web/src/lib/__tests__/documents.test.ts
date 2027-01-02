@@ -6,6 +6,7 @@ import { paperRecordDrafts } from '../drafts'
 import { providerNamesFrom } from '../providers'
 import { buildTimeline } from '../timeline'
 import {
+  captureTime,
   capturedDocuments,
   describeTimeline,
   descriptionMapFrom,
@@ -100,6 +101,21 @@ describe('capturedDocuments', () => {
   it('leaves out a document the owner hid, and anything with no page', () => {
     const note = capture('note', 0, MAY, 'Just a note')
     expect(capturedDocuments([...events, ...note], new Map(), new Set(['rx-1'])).map((d) => d.id)).toEqual(['lab-0'])
+  })
+})
+
+describe('captureTime', () => {
+  it('keeps two documents captured in one minute apart', () => {
+    const first = capture('a', 2, captureTime(MAY, []))
+    const second = capture('b', 1, captureTime(MAY, first))
+    const third = capture('c', 1, captureTime(MAY, [...first, ...second]))
+    const all = [...first, ...second, ...third]
+    expect(capturedDocuments(all, new Map(), new Set())).toHaveLength(3)
+    expect(all.every(({ event }) => event.effective_at!.slice(0, 16) === MAY.slice(0, 16))).toBe(true)
+  })
+
+  it('leaves the time alone when only something else was logged then', () => {
+    expect(captureTime(MAY, capture('note', 0, MAY, 'Just a note'))).toBe(MAY)
   })
 })
 
