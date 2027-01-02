@@ -2,7 +2,14 @@
   import { onMount } from 'svelte'
   import { navigate } from '../lib/router.svelte'
   import { allEvents, type StoredEvent } from '../lib/events'
-  import { allTargets, loadHiddenIds, type Target } from '../lib/curation'
+  import {
+    allPriorities,
+    allTargets,
+    loadHiddenIds,
+    setPriority,
+    type ConceptPriority,
+    type Target,
+  } from '../lib/curation'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { categorize } from '../lib/category'
   import { buildCodeNameIndex } from '../lib/code-names'
@@ -10,6 +17,9 @@
   import { friendlySource } from '../lib/provenance'
   import { focusedEventId } from '../lib/spine-focus'
   import { formatTime } from '../lib/time'
+  import { conceptKey } from '../lib/summary'
+  import { pinsOf } from '../lib/today'
+  import { Icon } from '@svastha/ui/svelte'
   import {
     MEASURE_RANGES,
     buildMeasure,
@@ -41,6 +51,7 @@
   let hiddenIds = $state.raw<Set<string>>(new Set())
   let dictionary = $state.raw<Map<string, string>>(new Map())
   let targets = $state.raw<Map<string, Target>>(new Map())
+  let priorities = $state.raw<Map<string, ConceptPriority>>(new Map())
   let settingTarget = $state(false)
   /** Which readings the page shows; null for all of them. */
   let context = $state<VitalContext | null>(null)
@@ -51,7 +62,12 @@
   let openId = $state<string | null>(null)
 
   onMount(async () => {
-    ;[events, hiddenIds, targets] = await Promise.all([allEvents(), loadHiddenIds(), allTargets()])
+    ;[events, hiddenIds, targets, priorities] = await Promise.all([
+      allEvents(),
+      loadHiddenIds(),
+      allTargets(),
+      allPriorities(),
+    ])
     loaded = true
   })
 
@@ -102,6 +118,18 @@
     if (savedFor && contexts.some((c) => c.key === savedFor)) context = savedFor
   }
 
+  const pins = $derived(pinsOf(key, events, priorities))
+
+  async function toggleWatch(): Promise<void> {
+    if (pins.length > 0) for (const concept of pins) await setPriority(concept, '')
+    // The latest reading over all contexts, so the filter on screen has no say
+    // in which of the measure's codes holds the pin.
+    else if (newest) await setPriority(conceptKey(newest), 'pinned')
+    priorities = await allPriorities()
+  }
+
+  const newest = $derived(buildMeasure(key, events, hiddenIds).series[0]?.readings[0]?.event)
+
   function openInTimeline(r: Reading): void {
     focusedEventId.set(r.id)
     navigate('#/timeline')
@@ -140,6 +168,10 @@
       {@render flag(latest)}
       <span class="muted">{when(latest)}</span>
     </p>
+    <button type="button" class="watch" aria-pressed={pins.length > 0} onclick={toggleWatch} data-testid="measure-watch">
+      <Icon name="pin" />
+      {pins.length > 0 ? 'Watching on Today' : 'Watch on Today'}
+    </button>
 
     {#if contexts.length > 0}
       <div class="segments" role="radiogroup" aria-label="Which readings">
@@ -312,6 +344,18 @@
     font-family: var(--font-data);
     font-size: var(--text-3xl);
     line-height: 1.1;
+  }
+
+  .watch {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+  }
+
+  .watch[aria-pressed='true'] {
+    border-color: var(--action);
+    background: var(--action-muted);
   }
 
   .segments {

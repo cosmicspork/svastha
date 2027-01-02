@@ -77,7 +77,7 @@ export interface Share {
   acceptedAt: string
   /** Set once a pull finds the grant gone (`listSharedBlobs` 404s) — cleared
    * again if a later pull succeeds. The record and its cached events are kept
-   * either way; only the UI (person screen, Home chip) reads this to say
+   * either way; only the UI (person screen, record switcher) reads this to say
    * "no longer shared with you" instead of silently going stale. */
   stale?: boolean
 }

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE, mainNav } from './helpers'
+import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE, mainNav, openDestination } from './helpers'
 
 /** Visit the "Your people" screen, set a display name, and return this
  * identity's exchange code. Leaves the page on that screen. */
@@ -37,7 +37,7 @@ async function personEntriesVisible(page: Page, ownerEd: string, texts: string[]
       window.location.hash = '#/'
     })
     await page.evaluate((ed) => {
-      window.location.hash = `#/person/${ed}`
+      window.location.hash = `#/person/${ed}/timeline`
     }, ownerEd)
     for (const text of texts) {
       await expect(page.getByTestId('spine-entry').filter({ hasText: text })).toBeVisible({
@@ -95,11 +95,10 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
   await pageB.evaluate(() => {
     window.location.hash = '#/'
   })
-  const record = pageB.locator('[data-testid^="open-person-"]').filter({ hasText: 'Alex' })
-  await expect(record).toBeVisible()
-  // The shared record now carries its own Timeline/Summary buttons, matching the
-  // own-record card, rather than a whole-card tap.
-  await record.getByRole('button', { name: 'Timeline' }).click()
+  await pageB.getByTestId('person-chip').click()
+  await pageB.locator('[data-testid^="open-person-"]').filter({ hasText: 'Alex' }).click()
+  await expect(pageB.getByTestId('person-chip')).toHaveAccessibleName(/Alex, read-only/)
+  await openDestination(pageB, 'Timeline')
 
   // A's two entries render read-only on B's device, with no log bar. Both
   // arrive via the same background shared pull, so wait for a single mounted
@@ -127,7 +126,7 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
     window.location.hash = '#/'
   })
   await pageB.evaluate((ed) => {
-    window.location.hash = `#/person/${ed}`
+    window.location.hash = `#/person/${ed}/timeline`
   }, ownerEdA)
   await expect(pageB.getByTestId('person-stale')).toBeVisible({ timeout: 20_000 })
   await expect(pageB.getByTestId('spine-entry').filter({ hasText: '118/76' })).toBeVisible()
@@ -175,14 +174,13 @@ test('a scanned share link prefills the confirm box, surviving a locked-vault re
   await contextB.close()
 })
 
-test('the sharing home reaches both audiences: cards with counts, plus the Home chip', async ({
+test('the sharing home reaches both audiences: cards with counts, from the navigation', async ({
   page,
 }) => {
   await onboardViaUI(page)
   await connectRelayViaUI(page)
 
-  await expect(page.getByTestId('nav-share')).toBeVisible()
-  await page.getByTestId('nav-share').click()
+  await openDestination(page, 'Sharing')
   await expect(page).toHaveURL(/#\/share$/)
 
   await expect(page.getByTestId('card-people')).toBeVisible()

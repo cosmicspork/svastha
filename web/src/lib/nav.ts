@@ -85,6 +85,7 @@ export function setDestinationHidden(prefs: NavPrefs, key: string, hide: boolean
 /** The destinations of someone else's record: what a read-only share can show. */
 export function personDestinations(ed: string): Destination[] {
   return [
+    { key: 'today', label: 'Today', icon: 'today', href: `#/person/${ed}`, hint: '' },
     { key: 'timeline', label: 'Timeline', icon: 'timeline', href: `#/person/${ed}/timeline`, hint: '' },
     { key: 'summary', label: 'Summary', icon: 'summary', href: `#/person/${ed}/summary`, hint: '' },
     { key: 'search', label: 'Search', icon: 'search', href: `#/search?person=${ed}`, hint: '' },
@@ -102,8 +103,7 @@ export const BACK_TO_OWN: Destination = {
 /** The destination a route pattern (router-match.ts) belongs to, for the
  * "you are here" mark; undefined where the screen is under none of them. */
 export function destinationOf(pattern: string): string | undefined {
-  if (pattern === '/' || pattern === '/measure/:key') return 'today'
-  if (pattern === '/person/:ed') return 'timeline'
+  if (pattern === '/' || pattern === '/person/:ed' || pattern === '/measure/:key') return 'today'
   const first = pattern.startsWith('/person/:ed/') ? pattern.split('/')[3] : pattern.split('/')[1]
   return {
     log: 'log',

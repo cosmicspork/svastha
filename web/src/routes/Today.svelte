@@ -1,0 +1,439 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { Icon } from '@svastha/ui/svelte'
+  import type { IconName } from '@svastha/ui/icons'
+  import { get } from '../lib/db'
+  import { navigate } from '../lib/router.svelte'
+  import { fingerprint } from '../lib/exchange'
+  import { allEvents, type StoredEvent } from '../lib/events'
+  import { buildCodeNameIndex } from '../lib/code-names'
+  import { measureHref, measureKey } from '../lib/measure'
+  import { ago, measuresOnRecord, measureTile, watchedMeasures, type Tile } from '../lib/today'
+  import { buildSummary } from '../lib/summary'
+  import { symptomEntries, withinWindow } from '../lib/symptoms'
+  import {
+    allNames,
+    allPriorities,
+    allStatuses,
+    allTargets,
+    hiddenConceptsFrom,
+    loadHiddenIds,
+  } from '../lib/curation'
+  import { dictionaryStatus, loadDictionaryIndex } from '../lib/dictionary'
+  import { pendingDraftCount, pendingProposals } from '../lib/proposals'
+  import {
+    acceptInvite,
+    declineInvite,
+    getShare,
+    pendingInvites,
+    sharedEventsFor,
+    type PendingInvite,
+    type Share,
+  } from '../lib/shared'
+  import InstallSheet from '../components/InstallSheet.svelte'
+  import Sparkline from '../components/Sparkline.svelte'
+  import { shouldNudgeInstall, dismissInstallNudge } from '../lib/install'
+
+  // Your own day, or someone else's with `ed`: theirs is read-only and has none
+  // of their curation, which a share does not carry, so it shows what was last
+  // measured rather than what they chose to watch.
+  let { ed }: { ed?: string } = $props()
+
+  const VITALS_SHOWN = 6
+  const RESULTS_SHOWN = 3
+
+  let share = $state<Share | undefined>(undefined)
+  let events = $state.raw<StoredEvent[]>([])
+  let curation = $state.raw({
+    hiddenIds: new Set<string>(),
+    priorities: new Map() as Awaited<ReturnType<typeof allPriorities>>,
+    targets: new Map() as Awaited<ReturnType<typeof allTargets>>,
+    status: new Map() as Awaited<ReturnType<typeof allStatuses>>,
+    names: new Map<string, string>(),
+  })
+  let dictionary = $state.raw<Map<string, string>>(new Map())
+  let loaded = $state(false)
+  let showInstallSheet = $state(false)
+
+  const now = new Date()
+  const today = now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })
+
+  onMount(async () => {
+    if (ed) {
+      share = await getShare(ed)
+      events = share ? await sharedEventsFor(ed) : []
+    } else {
+      const [own, hiddenIds, priorities, targets, status, names] = await Promise.all([
+        allEvents(),
+        loadHiddenIds(),
+        allPriorities(),
+        allTargets(),
+        allStatuses(),
+        allNames(),
+      ])
+      events = own
+      curation = { hiddenIds, priorities, targets, status, names }
+    }
+    loaded = true
+  })
+
+  // Apart from the above so that a slow answer here never holds up the record.
+  onMount(async () => {
+    if (!ed && (await shouldNudgeInstall())) showInstallSheet = true
+  })
+
+  $effect(() => {
+    void $dictionaryStatus.version
+    void $dictionaryStatus.enabled
+    void loadDictionaryIndex().then((d) => (dictionary = d))
+  })
+
+  const nameIndex = $derived(buildCodeNameIndex(events))
+  const tileOf = (key: string): Tile | null =>
+    measureTile(key, events, { hiddenIds: curation.hiddenIds, targets: curation.targets, nameIndex, dictionary })
+  const tilesOf = (keys: string[]) => keys.map(tileOf).filter((t) => t !== null)
+
+  const onRecord = $derived(measuresOnRecord(events, curation.hiddenIds))
+  const tiles = $derived(
+    ed
+      ? tilesOf(onRecord.slice(0, VITALS_SHOWN))
+      : tilesOf(watchedMeasures(events, curation.hiddenIds, curation.priorities)),
+  )
+  /** What could be watched, while nothing is. */
+  const suggestions = $derived(ed || tiles.length > 0 ? [] : tilesOf(onRecord.slice(0, VITALS_SHOWN)))
+
+  const summary = $derived(
+    buildSummary(events, {
+      now: now.getTime(),
+      hiddenIds: curation.hiddenIds,
+      dictionary,
+      status: curation.status,
+      names: curation.names,
+      priority: curation.priorities,
+    }),
+  )
+  const medCount = $derived(summary.medications.filter((r) => r.status === 'active').length)
+  const symptomCount = $derived(
+    withinWindow(
+      symptomEntries(events, { events: curation.hiddenIds, concepts: hiddenConceptsFrom(curation.priorities) }),
+      '14d',
+      now,
+    ).length,
+  )
+  const results = $derived(summary.recentResults.recent.slice(0, RESULTS_SHOWN))
+
+  /** The page a result's readings are on, or null for one that is in words. */
+  function resultHref(focusId: string): string | null {
+    const event = events.find((e) => e.event.id === focusId)?.event
+    const key = event && !ed ? measureKey(event) : null
+    return key ? measureHref(key) : null
+  }
+
+  const waiting = $derived(ed ? 0 : pendingDraftCount($pendingProposals))
+
+  async function accept(invite: PendingInvite): Promise<void> {
+    const own = (await get<'a' | 'b'>('prefs', 'hue')) ?? 'a'
+    await acceptInvite(invite, own === 'a' ? 'b' : 'a')
+  }
+
+  async function dismissInstall(): Promise<void> {
+    await dismissInstallNudge()
+    showInstallSheet = false
+  }
+
+  const START: { icon: IconName; title: string; sub: string; href: string; id: string }[] = [
+    { id: 'paper', icon: 'camera', title: 'Photograph a paper record', sub: 'A prescription, a lab report, a discharge summary', href: '#/log/paper' },
+    { id: 'import', icon: 'import', title: 'Import a hospital export', sub: 'C-CDA or FHIR files', href: '#/import' },
+  ]
+</script>
+
+{#snippet tileBody(t: Tile)}
+  <span class="name">{t.name}{#if t.flag}<span class="flag" data-testid="today-flag-{t.key}">{t.flag}</span>{/if}</span>
+  <span class="val">{t.value} <span class="unit">{t.unit}</span></span>
+  <span class="spark"><Sparkline lines={t.spark} bands={t.bands} /></span>
+  <span class="when">
+    {t.at ? ago(t.at) : 'No date in source'}{#if t.target}<br />Target {t.target}{/if}
+  </span>
+{/snippet}
+
+{#if ed && loaded && !share}
+  <h1>Not shared</h1>
+  <p class="muted" data-testid="person-not-shared">No longer shared with you.</p>
+  <button onclick={() => navigate('#/')} data-testid="person-back">Back to my record</button>
+{:else if loaded}
+  <div data-testid="today">
+    <h1 style:color={share ? `var(--person-${share.hue})` : undefined}>{share ? share.label || fingerprint(share.ownerEd) : 'Today'}</h1>
+    <p class="muted sub">{today}{share ? ' · Read-only' : ''}</p>
+    {#if share?.stale}
+      <p class="muted" data-testid="person-stale">No longer shared with you.</p>
+    {/if}
+
+    {#if !ed}
+      {#each $pendingInvites as invite (invite.mailboxId)}
+        <div class="invite" data-testid="home-invite-banner">
+          <p><strong>{invite.label || 'Someone'}</strong> shared their vault with you — accept?</p>
+          <p class="data muted" data-testid="home-invite-fingerprint">{fingerprint(invite.fromEd)}</p>
+          <div class="btns">
+            <button class="primary" onclick={() => accept(invite)} data-testid="home-invite-accept">Accept</button>
+            <button onclick={() => declineInvite(invite)} data-testid="home-invite-decline">Decline</button>
+          </div>
+        </div>
+      {/each}
+      {#if waiting > 0}
+        <button type="button" class="line" onclick={() => navigate('#/proposals')} data-testid="today-suggestions">
+          <Icon name="inbox" />
+          <span class="body">{waiting} {waiting === 1 ? 'suggestion' : 'suggestions'} waiting for you</span>
+          <Icon name="chev" />
+        </button>
+      {/if}
+    {/if}
+
+    {#if events.length === 0}
+      {#if ed}
+        <p class="muted" data-testid="today-empty">Nothing has arrived from this record yet.</p>
+      {:else}
+        <section data-testid="today-empty">
+          <h2>Start with one thing</h2>
+          <p class="muted">
+            Log a reading, a symptom or something you take. What you watch will show here.
+          </p>
+          <div class="btns">
+            <button class="primary" onclick={() => navigate('#/log/vitals')} data-testid="start-vitals">Log a reading</button>
+            <button onclick={() => navigate('#/log/symptom')}>Log a symptom</button>
+            <button onclick={() => navigate('#/medications')}>Add something I take</button>
+          </div>
+          {#each START as s (s.id)}
+            <button type="button" class="line" onclick={() => navigate(s.href)} data-testid="start-{s.id}">
+              <Icon name={s.icon} />
+              <span class="body">{s.title}<span class="muted small">{s.sub}</span></span>
+              <Icon name="chev" />
+            </button>
+          {/each}
+        </section>
+      {/if}
+    {:else}
+      {#if tiles.length > 0}
+        <section data-testid="today-watched">
+          <h2>{ed ? 'Latest readings' : 'Watched'}</h2>
+          <ul class="tiles">
+            {#each tiles as t (t.key)}
+              <li>
+                {#if ed}
+                  <div class="tile" data-testid="today-tile-{t.key}">{@render tileBody(t)}</div>
+                {:else}
+                  <button type="button" class="tile" class:out={t.flag} onclick={() => navigate(measureHref(t.key))} data-testid="today-tile-{t.key}">
+                    {@render tileBody(t)}
+                  </button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {:else if suggestions.length > 0}
+        <section data-testid="today-nothing-watched">
+          <h2>Watched</h2>
+          <p class="muted">Nothing yet. Open a measure and choose Watch to keep it here.</p>
+          <div class="btns">
+            {#each suggestions as t (t.key)}
+              <button type="button" onclick={() => navigate(measureHref(t.key))} data-testid="today-suggest-{t.key}">{t.name}</button>
+            {/each}
+          </div>
+        </section>
+      {/if}
+
+      <section class="counts" aria-label="Medications and symptoms">
+        <button type="button" onclick={() => navigate(ed ? `#/person/${ed}/summary` : '#/medications')} data-testid="today-meds">
+          <span class="num">{medCount}</span>
+          <!-- A share carries no record of what its owner stopped. -->
+          <span class="muted small">{ed ? (medCount === 1 ? 'medication on record' : 'medications on record') : 'taking now'}</span>
+        </button>
+        <button type="button" onclick={() => navigate(ed ? `#/person/${ed}/timeline` : '#/symptoms')} data-testid="today-symptoms">
+          <span class="num">{symptomCount}</span>
+          <span class="muted small">{symptomCount === 1 ? 'symptom' : 'symptoms'} in 14 days</span>
+        </button>
+      </section>
+
+      {#if results.length > 0}
+        <section data-testid="today-results">
+          <h2>Recent results</h2>
+          {#each results as r (r.key)}
+            {@const href = resultHref(r.focusId)}
+            <svelte:element
+              this={href ? 'button' : 'div'}
+              role={href ? 'button' : undefined}
+              type={href ? 'button' : undefined}
+              class="line"
+              onclick={href ? () => navigate(href) : undefined}
+            >
+              <span class="body">{r.label}{#if r.date}<span class="muted small">{ago(r.date)}</span>{/if}</span>
+              <span class="data">{r.detail}</span>
+            </svelte:element>
+          {/each}
+        </section>
+      {/if}
+    {/if}
+  </div>
+{/if}
+
+{#if showInstallSheet}
+  <InstallSheet onclose={dismissInstall} />
+{/if}
+
+<style>
+  h1 {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .sub {
+    margin: 0 0 var(--space-4);
+  }
+
+  h2 {
+    font-size: var(--text-lg);
+    margin: 0 0 var(--space-2);
+  }
+
+  section {
+    margin-top: var(--space-5);
+  }
+
+  .small {
+    font-size: var(--text-sm);
+  }
+
+  .btns {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .invite {
+    border: 1px solid var(--action);
+    border-radius: var(--radius-sm);
+    padding: var(--space-3);
+    margin-bottom: var(--space-4);
+  }
+
+  .line {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    width: 100%;
+    min-height: 52px;
+    padding: var(--space-2) 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: none;
+    color: var(--text);
+    text-align: left;
+  }
+
+  section .btns + .line {
+    margin-top: var(--space-5);
+  }
+
+  .body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-wrap: anywhere;
+  }
+
+  .tiles {
+    display: grid;
+    gap: var(--space-3);
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .tile {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-3);
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--text);
+    text-align: left;
+  }
+
+  button.tile:hover,
+  .counts button:hover {
+    border-color: var(--action);
+  }
+
+  .tile.out {
+    border-left: 4px solid var(--flare);
+    padding-left: calc(var(--space-4) - 3px);
+  }
+
+  .name {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .flag {
+    color: var(--flare-ink);
+    font-weight: 700;
+  }
+
+  .val {
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    line-height: 1.1;
+    overflow-wrap: anywhere;
+  }
+
+  .unit {
+    font-family: var(--font-body);
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+
+  .when {
+    grid-column: 1;
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+
+  .spark {
+    grid-row: 2 / 4;
+    grid-column: 2;
+    align-self: center;
+  }
+
+  .counts {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+  }
+
+  .counts button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    text-align: left;
+  }
+
+  .num {
+    font-family: var(--font-display);
+    font-size: var(--text-2xl);
+    line-height: 1.1;
+    color: var(--text);
+  }
+</style>

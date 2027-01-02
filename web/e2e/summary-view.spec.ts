@@ -366,13 +366,13 @@ test('summary: "All medications" leads to the medications page', async ({ page }
   await expect(page.getByTestId('medications-page')).toBeVisible()
 })
 
-test('home: the medications glance card opens the medications page', async ({ page }) => {
+test('today: the medications count opens the medications page', async ({ page }) => {
   await onboardViaUI(page)
   await seed(page)
   await page.reload()
   await unlock(page)
 
-  await page.getByTestId('glance-meds').click()
+  await page.getByTestId('today-meds').click()
   await expect(page).toHaveURL(/#\/medications$/)
   await expect(page.getByTestId('medications-page')).toBeVisible()
 })

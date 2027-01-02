@@ -100,8 +100,7 @@
         toastTimer = setTimeout(() => (toast = null), 2500)
       } else {
         // Linger long enough to read the checkmark and reach "Favorite this",
-        // then land on the timeline so the just-logged entry is right there
-        // (Home is a dashboard now, not the spine).
+        // then land on the timeline so the just-logged entry is right there.
         navTimer = setTimeout(() => navigate('#/timeline'), 900)
       }
     } catch (err) {

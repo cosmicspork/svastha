@@ -34,7 +34,7 @@ async function personEntriesVisible(page: Page, ownerEd: string, texts: string[]
       window.location.hash = '#/'
     })
     await page.evaluate((ed) => {
-      window.location.hash = `#/person/${ed}`
+      window.location.hash = `#/person/${ed}/timeline`
     }, ownerEd)
     for (const text of texts) {
       await expect(page.getByTestId('spine-entry').filter({ hasText: text })).toBeVisible({
@@ -116,7 +116,7 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
     window.location.hash = '#/'
   })
   await pageB.evaluate((ed) => {
-    window.location.hash = `#/person/${ed}`
+    window.location.hash = `#/person/${ed}/timeline`
   }, ownerEdA)
   await expect(pageB.getByTestId('person-stale')).toBeVisible({ timeout: 20_000 })
   await expect(pageB.getByTestId('spine-entry').filter({ hasText: '120/80' })).toBeVisible()
@@ -194,7 +194,7 @@ test('a vault that had a processing node opens, syncs, and can revoke its grant'
   await page.reload()
   await page.getByTestId('unlock-passphrase').fill(PASSPHRASE)
   await page.getByTestId('unlock-submit').click()
-  await expect(page.getByTestId('home-records')).toBeVisible()
+  await expect(page.getByTestId('today')).toBeVisible()
 
   // The real pull, over the real envelopes: both are tolerated, not dropped.
   await syncNowAndWait(page)
