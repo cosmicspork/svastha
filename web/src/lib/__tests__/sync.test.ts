@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { get as storeGet } from 'svelte/store'
 import { deleteDb, put, del, get as dbGet, getAll as dbGetAll } from '../db'
 import {
@@ -8,6 +8,7 @@ import {
   drain,
   pullAll,
   configure,
+  setOnCaughtUp,
   registerCodec,
   applySealedBlob,
   sealLocalBlob,
@@ -1408,5 +1409,37 @@ describe('an untrusted relay cannot wedge the walk', () => {
     expect(store.get('spin-19')).toBe('remote-spin-19')
     expect(storeGet(syncStatus).lastError).toContain('Part of the last sync did not work.')
     expect(warned()).toContain('bad envelope')
+  })
+})
+
+describe('telling the app a pull caught up', () => {
+  const caughtUp = vi.fn()
+  beforeEach(() => {
+    caughtUp.mockClear()
+    setOnCaughtUp(caughtUp)
+  })
+  afterEach(() => setOnCaughtUp(null))
+
+  it('does so after a whole pull, even when sharing fails or a blob does not open', async () => {
+    const relay = inMemoryBlobClient()
+    relay.blobs.set('doc-bad', new TextEncoder().encode('not json'))
+    configure(relay, passthroughSealKey())
+    vi.mocked(pullShared).mockRejectedValueOnce(new RelayError('listShared', 500))
+    await pullAll()
+    expect(caughtUp).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not when the relay could not be listed', async () => {
+    configure({ ...inMemoryBlobClient(), listBlobs: () => Promise.reject(new TypeError('offline')) }, passthroughSealKey())
+    await pullAll()
+    expect(caughtUp).not.toHaveBeenCalled()
+  })
+
+  it.each([new TypeError('offline'), new RelayError('getBlob', 503)])('does not when a blob could not be fetched: %s', async (err) => {
+    const relay = inMemoryBlobClient()
+    relay.blobs.set(`doc-${'a'.repeat(64)}`, new Uint8Array())
+    configure({ ...relay, getBlob: () => Promise.reject(err) }, passthroughSealKey())
+    await pullAll()
+    expect(caughtUp).not.toHaveBeenCalled()
   })
 })

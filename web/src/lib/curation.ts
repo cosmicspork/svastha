@@ -29,6 +29,7 @@ import { registerCodec, enqueue, drain, recordOwner, type Codec } from './sync'
 import { coCuration, OWN } from './co-entries'
 import { ownerCuration } from './shared'
 import { verify_curation, type WasmIdentity } from './svastha'
+import { CATEGORIES, type Category } from './category'
 
 /** One curation record body — the fields the author signs plus `author`. Mirrors
  * `core`'s `CurationRecord`; a stored/synced record additionally carries a
@@ -368,6 +369,25 @@ export function hiddenIdsFrom(records: CurationRecord[]): Set<string> {
 
 export async function loadHiddenIds(vault?: string): Promise<Set<string>> {
   return hiddenIdsFrom(await allCurationByPrefix('hide:', vault))
+}
+
+/** The owner's own name for one entry, keyed on its event like a tag or a hide.
+ * A concept's name (`name:`, below) is the other kind: that one follows the
+ * concept onto the summary and into doctor shares, and this one goes nowhere.
+ * Clearing it stores an empty text, since the sync model has no delete. */
+export async function setLabel(eventId: string, text: string, vault?: string): Promise<void> {
+  await setCuration(`label:${eventId}`, { text: text.trim() }, vault)
+}
+
+/** Event id to the owner's name for it. Blank or malformed records are no name. */
+export function labelMapFrom(records: CurationRecord[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const r of records) {
+    if (!r.key.startsWith('label:')) continue
+    const text = (r.value as { text?: unknown } | undefined)?.text
+    if (typeof text === 'string' && text.trim()) map.set(r.key.slice('label:'.length), text.trim())
+  }
+  return map
 }
 
 export async function noteOf(eventId: string, vault?: string): Promise<string> {
@@ -973,6 +993,77 @@ export async function setPersonLabel(ed: string, label: string): Promise<void> {
 export async function personLabel(ed: string): Promise<string> {
   const label = ((await getCuration(`person:${ed}`))?.value as { label?: unknown } | undefined)?.label
   return typeof label === 'string' ? label : ''
+}
+
+// --- live links ---
+
+// `live:` is a doctor link the owner's devices keep current (see liveShare.ts).
+// Its suffix is random and not the token: a record's blob id is a hash of its
+// key, and the relay knows the token.
+
+/** How far back a live link reaches; null is all dates. */
+export const LIVE_MONTHS = [3, 6, 12, null] as const
+export type LiveMonths = (typeof LIVE_MONTHS)[number]
+
+interface LiveLinkTerms {
+  /** Who it is for, in the owner's words. */
+  label: string
+  categories: Category[]
+  months: LiveMonths
+  /** Whether stopped medications are included. */
+  past_meds: boolean
+  created: string
+  /** When it ends even if it is never revoked. */
+  ends: string
+}
+
+export interface LiveLink extends LiveLinkTerms {
+  ended?: undefined
+  token: string
+  /** base64url of the 32 per-share key bytes. */
+  key: string
+  /** The origin of the relay that holds it. */
+  relay: string
+}
+
+export interface EndedLiveLink extends LiveLinkTerms {
+  ended: 'revoked' | 'expired'
+}
+
+const isInstant = (v: unknown): v is string =>
+  typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) && !Number.isNaN(Date.parse(v))
+
+/**
+ * Shape-check on read. All or nothing, like a reminder: a scope missing a part
+ * could be read as a wider one. An unknown sibling field is ignored, and so is a
+ * token or key on a link that has ended. `undefined` also for the empty object,
+ * which is how one cleared from the list is stored.
+ */
+export function normalizeLiveLink(value: unknown): LiveLink | EndedLiveLink | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { token, key, relay, label, categories, months, past_meds, created, ends, ended } = value as Record<string, unknown>
+  if (typeof label !== 'string' || typeof past_meds !== 'boolean') return undefined
+  if (!Array.isArray(categories) || categories.length === 0) return undefined
+  if (!categories.every((c) => CATEGORIES.includes(c))) return undefined
+  if (!LIVE_MONTHS.includes(months as LiveMonths)) return undefined
+  if (!isInstant(created) || !isInstant(ends)) return undefined
+  const terms: LiveLinkTerms = { label, categories, months: months as LiveMonths, past_meds, created, ends }
+  if (ended === 'revoked' || ended === 'expired') return { ...terms, ended }
+  if (ended !== undefined) return undefined
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{26}$/.test(token)) return undefined
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(key)) return undefined
+  if (typeof relay !== 'string' || !/^https?:\/\/\S+$/.test(relay)) return undefined
+  return { ...terms, token, key, relay }
+}
+
+/** Id -> live link; cleared and malformed ones are dropped. */
+export async function allLiveLinks(): Promise<Map<string, LiveLink | EndedLiveLink>> {
+  const map = new Map<string, LiveLink | EndedLiveLink>()
+  for (const r of await allCurationByPrefix('live:')) {
+    const link = normalizeLiveLink(r.value)
+    if (link) map.set(r.key.slice('live:'.length), link)
+  }
+  return map
 }
 
 // --- favorites migration ---

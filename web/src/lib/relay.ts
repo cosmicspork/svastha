@@ -51,6 +51,15 @@ export interface RelayShareInfo {
   expires_at: number
 }
 
+/** Additive behavior the relay at `baseUrl` says it has (see `spec/README.md`'s
+ * `/v0/info`); none for one that predates the field. */
+export async function relayFeatures(baseUrl: string): Promise<string[]> {
+  const res = await fetch(`${baseUrl}/v0/info`)
+  if (!res.ok) throw new RelayError('relayFeatures', res.status)
+  const { features } = (await res.json()) as { features?: unknown }
+  return Array.isArray(features) ? features : []
+}
+
 /**
  * Version-negotiate with a relay before trusting it with anything: fetch its
  * unauthenticated `/v0/info` and compare `contract_version`. Throws a
@@ -94,6 +103,10 @@ export class RelayClient {
     private readonly baseUrl: string,
     private readonly identity: WasmIdentity,
   ) {}
+
+  get origin(): string {
+    return normalizeRelayUrl(this.baseUrl)
+  }
 
   /** Store (or replace) a blob under `id` for this identity. */
   async putBlob(id: string, blob: Uint8Array): Promise<void> {
@@ -312,6 +325,20 @@ export class RelayClient {
       'svastha-share-expires': String(expiresAt),
     })
     if (!res.ok) throw new RelayError(`putShare ${token}`, res.status)
+  }
+
+  /** Whether this relay refuses an upload to a share that has ended. One that
+   * does not would let a device that missed a revocation undo it. */
+  async endsForGood(): Promise<boolean> {
+    return (await relayFeatures(this.baseUrl)).includes('share-final')
+  }
+
+  /** The sealed bundle `token` serves now, or `null` once it serves none. */
+  async fetchShare(token: string): Promise<Uint8Array | null> {
+    const res = await fetch(`${this.baseUrl}/v0/share/${token}`)
+    if (res.status === 404 || res.status === 410) return null
+    if (!res.ok) throw new RelayError(`fetchShare ${token}`, res.status)
+    return new Uint8Array(await res.arrayBuffer())
   }
 
   /** Revoke a share; resolves to whether one existed for this owner. A `404`

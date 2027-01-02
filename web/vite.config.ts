@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { defineConfig, searchForWorkspaceRoot } from 'vite'
+import { defineConfig, searchForWorkspaceRoot, type Plugin } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import { VitePWA } from 'vite-plugin-pwa'
 import { UI_DIR, uiAlias } from './ui-alias.ts'
@@ -17,6 +17,21 @@ const NATIVE_SHELL = !!process.env.TAURI_ENV_PLATFORM
 // A phone running `tauri android|ios dev` loads the dev server over the LAN,
 // so Vite has to listen on the address the CLI hands it.
 const TAURI_DEV_HOST = process.env.TAURI_DEV_HOST
+
+// onnxruntime-web points at its own wasm with `new URL(…, import.meta.url)`, so
+// the build would emit a second 15 MB copy that nothing loads: the worker hands
+// the runtime the verified bytes from public/meaning/ (lib/meaning.ts). Fails the
+// build if the runtime stops being written that way.
+const dropRuntimeCopy = (): Plugin => ({
+  name: 'svastha-drop-runtime-copy',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.includes('ort.wasm.bundle.min.mjs')) return
+    const without = code.replaceAll(/new URL\("ort-wasm-simd-threaded\.wasm",\s*import\.meta\.url\)/g, 'new URL("about:blank")')
+    if (without === code) this.error('onnxruntime-web no longer names its wasm the way this expects.')
+    return { code: without, map: null }
+  },
+})
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -39,6 +54,7 @@ export default defineConfig({
       ? { host: TAURI_DEV_HOST, strictPort: true, hmr: { protocol: 'ws', host: TAURI_DEV_HOST, port: 1421 } }
       : {}),
   },
+  worker: { format: 'es', plugins: () => [dropRuntimeCopy()] },
   plugins: [
     svelte(),
     VitePWA({
@@ -73,7 +89,8 @@ export default defineConfig({
         // `ocr/` is ~10 MiB of recognizer wasm and language data that only
         // someone who switches on on-device reading ever needs; precaching it
         // would put that on every install, phones included.
-        globIgnores: ['**/dict/**', '**/ocr/**', '**/changelog.json'],
+        // `meaning/` is the same for search by meaning, at ~36 MiB.
+        globIgnores: ['**/dict/**', '**/ocr/**', '**/meaning/**', '**/changelog.json'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
       },
       manifest: {

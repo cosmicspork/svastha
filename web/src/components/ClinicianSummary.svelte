@@ -55,6 +55,7 @@
     allergy: providedAllergy,
     priority: providedPriority,
     targets: providedTargets,
+    medicationsFirst = false,
     heading,
     timelineHref,
   }: {
@@ -76,6 +77,9 @@
     /** The verified `target:` overlay a doctor-share bundle carried, in
      * read-only mode: the owner's own targets, beside the readings they cover. */
     targets?: Map<string, Target>
+    /** Medications before allergies: a live doctor link, whose reader comes
+     * back to follow numbers and doses. */
+    medicationsFirst?: boolean
     /** When set, the summary owns its page title and renders it inline with the
      * Print action (the own Summary page). Left unset where the host already
      * has an h1 (the shared-person screen), so the Print action sits alone. */
@@ -387,6 +391,8 @@
       {/if}
     </div>
 
+    {#if medicationsFirst}{@render medications()}{/if}
+    {#snippet allergiesAndProblems()}
     <!-- Allergies lead: they are the one section a clinician must not miss,
          and "None recorded" is itself the answer they came for. -->
     <div class="split-group">
@@ -469,7 +475,8 @@
         )}
       {/if}
     </div>
-
+    {/snippet}
+    {#snippet medications()}
     <div class="split-group">
       <SummarySection
         title="Medications"
@@ -556,6 +563,9 @@
         </button>
       {/if}
     </div>
+    {/snippet}
+    {@render allergiesAndProblems()}
+    {#if !medicationsFirst}{@render medications()}{/if}
 
     <!-- Windowed sections: the last year leads, everything older sits behind a
          toggle. Nothing is dropped — an older row is one tap away, and the

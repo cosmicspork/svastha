@@ -35,6 +35,7 @@
     "@tauri-apps/api": "2.12.5",
     "fflate": "^0.8.3",
     "jsqr": "^1.4.0",
+    "onnxruntime-web": "1.31.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "6.2.108",
     "tesseract.js": "^7.0.0",

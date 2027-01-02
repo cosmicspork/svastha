@@ -22,6 +22,7 @@ import {
   regimenMapFrom,
   regimenChanged,
   hiddenIdsFrom,
+  labelMapFrom,
   loadHiddenIds,
   normalizePriority,
   priorityMapFrom,
@@ -658,6 +659,25 @@ describe('curationCodec with a regimen: key', () => {
     const tampered = signed({ key: KEY, value: { dose: '999 mg' }, updated_at: 500 })
     await curationCodec.remoteApply(blobId, new TextEncoder().encode(JSON.stringify(tampered)))
     expect(await getCuration(KEY)).toBeUndefined()
+  })
+})
+
+describe('labelMapFrom', () => {
+  const rec = (key: string, value: unknown): CurationRecord => ({ key, value, updated_at: 1000, author: AUTHOR_A })
+
+  it('reads the owner names, and only from label: records', () => {
+    const map = labelMapFrom([rec('label:evt-1', { text: ' Sugar ' }), rec('name:evt-2', { display: 'x' })])
+    expect([...map]).toEqual([['evt-1', 'Sugar']])
+  })
+
+  it.each([
+    ['a cleared name', { text: '' }],
+    ['blanks', { text: '  ' }],
+    ['a non-string', { text: 7 }],
+    ['another shape', { display: 'x' }],
+    ['null', null],
+  ])('treats %s as no name', (_what, value) => {
+    expect(labelMapFrom([rec('label:evt-1', value)]).size).toBe(0)
   })
 })
 

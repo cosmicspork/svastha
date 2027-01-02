@@ -61,6 +61,9 @@ export interface OpenedBundle {
   droppedCuration: number
   /** The owner's names for people who logged entries here. */
   people: Record<string, string>
+  /** Set when the owner's devices keep this bundle current; `createdAt` is then
+   * when it was last updated. */
+  live?: { ends: string }
 }
 
 /** Each maps to one specific, honest error state in the UI. `expired` and
@@ -166,6 +169,7 @@ export function validateBundle(json: string): {
   documents: Record<string, { name: string; bytes: string }>
   curation: SignedCurationRecord[]
   people: Record<string, string>
+  live?: { ends: string }
 } | null {
   let parsed: unknown
   try {
@@ -234,7 +238,11 @@ export function validateBundle(json: string): {
     Object.entries(b.people && typeof b.people === 'object' ? b.people : {}).filter(([, v]) => typeof v === 'string'),
   ) as Record<string, string>
 
-  return { createdAt: b.created_at, signerHex, events: b.events as StoredEvent[], attachments, documents, curation, people }
+  // A value of the wrong shape reads as a snapshot, which promises less.
+  const ends = (b.live as { ends?: unknown } | null | undefined)?.ends
+  const live = typeof ends === 'string' && !Number.isNaN(Date.parse(ends)) ? { ends } : undefined
+
+  return { ...(live && { live }), createdAt: b.created_at, signerHex, events: b.events as StoredEvent[], attachments, documents, curation, people }
 }
 
 /**
@@ -338,6 +346,7 @@ export function openBundlePlaintext(plaintext: Uint8Array): OpenedBundle | null 
     curation: curation.records,
     droppedCuration: curation.dropped,
     people: validated.people,
+    live: validated.live,
   }
 }
 
