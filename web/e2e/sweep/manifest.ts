@@ -250,6 +250,22 @@ async function storeGlucose(page: Page, count: number, fasting = false): Promise
     }, ids)
 }
 
+/** The RxNorm half of the offline dictionary, downloaded as Settings does it. */
+async function downloadMedicationNames(page: Page): Promise<Cleanup> {
+  await page.evaluate(async () => {
+    const from = (path: string) => import(path)
+    const { downloadDictionary, fetchManifest } = await from('/src/lib/dictionary.ts')
+    const manifest = await fetchManifest()
+    await downloadDictionary({ ...manifest, files: manifest.files.filter((f: { label: string }) => f.label === 'RxNorm') })
+  })
+  return () =>
+    page.evaluate(async () => {
+      const from = (path: string) => import(path)
+      const { removeDictionary } = await from('/src/lib/dictionary.ts')
+      await removeDictionary()
+    })
+}
+
 /** Targets by key, written straight to the store. */
 async function storeTargets(page: Page, targets: Record<string, object>): Promise<Cleanup> {
   const keys = await page.evaluate(async (targets) => {
@@ -728,6 +744,18 @@ export const STATES: SweepState[] = [
   // --- the record ---
   { id: 'timeline', area: 'record', route: '/timeline', title: 'Timeline' },
   {
+    id: 'timeline-items',
+    area: 'record',
+    route: '/timeline',
+    title: 'Timeline, changing one item of a meal',
+    act: async (page) => {
+      await page.getByTestId('spine-entry').filter({ hasText: 'coffee, oatmeal' }).getByTestId('spine-entry-menu').click()
+      await page.getByRole('menuitem', { name: 'Change one item' }).click()
+      await byId(page, 'entry-item-rename').first().click()
+      await shown(page, 'entry-item-name')
+    },
+  },
+  {
     id: 'timeline-empty',
     area: 'record',
     route: '/timeline',
@@ -802,6 +830,31 @@ export const STATES: SweepState[] = [
     act: async (page) => {
       await byId(page, 'medications-filter').fill('amox')
       await shown(page, 'summary-section-stopped')
+    },
+  },
+  {
+    id: 'medications-add',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, adding one with no dictionary',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'medications-add').click()
+      await byId(page, 'add-med-name').fill('Vitamin B12')
+      await shown(page, 'add-med-no-dictionary')
+    },
+  },
+  {
+    id: 'medications-add-search',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, adding one by searching the dictionary',
+    full: false,
+    arrange: downloadMedicationNames,
+    act: async (page) => {
+      await byId(page, 'medications-add').click()
+      await byId(page, 'add-med-name').fill('paracetamol 500')
+      await shown(page, 'add-med-matches')
     },
   },
   {

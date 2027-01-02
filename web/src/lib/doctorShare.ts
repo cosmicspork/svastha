@@ -241,7 +241,7 @@ export function referencedDocumentShas(events: StoredEvent[]): string[] {
  * meaningful: the suffix after the prefix is a concept key (for `target:`, one
  * of a measure's target keys) that either folds out of an event in this bundle
  * or does not exist here at all. Event-keyed and
- * device-local namespaces (`tag:`, `hide:`, `note:`, `fav:`) are deliberately
+ * device-local namespaces (`tag:`, `hide:`, `label:`, `note:`, `fav:`) are deliberately
  * absent — they are the owner's private working state, not clinical content.
  *
  * The caller must actually *load* records for each of these (see

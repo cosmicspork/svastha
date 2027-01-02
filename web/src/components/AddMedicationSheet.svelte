@@ -2,8 +2,10 @@
   import { logEvent } from '../lib/events'
   import { setRegimen, setStatus, REGIMEN_ROUTES, REGIMEN_ROUTE_LABELS } from '../lib/curation'
   import { planAddMedication, type AddMedicationFields, type TakenMedication } from '../lib/addMedication'
+  import { medicationNames, searchMedications, type MedicationMatch } from '../lib/medicationSearch'
   import { toLocalIso } from '../lib/time'
   import type { SummaryRow } from '../lib/summary'
+  import { tick } from 'svelte'
   import Sheet from './Sheet.svelte'
 
   // "Add something I take" — a standing medication the owner is on (a
@@ -12,6 +14,7 @@
   // everything that may change later.
   let {
     medications,
+    dictionary,
     taken = null,
     onclose,
     onsaved,
@@ -19,6 +22,9 @@
   }: {
     /** The owner's folded medications, for the duplicate check. */
     medications: SummaryRow[]
+    /** The offline code dictionary (dictionary.ts), empty when it is not
+     * downloaded: the name is then saved as typed. */
+    dictionary: Map<string, string>
     /** Adding from "Taken recently": the name is the logged doses' own, so it is
      * shown and not typed. */
     taken?: TakenMedication | null
@@ -34,6 +40,7 @@
   // svelte-ignore state_referenced_locally
   let fields = $state<AddMedicationFields>({
     name: '',
+    code: null,
     // The last amount logged is the likeliest dose, and it is there to change.
     dose: saved?.dose ?? taken?.row.detail ?? '',
     schedule: saved?.schedule ?? '',
@@ -46,6 +53,38 @@
 
   const today = toLocalIso(new Date()).slice(0, 10)
   const plan = $derived(planAddMedication(fields, medications, new Date(), taken))
+
+  const names = $derived(taken ? [] : medicationNames(dictionary))
+  /** The name the owner settled on as typed, so the matches stay out of the way
+   * until it is edited. */
+  let asTyped = $state('')
+  const typedName = $derived(fields.name.trim())
+  const choosing = $derived(!fields.code && names.length > 0 && typedName.length > 1 && asTyped !== typedName)
+  const matches = $derived(choosing ? searchMedications(names, typedName) : [])
+
+  let nameInput = $state<HTMLInputElement | null>(null)
+  let doseInput = $state<HTMLInputElement | null>(null)
+
+  function pick(match: MedicationMatch): void {
+    query = fields.name
+    fields.name = match.display
+    fields.code = { system: match.system, code: match.code, display: match.display }
+    doseInput?.focus()
+  }
+
+  function keepTyped(): void {
+    asTyped = typedName
+    doseInput?.focus()
+  }
+
+  /** What was typed before a pick, to go back to. */
+  let query = ''
+  async function changeName(): Promise<void> {
+    fields.code = null
+    fields.name = query
+    await tick()
+    nameInput?.focus()
+  }
 
   async function save() {
     if (plan.kind !== 'add') return
@@ -83,16 +122,52 @@
         A medication or supplement you're on. To note a single dose you took, use the Meds log instead.
       </p>
 
-      <label class="add-field">
-        <span class="add-label">Name</span>
-        <input
-          type="text"
-          bind:value={fields.name}
-          placeholder="Magnesium glycinate"
-          autocomplete="off"
-          data-testid="add-med-name"
-        />
-      </label>
+      {#if fields.code}
+        <div class="chosen">
+          <strong data-testid="add-med-chosen">{fields.name}</strong>
+          <button type="button" onclick={changeName} data-testid="add-med-change">Change</button>
+        </div>
+      {:else}
+        <label class="add-field">
+          <span class="add-label">Name</span>
+          <input
+            type="text"
+            bind:this={nameInput}
+            bind:value={fields.name}
+            placeholder="Magnesium glycinate"
+            autocomplete="off"
+            data-testid="add-med-name"
+          />
+        </label>
+        {#if names.length === 0}
+          <p class="add-hint muted" data-testid="add-med-no-dictionary">
+            The medication dictionary is not on this device, so this is saved as you typed it. To pick coded names,
+            download it in <a href="#/settings/data">Settings, Data</a>.
+          </p>
+        {/if}
+        <p class="visually-hidden" role="status">
+          {choosing ? `${matches.length} ${matches.length === 1 ? 'name matches' : 'names match'}` : ''}
+        </p>
+        {#if choosing}
+          <ul class="choices" aria-label="Matching names" data-testid="add-med-matches">
+            {#each matches as match (match.code)}
+              <li>
+                <button type="button" onclick={() => pick(match)} data-testid="add-med-match">
+                  <span class="match-name">{match.display}</span>
+                  {#if match.also}<span class="muted small">Another name for {match.also}</span>{/if}
+                </button>
+              </li>
+            {/each}
+            <li>
+              <button type="button" onclick={keepTyped} data-testid="add-med-as-typed">
+                <span>Use “{typedName}” as typed</span>
+                <span class="muted small">A dose you log later will not offer an amount.</span>
+              </button>
+            </li>
+          </ul>
+          <p class="add-hint muted">Names come from the dictionary on this device. Nothing is looked up online.</p>
+        {/if}
+      {/if}
     {/if}
 
     {#if plan.kind === 'existing'}
@@ -106,7 +181,7 @@
 
     <label class="add-field">
       <span class="add-label">Dose (optional)</span>
-      <input type="text" bind:value={fields.dose} placeholder="400 mg" data-testid="add-med-dose" />
+      <input type="text" bind:this={doseInput} bind:value={fields.dose} placeholder="400 mg" data-testid="add-med-dose" />
     </label>
 
     <label class="add-field">
@@ -173,6 +248,75 @@
 
   .add-label {
     font-size: var(--text-sm);
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .small {
+    font-size: var(--text-sm);
+  }
+
+  .choices {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .choices li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .choices button {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    width: 100%;
+    min-height: 48px;
+    padding: var(--space-2) 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  /* A multivitamin's name lists everything in it, for a page or more. */
+  .match-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+
+  .chosen {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow-wrap: anywhere;
+  }
+
+  .chosen strong {
+    min-width: 0;
+    max-height: 30vh;
+    overflow-y: auto;
+  }
+
+  .chosen button {
+    flex: none;
   }
 
   .check-field {
