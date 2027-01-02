@@ -5,8 +5,8 @@
 //
 // Unlike buildTimeline, this INCLUDES undated events: import frequently omits
 // onset/medication dates, and a clinician summary that silently dropped those
-// facts would be actively misleading. Undated rows sort last and render "date
-// unknown".
+// facts would be actively misleading. Undated rows sort last and show no
+// date.
 //
 // Immunizations, vitals, and results are split around a recency window (see
 // RECENT_WINDOW_MONTHS) rather than filtered by it — same reason: the older
@@ -1069,4 +1069,17 @@ export function buildSummary(
     windowMonths,
     cycle,
   }
+}
+
+/** Whether a row survives a find-in-page filter: its name, the value beside it
+ * (a dose, a result) or its sub-line contains `needle`. An empty needle keeps
+ * everything. */
+export function rowMatches(row: SummaryRow, needle: string): boolean {
+  const q = needle.trim().toLowerCase()
+  return (
+    q === '' ||
+    row.label.toLowerCase().includes(q) ||
+    row.detail.toLowerCase().includes(q) ||
+    (row.subline ?? '').toLowerCase().includes(q)
+  )
 }

@@ -119,13 +119,13 @@ describe('layoutPharmacyPdf', () => {
     expect(numbered).toEqual(['1. Metformin', '2. Lisinopril', '3. Amoxicillin'])
   })
 
-  it('puts the Past group after every route group', () => {
+  it('puts the Stopped group after every route group', () => {
     const regimen = new Map<string, Regimen>([[key(LISI), { route: 'mouth' }]])
     const status = new Map<string, ConceptStatus>([[key(AMOX), 'inactive']])
     const lines = textOf(
       layoutPharmacyPdf(groupsFor([LISI, AMOX], { regimen, status }), [], CREATED, measure),
     )
-    expect(lines.indexOf('Past')).toBeGreaterThan(lines.indexOf('By mouth'))
+    expect(lines.indexOf('Stopped')).toBeGreaterThan(lines.indexOf('By mouth'))
   })
 
   it('never splits one medication across a page break', () => {

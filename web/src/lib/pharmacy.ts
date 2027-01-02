@@ -118,7 +118,7 @@ export function buildPharmacyGroups(rows: SummaryRow[]): PharmacyGroup[] {
   for (const shelf of shelved.shelves) {
     add(shelf.route, REGIMEN_ROUTE_LABELS[shelf.route], shelf.rows)
   }
-  add('past', 'Past', shelved.past)
+  add('past', 'Stopped', shelved.past)
   return groups
 }
 

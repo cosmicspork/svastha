@@ -16,7 +16,14 @@
     type AllergyDetails,
     type Target,
   } from '../lib/curation'
-  import { buildSummary, splitProblems, allergyGroups, type SummaryRow, type WindowedSection } from '../lib/summary'
+  import {
+    buildSummary,
+    rowMatches,
+    splitProblems,
+    allergyGroups,
+    type SummaryRow,
+    type WindowedSection,
+  } from '../lib/summary'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { shortenSystem } from '../lib/codes'
   import { focusedEventId } from '../lib/spine-focus'
@@ -33,7 +40,7 @@
   // docs/ARCHITECTURE.md, "Curation overlay"), but a doctor-share recipient MAY
   // be handed the owner's `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:`
   // overlay for the shared concepts, already verified, via `status`/`names`/
-  // `regimen`/`priority`/`targets` — so it renders the same Current/Past and Active/Resolved
+  // `regimen`/`priority`/`targets` — so it renders the same Current/Stopped and Active/Resolved
   // grouping, name overrides, regimen detail, and pinned order the owner sees,
   // just inert (no action sheet, no hidden-concept list). Person-view
   // (no maps) shows a single current/active group, as before. A grant-based
@@ -135,27 +142,19 @@
   // shown next to it (a dose, a result), so "10 mg" and "penicillin" both work.
   let filter = $state('')
   const needle = $derived(filter.trim().toLowerCase())
-  function matches(row: SummaryRow): boolean {
-    if (needle === '') return true
-    return (
-      row.label.toLowerCase().includes(needle) ||
-      row.detail.toLowerCase().includes(needle) ||
-      (row.subline ?? '').toLowerCase().includes(needle)
-    )
-  }
-  const keep = (rows: SummaryRow[]): SummaryRow[] => (needle === '' ? rows : rows.filter(matches))
+  const keep = (rows: SummaryRow[]): SummaryRow[] => rows.filter((row) => rowMatches(row, needle))
   const keepWindowed = (s: WindowedSection): WindowedSection => ({
     recent: keep(s.recent),
     older: keep(s.older),
   })
 
-  // Meds split into current / past; problems into active / resolved. Same
+  // Meds split into current / stopped; problems into active / resolved. Same
   // underlying `status` ('active' | 'inactive'), different clinician wording.
   // Without a status overlay (Person view, or a share that carried none) every
-  // row is 'active', so "past"/"resolved" stay empty and their groups don't
+  // row is 'active', so "stopped"/"resolved" stay empty and their groups don't
   // render.
   const currentMeds = $derived(keep(summary.medications.filter((r) => r.status === 'active')))
-  const pastMeds = $derived(keep(summary.medications.filter((r) => r.status === 'inactive')))
+  const stoppedMeds = $derived(keep(summary.medications.filter((r) => r.status === 'inactive')))
   // "As needed" is a sub-group of *current*, not a third status: a PRN med is
   // one you are still on. Splitting it out keeps the scheduled list — the one a
   // clinician reads as "what they take every day" — from being padded by meds
@@ -194,7 +193,7 @@
 
   const matchCount = $derived(
     currentMeds.length +
-      pastMeds.length +
+      stoppedMeds.length +
       takenRecently.length +
       activeProblems.length +
       resolvedProblems.length +
@@ -210,7 +209,7 @@
 
   let hiddenProblemsOpen = $state(false)
   let hiddenAllergiesOpen = $state(false)
-  let pastMedsOpen = $state(false)
+  let stoppedMedsOpen = $state(false)
   let resolvedOpen = $state(false)
   let olderImmunizationsOpen = $state(false)
   let olderVitalsOpen = $state(false)
@@ -220,7 +219,7 @@
   // otherwise the one row you typed three letters to find sits behind a toggle
   // labelled "Show 14 older" and reads as "not here".
   const searching = $derived(needle !== '')
-  const showPastMeds = $derived(pastMedsOpen || searching)
+  const showStoppedMeds = $derived(stoppedMedsOpen || searching)
   const showResolved = $derived(resolvedOpen || searching)
   const showOlderImmunizations = $derived(olderImmunizationsOpen || searching)
   const showOlderVitals = $derived(olderVitalsOpen || searching)
@@ -480,7 +479,7 @@
         emptyText="None recorded"
         dictionaryEnabled={$dictionaryStatus.enabled}
           {coveredSystems}
-        curateLabel="Mark past or rename"
+        curateLabel="Mark stopped or rename"
         detailLabel="Dose"
           frequency
         {readonly}
@@ -495,7 +494,7 @@
           heading="h3"
           dictionaryEnabled={$dictionaryStatus.enabled}
           {coveredSystems}
-          curateLabel="Mark past or rename"
+          curateLabel="Mark stopped or rename"
           detailLabel="Dose"
           frequency
           {readonly}
@@ -516,21 +515,21 @@
           {onviewtimeline}
         />
       {/if}
-      {#if pastMeds.length > 0}
+      {#if stoppedMeds.length > 0}
         <button
           type="button"
           class="ghost collapse-toggle"
-          aria-expanded={showPastMeds}
-          onclick={() => (pastMedsOpen = !pastMedsOpen)}
-          data-testid="meds-past-toggle"
+          aria-expanded={showStoppedMeds}
+          onclick={() => (stoppedMedsOpen = !stoppedMedsOpen)}
+          data-testid="meds-stopped-toggle"
         >
-          {showPastMeds ? 'Hide' : 'Show'}
-          {pastMeds.length} past
+          {showStoppedMeds ? 'Hide' : 'Show'}
+          {stoppedMeds.length} stopped
         </button>
-        {#if showPastMeds}
+        {#if showStoppedMeds}
           <SummarySection
-            title="Past"
-            rows={pastMeds}
+            title="Stopped"
+            rows={stoppedMeds}
             hueClass="cat-med"
             heading="h3"
             dictionaryEnabled={$dictionaryStatus.enabled}
@@ -834,7 +833,7 @@
     font-size: var(--text-sm);
   }
 
-  /* The Current+Past / Active+Resolved pairing: the inner SummarySection
+  /* The Current+Stopped / Active+Resolved pairing: the inner SummarySection
      already carries the section's bottom margin, so the group is a bare wrapper
      that keeps the collapsed group's toggle and rows tucked under their parent. */
   .split-group {

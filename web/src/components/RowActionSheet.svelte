@@ -42,7 +42,7 @@
   }: {
     row: SummaryRow
     /** Which controls the sheet offers: meds, problems and jobs carry a status
-     * (problems resolve; meds and jobs become past), problems and allergies a
+     * (problems resolve; meds stop, jobs become past), problems and allergies a
      * priority, meds a regimen. */
     section: 'med' | 'problem' | 'allergy' | 'work'
     /** The concept's current name override, `''` when there is none. */
@@ -146,7 +146,7 @@
     {#if hasStatus}
       <button type="button" class="tonal action" onclick={toggleStatus} data-testid="action-toggle-status">
         {#if row.status === 'active'}
-          {isProblem ? 'Mark as resolved' : 'Mark as past'}
+          {isProblem ? 'Mark as resolved' : section === 'med' ? 'Mark as stopped' : 'Mark as past'}
         {:else}
           {isProblem ? 'Mark as active' : 'Mark as current'}
         {/if}

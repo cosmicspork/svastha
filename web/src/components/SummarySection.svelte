@@ -52,7 +52,7 @@
     /** True for a recipient's read-only render (doctor-share preview / Person
      * view), which has no Settings screen to point the "download it" hint at. */
     readonly?: boolean
-    /** The section heading level. A sub-group (Current/Past, Active/Resolved)
+    /** The section heading level. A sub-group (Current/Stopped, Active/Resolved)
      * renders `h3` under the parent's `h2`; standalone sections keep `h2`. */
     heading?: 'h2' | 'h3'
     /** Medication rows only: show how often it is taken on its own line under
@@ -166,8 +166,7 @@
 
   /** date-part only, parsed as local midnight to avoid a timezone shift on a
    * date-only clinical fact; year included because onset/result years matter. */
-  function fmtDate(iso: string | null): string {
-    if (!iso) return 'date unknown'
+  function fmtDate(iso: string): string {
     const d = new Date(`${iso.slice(0, 10)}T00:00:00`)
     return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
   }
@@ -365,7 +364,7 @@
                   {/if}
                 </span>
                 <span class="trail">
-                  {#if !row.hideDate}
+                  {#if row.date && !row.hideDate}
                     <span class="date data muted">{fmtDate(row.date)}</span>
                   {/if}
                   <span class="chevron" class:open aria-hidden="true">›</span>
@@ -473,10 +472,12 @@
                       </div>
                     {/if}
                   {/if}
-                  <div class="prow">
-                    <dt>Recorded</dt>
-                    <dd>{fmtDate(row.date)}</dd>
-                  </div>
+                  {#if row.date}
+                    <div class="prow">
+                      <dt>Recorded</dt>
+                      <dd>{fmtDate(row.date)}</dd>
+                    </div>
+                  {/if}
                   <div class="prow">
                     <dt>Records</dt>
                     <dd>{row.count} {row.count === 1 ? 'entry' : 'entries'}</dd>
@@ -537,7 +538,7 @@
     margin-bottom: var(--space-2);
   }
 
-  /* A Current/Past or Active/Resolved sub-group heading: smaller and quieter
+  /* A Current/Stopped or Active/Resolved sub-group heading: smaller and quieter
      than the parent section's h2, and no leading dot (the parent carries it). */
   .section-head.sub {
     font-size: var(--text-md);
@@ -731,7 +732,7 @@
   }
 
   /* An allergy group's sub-heading: quieter than the section's, like the
-     Current/Past sub-groups. */
+     Current/Stopped sub-groups. */
   .group-head {
     font-family: var(--font-display);
     font-size: var(--text-md);

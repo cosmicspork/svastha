@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildSummary, allergyBand, allergyGroups, allergyChipText, allergySubline, byAllergyPriority, medicationFrequency, shelveMedications, splitProblems, conceptKey, conceptKeysForEvents } from '../summary'
+import { buildSummary, allergyBand, allergyGroups, allergyChipText, allergySubline, byAllergyPriority, medicationFrequency, rowMatches, shelveMedications, splitProblems, conceptKey, conceptKeysForEvents } from '../summary'
 import type { StoredEvent } from '../events'
 import type { EventKind, EventValue } from '../drafts'
 import { lwwMerge, priorityMapFrom, type ConceptPriority, type ConceptStatus, type CurationRecord, type Regimen, type AllergyDetails } from '../curation'
@@ -1312,5 +1312,24 @@ describe('buildSummary: allergy details', () => {
     const rows = buildSummary(events(), { allergy: carried }).allergies
     expect(rows[0]).toMatchObject({ label: 'Penicillin', allergy: { category: 'medication', reaction: 'hives', severity: 'severe' } })
     expect(rows.find((r) => r.label === 'Latex')!.allergy).toBeUndefined()
+  })
+})
+
+describe('rowMatches', () => {
+  const AMOX: Code = { system: RXNORM, code: '723', display: 'Amoxicillin' }
+  const [row] = buildSummary([ev({ kind: 'medication_statement', code: AMOX })], { now: NOW }).medications
+
+  it('matches part of a name in any case, ignoring outer spaces', () => {
+    expect(rowMatches(row, ' AMOX ')).toBe(true)
+    expect(rowMatches(row, 'zolp')).toBe(false)
+  })
+
+  it('matches the value and the sub-line beside the name', () => {
+    expect(rowMatches({ ...row, detail: '10 mg' }, '10 mg')).toBe(true)
+    expect(rowMatches({ ...row, subline: 'Welding fumes' }, 'fumes')).toBe(true)
+  })
+
+  it('keeps everything with nothing typed', () => {
+    expect(rowMatches(row, '  ')).toBe(true)
   })
 })
