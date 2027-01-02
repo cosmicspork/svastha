@@ -85,7 +85,7 @@
       </ul>
     </section>
   {:else}
-    {#if query.trim()}<p data-testid="providers-none">No provider has “{query.trim()}” in its name.</p>{/if}
+    {#if query.trim()}<p class="none" data-testid="providers-none">No provider has “{query.trim()}” in its name.</p>{/if}
   {/each}
 {/if}
 
@@ -117,6 +117,10 @@
   .find input {
     display: block;
     margin-top: var(--space-1);
+  }
+
+  .none {
+    margin: var(--space-3) 0 0;
   }
 
   ul {
