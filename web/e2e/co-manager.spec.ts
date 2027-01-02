@@ -1,4 +1,5 @@
 import { test, expect, type Browser, type Page } from '@playwright/test'
+import { fileURLToPath } from 'node:url'
 import {
   acceptInviteFrom,
   connectRelayViaUI,
@@ -98,6 +99,29 @@ test('two people co-manage each other, and every device says who logged what', a
     await go(a, '#/')
     await expect(a.locator('[data-testid^="today-tile-"]')).toHaveCount(1, { timeout: 2000 })
   })
+
+  // A page Bailey adds is Alex's to describe, and Bailey sees what Alex says.
+  await openLogFor(b, edA, 'paper')
+  await b.getByTestId('paper-file').setInputFiles(fileURLToPath(new URL('./fixtures/tiny.png', import.meta.url)))
+  await expect(b.getByTestId('save')).toBeEnabled()
+  await expect(b.getByTestId('describe-fields')).toHaveCount(0)
+  await b.getByTestId('save').click()
+  await expect(entry(b, 'Paper record')).toBeVisible()
+  await seesOnTimeline(a, 'Paper record', 'Bailey')
+  await a.evaluate(async () => {
+    const { loadDocuments, saveDescriptionForm } = await import('/src/lib/document-store.ts')
+    const { documents } = await loadDocuments()
+    await saveDescriptionForm(documents[0].pageIds, { type: 'prescription', provider: 'Dr Rao', date: '', kind: '' })
+  })
+  await waitForPushed(a)
+  await syncUntil(b, async () => {
+    await go(b, `#/person/${edA}/timeline`)
+    await expect(entry(b, 'Dr Rao')).toContainText('Prescription', { timeout: 2000 })
+  })
+  await entry(b, 'Dr Rao').getByTestId('spine-entry-menu').click()
+  await expect(b.getByRole('menuitem', { name: 'View details' })).toBeVisible()
+  await expect(b.getByRole('menuitem', { name: 'Describe document' })).toHaveCount(0)
+  await b.keyboard.press('Escape')
 
   // A second device of the owner's has all of it, attributed the same way.
   const a2 = await newPage(browser)

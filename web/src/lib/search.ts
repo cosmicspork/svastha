@@ -87,12 +87,13 @@ function hitFor(
   e: StoredEvent,
   index: Map<string, string>,
   dictionary: Map<string, string>,
+  described: ReadonlyMap<string, string>,
   terms: string[],
 ): SearchHit {
   const ev = e.event
   return {
     event: e,
-    label: labelFor(ev, index, dictionary, terms),
+    label: described.get(ev.id) ?? labelFor(ev, index, dictionary, terms),
     coding: ev.code ? `${shortenSystem(ev.code.system)} ${ev.code.code}` : '',
     category: CATEGORY_META[categorize(ev)].label,
   }
@@ -112,6 +113,7 @@ export function closeInMeaning(
   floor: number,
   shown: SearchHit[],
   dictionary: Map<string, string> = new Map(),
+  described: ReadonlyMap<string, string> = new Map(),
 ): SearchHit[] {
   const taken = new Set(shown.map((h) => h.event.event.id))
   const scoreOf = (e: StoredEvent) => scores.get(e.event.id) ?? -1
@@ -120,7 +122,7 @@ export function closeInMeaning(
     .filter((e) => scoreOf(e) >= floor && !taken.has(e.event.id))
     .sort((a, b) => scoreOf(b) - scoreOf(a))
     .slice(0, MEANING_CAP)
-    .map((e) => hitFor(e, index, dictionary, []))
+    .map((e) => hitFor(e, index, dictionary, described, []))
 }
 
 /**
@@ -137,6 +139,8 @@ export function searchEvents(
   // display of its own — every quick-logged symptom since SNOMED names moved to
   // the dictionary — would be findable only by its raw code.
   dictionary: Map<string, string> = new Map(),
+  /** What the owner said a captured page is, by event id. */
+  described: ReadonlyMap<string, string> = new Map(),
 ): { hits: SearchHit[]; truncated: boolean } {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
   if (terms.length === 0) return { hits: [], truncated: false }
@@ -145,9 +149,10 @@ export function searchEvents(
   const matched: SearchHit[] = []
   for (const e of events) {
     const ev = e.event
-    const blob = haystack(ev, index, dictionary)
+    const said = described.get(ev.id)
+    const blob = `${haystack(ev, index, dictionary)} ${said?.toLowerCase() ?? ''}`
     if (!terms.every((t) => blob.includes(t))) continue
-    matched.push(hitFor(e, index, dictionary, terms))
+    matched.push(hitFor(e, index, dictionary, described, terms))
   }
 
   matched.sort((a, b) => {

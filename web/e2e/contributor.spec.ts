@@ -125,6 +125,21 @@ test('a contributor suggests, and only what the owner approves joins the record'
   await go(b, `#/person/${edA}/suggestions`)
   await expect(suggestion(b, '150')).toHaveAttribute('data-outcome', 'approved')
 
+  // Bailey's own record calls Dr Rao something else, and someone else Dr Rao.
+  // Alex is sent the name as typed.
+  await b.evaluate(async () => {
+    const { renameProvider } = await import('/src/lib/providers.ts')
+    await renameProvider(new Map(), ['Dr Rao'], 'Dr Rao', { name: 'Dr Mehta' })
+    await renameProvider(new Map(), ['Dr Sharma'], 'Dr Sharma', { name: 'Dr Rao' })
+  })
+  await openSuggest(b, edA, 'visit')
+  await b.getByTestId('visit-provider').fill('Dr Rao')
+  await sendSuggested(b)
+  await go(b, `#/person/${edA}/suggestions`)
+  await expect(suggestion(b, 'Dr Rao')).toBeVisible()
+  await b.getByTestId('suggestion-withdraw').click()
+  await expect(suggestion(b, 'Dr Rao')).toHaveCount(0)
+
   // Rejected, and taken back before it was decided.
   for (const symptom of ['headache', 'nausea']) {
     await openSuggest(b, edA, 'symptom')

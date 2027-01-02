@@ -133,7 +133,7 @@ test('order, hidden destinations and the mark’s side are kept on the device', 
   await page.getByTestId('nav-toggle-patterns').click()
   await page.getByTestId('nav-side-left').click()
 
-  const expected = ['Today', 'Medications', 'Log', 'Symptoms', 'Timeline', 'Search', 'Summary', 'Sharing', 'Suggestions', 'Settings']
+  const expected = ['Today', 'Medications', 'Log', 'Symptoms', 'Timeline', 'Search', 'Summary', 'Documents', 'Sharing', 'Suggestions', 'Settings']
   // At once, without leaving the screen.
   await expect.poll(names).toEqual(expected)
 
@@ -147,7 +147,7 @@ test('order, hidden destinations and the mark’s side are kept on the device', 
   await page.getByTestId('nav-toggle-patterns').click()
   await page.getByTestId('nav-reset').click()
   await page.setViewportSize({ width: 1280, height: 800 })
-  await expect.poll(names).toEqual(['Today', 'Log', 'Medications', 'Symptoms', 'Timeline', 'Search', 'Summary', 'Patterns', 'Sharing', 'Suggestions', 'Settings'])
+  await expect.poll(names).toEqual(['Today', 'Log', 'Medications', 'Symptoms', 'Timeline', 'Search', 'Summary', 'Documents', 'Patterns', 'Sharing', 'Suggestions', 'Settings'])
 })
 
 test('the rail replaces the mark from 720px, and no width scrolls sideways', async ({ page }) => {
