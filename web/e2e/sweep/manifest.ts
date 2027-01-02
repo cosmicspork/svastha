@@ -724,6 +724,28 @@ export const STATES: SweepState[] = [
   logState('paper', 'Log a paper record'),
   logState('cycle', 'Log cycle'),
   logState('visit', 'Log a visit'),
+  {
+    ...logState('visit', 'Log a visit: searching for a diagnosis'),
+    id: 'log-visit-diagnosis',
+    act: async (page) => {
+      // The sweep's vault has no dictionary, so give it just these entries. The
+      // module caches its index until the page reloads.
+      await page.evaluate(async () => {
+        const { loadDictionaryIndex } = await import('/src/lib/dictionary.ts')
+        const index = await loadDictionaryIndex()
+        for (const [code, name] of [
+          ['G62.9', 'Polyneuropathy, unspecified'],
+          ['G90.09', 'Other idiopathic peripheral autonomic neuropathy'],
+          ['G57', 'Neuropathy of lower limb'],
+        ]) {
+          index.set(`http://hl7.org/fhir/sid/icd-10-cm|${code}`, name)
+        }
+      })
+      await byId(page, 'visit-conditions-toggle').click()
+      await byId(page, 'visit-condition-0-name').fill('neurop')
+      await shown(page, 'visit-condition-0-matches')
+    },
+  },
   logState('work', 'Log work'),
   logState('result', 'Add a result: choose a test'),
   {
