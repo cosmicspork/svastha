@@ -10,14 +10,16 @@
 // explicitly via `configureSharing`, wired from vault.ts (which already holds the
 // session) rather than read from it here.
 import { get, put, del, mutate, getAll, getAllFromIndex } from './db'
-import { accessFrom, admits, currentStatement, type Access, type RoleStatement } from './roles'
-import { verify_event, verify_role, WasmKeyring } from './svastha'
+import { accessFrom, admits, currentStatement, manages, type Access, type RoleStatement } from './roles'
+import { verify_curation, verify_event, verify_role, WasmKeyring } from './svastha'
 import type { WasmIdentity } from './svastha'
 import { KeyringBlobKey, mergeWrappedKeyrings, keyringUnwrapsTo } from './keyring'
 import { fromHex } from './hex'
 import { base64ToBytes } from './base64'
 import { writable } from 'svelte/store'
 import type { StoredEvent } from './events'
+import type { SignedCurationRecord } from './curation'
+import type { ConditionalBlob } from './relay'
 import { BATCH_PULL_THRESHOLD, type BlobBodyPage } from './blob-batch'
 import { coEvents, coRows, parseCoId, putCo, readCo, type CoRow } from './co-entries'
 
@@ -59,9 +61,24 @@ function supportsBatchSharedList(
   return typeof (client as Partial<BatchSharedListClient>).listSharedBlobsWithBodies === 'function'
 }
 
-/** Opens ciphertext sealed under a vault keyring — `KeyringBlobKey` satisfies this
- * (read-only here, since a share is). */
-export interface OpenKey {
+/** What co-managing a record needs beyond reading it. Probed for like the batched
+ * listing, and for the same reason. */
+export interface SharedWriteClient {
+  putSharedBlob(ownerHex: string, id: string, blob: Uint8Array): Promise<void>
+}
+interface ConditionalSharedClient {
+  getSharedBlobConditional(ownerHex: string, id: string, ifNoneMatch: string | null): Promise<ConditionalBlob>
+}
+
+/** The client, where it can write into someone else's record. */
+export function sharedWriter(): SharedWriteClient | null {
+  const client = sharingClient as Partial<SharedWriteClient> | null
+  return typeof client?.putSharedBlob === 'function' ? (client as SharedWriteClient) : null
+}
+
+/** Opens and seals under a vault keyring; `KeyringBlobKey` satisfies this. */
+export interface ShareKey {
+  seal(plaintext: Uint8Array, aad: Uint8Array): Uint8Array
   open(sealed: Uint8Array, aad: Uint8Array): Uint8Array
 }
 
@@ -145,6 +162,27 @@ export async function ownerEventsFor(ownerEd: string): Promise<StoredEvent[]> {
   return rows.map((r) => r.event)
 }
 
+/** Something last fetched from a mutable id in someone's record: a curation record
+ * of theirs, or only the mark that an id holds nothing for us. Co-managers' own
+ * records are in `co_entries`, with just the mark here. */
+interface SharedCurationRow {
+  ownerEd: string
+  id: string
+  etag?: string
+  /** False for one outside the role, or about an entry not seen yet. */
+  kept: boolean
+  record?: SignedCurationRecord
+}
+
+/** The owner's own curation, all of it or under one key. Empty unless this device
+ * co-manages the record: no one else is sent any. */
+export async function ownerCuration(ownerEd: string, key?: string): Promise<SignedCurationRecord[]> {
+  const rows = await (key === undefined
+    ? getAllFromIndex<SharedCurationRow>('shared_curation', 'by-owner', IDBKeyRange.only(ownerEd))
+    : getAllFromIndex<SharedCurationRow>('shared_curation', 'by-key', IDBKeyRange.only([ownerEd, key])))
+  return rows.flatMap((r) => r.record ?? [])
+}
+
 // --- wiring ---
 
 let sharingClient: SharingClient | null = null
@@ -153,7 +191,7 @@ let identity: WasmIdentity | null = null
 /** Cached per-owner keyring open-keys, one keyring parse per share per session
  * rather than per pull. Invalidated when a re-keying handoff merges a new epoch
  * in (see `handleIncomingKeyHandoff`) and cleared on `teardownSharing`. */
-const openKeys = new Map<string, OpenKey>()
+const openKeys = new Map<string, ShareKey>()
 
 export function configureSharing(client: SharingClient, id: WasmIdentity): void {
   sharingClient = client
@@ -169,7 +207,7 @@ export function teardownSharing(): void {
 
 /** Build (and cache) the keyring open-key for a share: the owner's keyring
  * re-wrapped to us, opened with our own identity. */
-function openKeyFor(share: Share): OpenKey {
+export function sharedKey(share: Share): ShareKey {
   let key = openKeys.get(share.ownerEd)
   if (!key) {
     key = new KeyringBlobKey(WasmKeyring.from_bytes(fromHex(share.wrappedKeyHex)), identity!)
@@ -296,7 +334,7 @@ async function applySharedSealed(
   if (blobId.startsWith('att-')) {
     const sha256 = blobId.slice('att-'.length)
     const { mime, bytes: b64 } = JSON.parse(
-      new TextDecoder().decode(openKeyFor(share).open(sealed, aad(blobId))),
+      new TextDecoder().decode(sharedKey(share).open(sealed, aad(blobId))),
     ) as { mime: string; bytes: string }
     const bytes = base64ToBytes(b64)
     if ((await sha256Hex(bytes)) !== sha256) {
@@ -306,7 +344,7 @@ async function applySharedSealed(
     return
   }
   if (blobId.startsWith('co-')) {
-    const read = await readCo(share.ownerEd, blobId, openKeyFor(share).open(sealed, aad(blobId)))
+    const read = await readCo(share.ownerEd, blobId, sharedKey(share).open(sealed, aad(blobId)))
     if (!read) throw new Error(`shared blob ${blobId}: not what its id says`)
     const { row, attachment } = read
     if (row.kind === 'ev' && share.access && !admits(share.access, (row.body as StoredEvent).event)) {
@@ -324,7 +362,7 @@ async function applySharedSealed(
   if (!blobId.startsWith('ev-')) return
 
   const eventId = blobId.slice('ev-'.length)
-  const plaintext = openKeyFor(share).open(sealed, aad(blobId))
+  const plaintext = sharedKey(share).open(sealed, aad(blobId))
   const json = new TextDecoder().decode(plaintext)
   if (!verify_event(json)) throw new Error(`shared blob ${blobId}: signature does not verify`)
   const signed = JSON.parse(json) as StoredEvent
@@ -446,7 +484,7 @@ async function applyRoles(client: SharingClient, share: Share, ids: string[]): P
     if (!blobId.startsWith('role-') || have.has(id)) continue
     const sealed = await client.getSharedBlob(share.ownerEd, blobId)
     if (!sealed) throw new Error(`shared blob ${blobId}: listed but not served`)
-    const json = new TextDecoder().decode(openKeyFor(share).open(sealed, aad(blobId)))
+    const json = new TextDecoder().decode(sharedKey(share).open(sealed, aad(blobId)))
     const verified = verify_role(json)
     const statement = JSON.parse(json) as RoleStatement
     if (!verified || statement.id !== id || statement.author !== share.ownerEd) {
@@ -467,7 +505,10 @@ async function applyRoles(client: SharingClient, share: Share, ids: string[]): P
   const patch = { access: accessFrom(statement), roleId: statement.id, leftOut: [] }
   await patchShare(share.ownerEd, patch)
   // A closed role is a revocation, which leaves what was already read.
-  if (patch.access.open) await removeUncovered(share.ownerEd, patch.access)
+  if (patch.access.open) {
+    await removeUncovered(share.ownerEd, patch.access)
+    await forgetCuration(share.ownerEd)
+  }
   return { ...share, ...patch }
 }
 
@@ -476,7 +517,10 @@ async function applyRoles(client: SharingClient, share: Share, ids: string[]): P
 async function removeUncovered(ownerEd: string, access: Access): Promise<void> {
   const rows = await getAll<SharedEventRow>('shared_events')
   const gone = rows.filter((r) => r.ownerEd === ownerEd && !admits(access, r.event.event))
-  const goneCo = (await coRows(ownerEd)).filter((r) => r.kind === 'ev' && !admits(access, (r.body as StoredEvent).event))
+  const goneCo = (await coRows(ownerEd)).filter(
+    // One never sent is the only copy there is.
+    (r) => r.kind === 'ev' && !r.unsent && !admits(access, (r.body as StoredEvent).event),
+  )
   for (const r of gone) await del('shared_events', [ownerEd, r.id])
   for (const r of goneCo) await del('co_entries', [ownerEd, r.id])
   const removed = new Set(gone)
@@ -493,8 +537,74 @@ async function removeUncovered(ownerEd: string, access: Access): Promise<void> {
   }
 }
 
+/** Drop the overlay, so that the next pull fetches what the new role covers. */
+async function forgetCuration(ownerEd: string): Promise<void> {
+  const rows = await getAllFromIndex<SharedCurationRow>('shared_curation', 'by-owner', IDBKeyRange.only(ownerEd))
+  for (const r of rows) await del('shared_curation', [ownerEd, r.id])
+  for (const r of await coRows(ownerEd)) if (r.kind === 'cur' && !r.unsent) await del('co_entries', [ownerEd, r.id])
+}
+
+/**
+ * Bring in the curation of a record this device co-manages: the owner's, and the
+ * other co-managers'. Only what the role covers is kept. `grew` is whether new
+ * entries came in, which can settle what an unplaced record is about.
+ */
+async function pullCuration(client: SharingClient, share: Share, ids: string[], grew: boolean): Promise<void> {
+  const conditional = client as Partial<ConditionalSharedClient>
+  const rows = await getAllFromIndex<SharedCurationRow>('shared_curation', 'by-owner', IDBKeyRange.only(share.ownerEd))
+  const held = new Map(rows.map((r) => [r.id, r]))
+  // Dynamic for the reason given in `settleShared`.
+  const { inScope } = await import('./co-access')
+  const events = await sharedEventsFor(share.ownerEd)
+
+  for (const id of ids) {
+    const co = parseCoId(id)
+    if (!id.startsWith('cur-') && co?.kind !== 'cur') continue
+    const before = held.get(id)
+    const etag = grew && !before?.kept ? null : (before?.etag ?? null)
+    try {
+      let sealed: Uint8Array | null
+      let now: string | undefined
+      if (conditional.getSharedBlobConditional) {
+        const got = await conditional.getSharedBlobConditional(share.ownerEd, id, etag)
+        if (got.status !== 'ok') continue
+        sealed = got.blob
+        now = got.etag ?? undefined
+      } else sealed = await client.getSharedBlob(share.ownerEd, id)
+      if (!sealed) continue
+
+      const plaintext = sharedKey(share).open(sealed, aad(id))
+      const others = await ownerCuration(share.ownerEd)
+      if (co) {
+        const read = await readCo(share.ownerEd, id, plaintext)
+        const kept = !!read && inScope(share.access!, read.row.body as SignedCurationRecord, events, others)
+        if (kept) await putCo(read.row)
+        await put('shared_curation', { ownerEd: share.ownerEd, id, etag: now, kept })
+        continue
+      }
+      const fetched = await readOwnerCuration(share, id, plaintext)
+      // A relay can serve an old one again.
+      const older = fetched && before?.record && before.record.updated_at > fetched.updated_at
+      const record = older ? before.record : fetched && inScope(share.access!, fetched, events, others) ? fetched : undefined
+      await put('shared_curation', { ownerEd: share.ownerEd, id, etag: now, kept: !!record, ...(record && { record }) })
+    } catch (err) {
+      console.warn(`shared blob ${id} from ${share.ownerEd} skipped:`, err)
+    }
+  }
+}
+
+/** One the owner signed, under the id its key hashes to, or null. An unsigned one
+ * is from before signing, and nothing but the seal says whose it is. */
+async function readOwnerCuration(share: Share, id: string, plaintext: Uint8Array): Promise<SignedCurationRecord | null> {
+  const json = new TextDecoder().decode(plaintext)
+  if (!verify_curation(json)) return null
+  const record = JSON.parse(json) as SignedCurationRecord
+  const hash = await sha256Hex(new TextEncoder().encode(record.key))
+  return record.author === share.ownerEd && id === `cur-${hash}` ? record : null
+}
+
 /** Decide which co-manager entries in someone's record count. */
-async function settleShared(ownerEd: string): Promise<void> {
+export async function settleShared(ownerEd: string): Promise<void> {
   // Dynamic: co-access.ts reaches curation.ts, which needs sync.ts loaded first.
   const { settleCo } = await import('./co-access')
   const roles = await getAllFromIndex<SharedRoleRow>('shared_roles', 'by-owner', IDBKeyRange.only(ownerEd))
@@ -502,7 +612,7 @@ async function settleShared(ownerEd: string): Promise<void> {
     owner: ownerEd,
     statements: roles.map((r) => r.statement),
     events: await ownerEventsFor(ownerEd),
-    curation: [],
+    curation: await ownerCuration(ownerEd),
   })
 }
 
@@ -568,6 +678,7 @@ export async function pullShared(): Promise<void> {
         }
       }
 
+      const size = known.size
       const missing = events.length + (await missingDocuments()).length
       const walked =
         missing >= BATCH_PULL_THRESHOLD &&
@@ -575,6 +686,10 @@ export async function pullShared(): Promise<void> {
         (await batchPullShare(client, share, known, leftOut))
       if (!walked) await fetchEach(events)
       await settleShared(share.ownerEd)
+      if (manages(share.access)) {
+        await pullCuration(client, share, ids, known.size > size || share.roleId !== stored.roleId)
+        await settleShared(share.ownerEd)
+      }
       await fetchEach(await missingDocuments())
     } catch (err) {
       // Left for the next pull rather than aborting every other share.

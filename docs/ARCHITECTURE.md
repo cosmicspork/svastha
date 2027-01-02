@@ -214,6 +214,17 @@ A co-manager logs and edits without the owner approving each entry. The rules ar
   order and a changed role is applied to what is already there.
 - **Kept apart on the device** (the `co_entries` store), because `events` and
   `curation` are pushed as the owner's own.
+- **Cutting a role back** goes in this order: the relay stops taking their writes,
+  the owner's app pulls, then it signs the statement listing what counts. A blob of
+  theirs that cannot be read is left out, so it cannot hold the change up.
+- **Shown at once, sent when it can be.** A co-manager's entry waits on their device
+  while there is no connection. If the role ends first, it is never sent, and the
+  app says so and keeps it.
+- **They read the overlay they edit.** Only a co-manager's grant admits `cur-`. It
+  holds every curation record, so their app keeps those about the categories they
+  have and drops the rest, favorites and settings included. The owner's name for
+  each person is one of these (`person:`), so that all the owner's devices can say
+  who logged an entry.
 
 Everywhere an entry by a co-manager shows, it says who logged it. A doctor's app
 keeps only what the sharing person signed, so the owner signs those entries again
@@ -332,6 +343,9 @@ author }` — plus a `signature`:
   least one limit is present, and a cleared target is the empty object, not a
   delete. Readings are converted to the target's unit to compare, and one whose
   unit does not convert is not judged.
+  `person:{ed25519_hex}` (`{ label }`) is what the owner calls someone they share
+  with. The key tells the relay nothing it does not have from the grant.
+
   Last, `reminder:{id}` (`{ log, measure?, repeat, days?, every?, start, at,
   paused?, skipped? }` — something the owner wants to be reminded to log, and
   when). The `id` is random, because one measure can have several reminders.
@@ -452,9 +466,9 @@ curation costs a round trip, not a re-open-and-merge (see
 
 **Not shared with a viewer.** Shared read-only pulls fetch only `ev-*`,
 `att-*`, `role-*` and `co-*` blobs (the record, the captured documents its events
-point at, what the owner lets each person do, and what co-managers logged) — a
-household grant (the code's name for a person-kind grant) never touches
-`cur-*`. The owner's tags, hides, notes, and reminders are
+point at, what the owner lets each person do, and what co-managers logged). Only a
+co-manager also fetches `cur-*` (see "Co-managers"): no viewer's or contributor's
+grant admits it. The owner's tags, hides, notes, and reminders are
 their own working state, not something to project onto someone reading their
 shared record. The one exception is the *doctor share*, which bundles the
 owner's `status:`/`name:` records for the shared concepts inside the sealed

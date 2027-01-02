@@ -10,6 +10,7 @@
 import { get, put } from './db'
 import {
   currentStatement,
+  manages,
   ownRoles,
   stateRole,
   accessFrom,
@@ -31,6 +32,14 @@ export type GrantKind = 'household' | 'node'
  * co-managers wrote. */
 export const HOUSEHOLD_PREFIXES = ['ev-', 'att-', 'role-', 'co-']
 
+/** What the relay is told a role needs. A co-manager also reads the overlay they
+ * edit, and writes. */
+function scopeFor(role: Role): { prefixes: string[]; write?: true } {
+  return role === 'co_manager'
+    ? { prefixes: [...HOUSEHOLD_PREFIXES, 'cur-'], write: true }
+    : { prefixes: [...HOUSEHOLD_PREFIXES] }
+}
+
 /** Local record of a grant this device issued — the relay returns only the ed
  * list, so the label, kind, scope, and the grantee's X25519 key (needed to
  * re-key on rotation) live here. Keyed by grantee Ed25519 hex. */
@@ -40,6 +49,8 @@ export interface GrantMeta {
   label: string
   kind: GrantKind
   prefixes: string[]
+  /** Whether the relay lets them write. */
+  write?: true
   /** Expiry in Unix seconds, if the owner set one (design Q4: none by default). */
   expiresAt?: number
   issuedAt: string
@@ -136,7 +147,8 @@ export function granteesToReKey(
 /** The relay surface enrollment drives — a narrow slice of `RelayClient`. */
 export interface EnrollRelay {
   putBlob(id: string, blob: Uint8Array): Promise<void>
-  putGrant(granteeHex: string, scope?: { prefixes?: string[]; expires_at?: number }): Promise<void>
+  putGrant(granteeHex: string, scope?: { prefixes?: string[]; expires_at?: number; write?: boolean }): Promise<void>
+  listGrants(): Promise<string[]>
   putMailbox(recipientHex: string, id: string, blob: Uint8Array): Promise<void>
 }
 
@@ -173,13 +185,13 @@ export interface EnrollParams {
 export async function enrollGrantee(params: EnrollParams): Promise<void> {
   const { relay, identity, keyring, grantee } = params
   const now = params.now ?? Date.now()
-  const prefixes = [...HOUSEHOLD_PREFIXES]
+  const scope = scopeFor(grantee.role)
 
   await stateRole(
     { relay, identity, key: params.key, now },
     { grantee: grantee.ed, role: grantee.role, categories: grantee.categories, open: true },
   )
-  await relay.putGrant(grantee.ed, { prefixes, expires_at: grantee.expiresAt })
+  await relay.putGrant(grantee.ed, { ...scope, expires_at: grantee.expiresAt })
 
   const envelope = sealKeyHandoff(identity, keyring, grantee.x25519, params.ownerLabel, now)
   await relay.putMailbox(grantee.ed, keyHandoffItemId(identity.ed25519_public_hex), envelope)
@@ -189,38 +201,68 @@ export async function enrollGrantee(params: EnrollParams): Promise<void> {
     x25519: grantee.x25519,
     label: grantee.label,
     kind: 'household',
-    prefixes,
+    ...scope,
     expiresAt: grantee.expiresAt,
     issuedAt: new Date(now).toISOString(),
   })
+  if (grantee.role === 'co_manager') await showCoEntries(relay, identity.ed25519_public_hex)
 }
 
 // --- changing and closing a role ---
 
-/** Give a person who already has a grant another role or other categories. */
-export async function changeRole(
-  deps: RoleDeps & { relay: EnrollRelay },
-  ed: string,
-  role: Role,
-  categories: Category[],
-): Promise<void> {
+/** `takeIn` is sync.ts's: it pulls what someone has written and lists the ids that
+ * count, which the statement ending or narrowing their role has to name. */
+export type ChangeDeps = RoleDeps & { relay: EnrollRelay; takeIn: (ed: string) => Promise<string[]> }
+
+/** Put a grant again with other terms. The PUT replaces them all, so it carries
+ * the expiry over. */
+async function regrant(relay: EnrollRelay, meta: GrantMeta, scope: { prefixes: string[]; write?: true }): Promise<void> {
+  if (meta.write === scope.write && meta.prefixes.join() === scope.prefixes.join()) return
+  await relay.putGrant(meta.ed, { ...scope, expires_at: meta.expiresAt })
+  await putGrantMeta({ ...meta, prefixes: scope.prefixes, write: scope.write })
+}
+
+/** Let everyone else who reads this record fetch what co-managers write, where
+ * their grant is from before there were any. Never one the relay no longer has,
+ * or whose role is closed: another device revoked it, and this would undo that. */
+async function showCoEntries(relay: EnrollRelay, ownerEd: string): Promise<void> {
+  const live = new Set(await relay.listGrants())
+  const roles = await ownRoles()
+  for (const meta of Object.values(await getGrantMeta())) {
+    if (meta.kind !== 'household' || meta.prefixes.includes('co-') || !live.has(meta.ed)) continue
+    if (!accessFrom(currentStatement(roles, ownerEd, meta.ed)).open) continue
+    await regrant(relay, meta, { prefixes: [...meta.prefixes, 'co-'], write: meta.write })
+  }
+}
+
+/**
+ * Give a person who already has a grant another role or other categories.
+ *
+ * The relay's terms change first. Where the role is being cut back, nothing more
+ * can then arrive between listing what was accepted and signing the statement.
+ */
+export async function changeRole(deps: ChangeDeps, ed: string, role: Role, categories: Category[]): Promise<void> {
+  const owner = deps.identity.ed25519_public_hex
   const meta = (await getGrantMeta())[ed]
-  if (meta && !meta.prefixes.includes('role-')) {
-    // From before roles: let them fetch statements, or this one never reaches
-    // them. The PUT replaces the grant's terms, so it carries the expiry over.
-    const prefixes = [...meta.prefixes, 'role-']
-    await deps.relay.putGrant(ed, { prefixes, expires_at: meta.expiresAt })
-    await putGrantMeta({ ...meta, prefixes })
-  } else if (!meta && !currentStatement(await ownRoles(), deps.identity.ed25519_public_hex, ed)) {
+  const current = currentStatement(await ownRoles(), owner, ed)
+  const managed = !!current && manages(accessFrom(current))
+  if (!meta && (!current || (role === 'co_manager' && !managed))) {
     throw new Error('Change this from the device you shared from.')
   }
-  await stateRole(deps, { grantee: ed, role, categories, open: true })
+  if (meta) await regrant(deps.relay, meta, scopeFor(role))
+  const accepted = managed ? await deps.takeIn(ed) : []
+  await stateRole(deps, { grantee: ed, role, categories, open: true, accepted })
+  if (role === 'co_manager') await showCoEntries(deps.relay, owner)
 }
 
 /** State that a person has no role any more. Called before the grant goes, so
  * that a revocation that stops halfway has already taken the role back. */
-export async function closeRole(deps: RoleDeps, ed: string): Promise<void> {
+export async function closeRole(deps: ChangeDeps, ed: string): Promise<void> {
   const current = currentStatement(await ownRoles(), deps.identity.ed25519_public_hex, ed)
   if (!current?.open) return
-  await stateRole(deps, { grantee: ed, role: accessFrom(current).role, categories: [], open: false })
+  const { role } = accessFrom(current)
+  const meta = (await getGrantMeta())[ed]
+  if (meta?.write) await regrant(deps.relay, meta, { prefixes: meta.prefixes })
+  const accepted = role === 'co_manager' ? await deps.takeIn(ed) : []
+  await stateRole(deps, { grantee: ed, role, categories: [], open: false, accepted })
 }

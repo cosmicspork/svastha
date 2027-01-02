@@ -3,7 +3,7 @@
 // listed it while narrowing or ending the role (spec/README.md, "Co-manager
 // entries"). Nothing here trusts the date on an entry: its writer chose it.
 import { mutate } from './db'
-import { accessFrom, currentStatement, type Access, type RoleStatement } from './roles'
+import { accessFrom, currentStatement, manages, type Access, type RoleStatement } from './roles'
 import { coRows, type CoRow } from './co-entries'
 import { categorize, type Category } from './category'
 import { curationKey } from './summary'
@@ -55,6 +55,19 @@ function categoriesTouched(record: CurationRecord, events: StoredEvent[], others
   return []
 }
 
+/** Whether a curation record is about what this access covers, and only that. */
+export function inScope(
+  access: Access,
+  record: CurationRecord,
+  events: StoredEvent[],
+  others: CurationRecord[],
+): boolean {
+  return covers(access, categoriesTouched(record, events, others))
+}
+
+const covers = ({ categories }: Access, touched: Category[]): boolean =>
+  touched.length > 0 && touched.every((c) => categories === null || categories.includes(c))
+
 /** The rows that count. */
 export function counting(rows: CoRow[], record: RecordSoFar): Set<CoRow> {
   const standing = new Map<string, { access: Access; listed: Set<string> }>()
@@ -68,24 +81,18 @@ export function counting(rows: CoRow[], record: RecordSoFar): Set<CoRow> {
       listed: new Set(about.flatMap((s) => s.accepted ?? [])),
     })
   }
-  const covers = (row: CoRow, touched: Category[]): boolean => {
+  const admitted = (row: CoRow, touched: Category[]): boolean => {
     const { access, listed } = standing.get(row.writer)!
-    if (listed.has(row.entryId)) return true
-    return (
-      access.open &&
-      access.role === 'co_manager' &&
-      touched.length > 0 &&
-      touched.every((c) => access.categories === null || access.categories.includes(c))
-    )
+    return listed.has(row.entryId) || (manages(access) && covers(access, touched))
   }
 
-  const out = new Set(rows.filter((r) => r.kind === 'ev' && covers(r, [categorize((r.body as StoredEvent).event)])))
+  const out = new Set(rows.filter((r) => r.kind === 'ev' && admitted(r, [categorize((r.body as StoredEvent).event)])))
   const entries = [...out].map((r) => r.body as StoredEvent)
   const events = [...record.events, ...entries]
   for (const row of rows) {
     if (row.kind !== 'cur') continue
     const body = row.body as SignedCurationRecord
-    if (covers(row, categoriesTouched(body, events, record.curation))) out.add(row)
+    if (admitted(row, categoriesTouched(body, events, record.curation))) out.add(row)
   }
   const pages = new Set(
     entries.map(({ author, event }) =>

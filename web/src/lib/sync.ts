@@ -26,6 +26,7 @@ import { pullShared, teardownSharing } from './shared'
 import { pullMailbox, teardownMailbox } from './mailbox'
 import { bytesToBase64, base64ToBytes } from './base64'
 import { coRows, OWN, parseCoId, putCo, readCo } from './co-entries'
+import { sendCo } from './co-write'
 import { runEventStream } from './events-stream'
 import { BATCH_PULL_THRESHOLD, BATCH_PULL_MIN_RATIO, type BlobBodyPage } from './blob-batch'
 
@@ -340,6 +341,29 @@ export async function settleOwn(): Promise<void> {
     getAll<CurationRecord>('curation'),
   ])
   await settleCo(OWN, { owner: ownerEd, statements, events, curation })
+}
+
+/**
+ * Bring in everything a co-manager has written so far, and list what counts, for
+ * the statement that narrows or ends their role. Throws when the relay cannot be
+ * asked: closing without this would drop entries the owner has not seen yet. A
+ * blob that cannot be read is left out instead, or one bad blob by them would
+ * stop the owner from ever ending the role.
+ */
+export async function takeIn(writer: string): Promise<string[]> {
+  if (!relayClient || !vaultKey) throw new Error('Still connecting to the relay. Try again in a moment.')
+  for (const id of await relayClient.listBlobs()) {
+    if (parseCoId(id)?.writer !== writer) continue
+    if (!isMutableId(id) && (await codecFor(id)!.localHas(id))) continue
+    const sealed = await relayClient.getBlob(id)
+    try {
+      if (sealed) await applySealedBlob(id, sealed, vaultKey)
+    } catch (err) {
+      console.warn(`co- blob ${id} does not open:`, err)
+    }
+  }
+  await settleOwn()
+  return (await coRows(OWN)).filter((r) => r.writer === writer && r.counts && r.entryId).map((r) => r.entryId)
 }
 
 // --- pure diff functions (unit tested without wasm or a browser) ---
@@ -960,6 +984,7 @@ async function pullOnce(): Promise<void> {
     // device's own pull/push reconcile above.
     await pullMailbox()
     await pullShared()
+    void sendCo()
   } catch (err) {
     noteFailure(err)
   } finally {
@@ -1014,6 +1039,7 @@ async function clearEventsHook(): Promise<void> {
 function handleOnline(): void {
   patchStatus({ online: true })
   void drain()
+  void sendCo()
 }
 
 function handleOffline(): void {

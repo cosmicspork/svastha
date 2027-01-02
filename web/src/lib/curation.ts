@@ -27,6 +27,7 @@
 import { get, put, getAll } from './db'
 import { registerCodec, enqueue, drain, recordOwner, type Codec } from './sync'
 import { coCuration, OWN } from './co-entries'
+import { ownerCuration } from './shared'
 import { verify_curation, type WasmIdentity } from './svastha'
 
 /** One curation record body — the fields the author signs plus `author`. Mirrors
@@ -183,8 +184,11 @@ function invalidateBlobIdCache(): void {
 
 /** The record in force under a key: the later of the owner's and a
  * co-manager's. */
-export async function getCuration(key: string): Promise<CurationRecord | undefined> {
-  const [own, co] = await Promise.all([get<CurationRecord>('curation', key), coCuration(OWN, key)])
+export async function getCuration(key: string, vault: string = OWN): Promise<CurationRecord | undefined> {
+  const [own, co] = await Promise.all([
+    vault === OWN ? get<CurationRecord>('curation', key) : ownerCuration(vault, key).then((r) => r[0]),
+    coCuration(vault, key),
+  ])
   return co.reduce<CurationRecord | undefined>(lwwMerge, own)
 }
 
@@ -206,15 +210,25 @@ export async function writeCuration(
   void drain()
 }
 
-export async function setCuration(key: string, value: unknown): Promise<void> {
+/** Everything below takes the record it is about as its last argument: this
+ * device's own, or the key of the owner of one it co-manages. */
+export async function setCuration(key: string, value: unknown, vault: string = OWN): Promise<void> {
   const { session } = await import('./session.svelte')
   const identity = session.identity
   if (!identity) throw new Error('Session is locked — cannot write curation.')
+  if (vault !== OWN) {
+    // Dynamic: co-write.ts reaches this module again through co-access.ts.
+    const { curateFor } = await import('./co-write')
+    return curateFor(vault, identity, key, value)
+  }
   await writeCuration(key, value, signerFor(identity))
 }
 
-export async function allCurationByPrefix(prefix: string): Promise<CurationRecord[]> {
-  const [own, co] = await Promise.all([getAll<CurationRecord>('curation'), coCuration(OWN)])
+export async function allCurationByPrefix(prefix: string, vault: string = OWN): Promise<CurationRecord[]> {
+  const [own, co] = await Promise.all([
+    vault === OWN ? getAll<CurationRecord>('curation') : ownerCuration(vault),
+    coCuration(vault),
+  ])
   const inForce = new Map<string, CurationRecord>()
   for (const r of [...own, ...co]) {
     if (r.key.startsWith(prefix)) inForce.set(r.key, lwwMerge(inForce.get(r.key), r))
@@ -314,22 +328,22 @@ registerCodec(curationCodec)
 
 // --- helpers: tags / hide / note ---
 
-export async function tagsOf(eventId: string): Promise<string[]> {
-  const record = await getCuration(`tag:${eventId}`)
+export async function tagsOf(eventId: string, vault?: string): Promise<string[]> {
+  const record = await getCuration(`tag:${eventId}`, vault)
   return (record?.value as { tags?: string[] } | undefined)?.tags ?? []
 }
 
-export async function setTags(eventId: string, tags: string[]): Promise<void> {
-  await setCuration(`tag:${eventId}`, { tags })
+export async function setTags(eventId: string, tags: string[], vault?: string): Promise<void> {
+  await setCuration(`tag:${eventId}`, { tags }, vault)
 }
 
-export async function isHidden(eventId: string): Promise<boolean> {
-  const record = await getCuration(`hide:${eventId}`)
+export async function isHidden(eventId: string, vault?: string): Promise<boolean> {
+  const record = await getCuration(`hide:${eventId}`, vault)
   return (record?.value as { hidden?: boolean } | undefined)?.hidden === true
 }
 
-export async function setHidden(eventId: string, hidden: boolean): Promise<void> {
-  await setCuration(`hide:${eventId}`, { hidden })
+export async function setHidden(eventId: string, hidden: boolean, vault?: string): Promise<void> {
+  await setCuration(`hide:${eventId}`, { hidden }, vault)
 }
 
 /** The event ids the owner has hidden, from `hide:` records.
@@ -352,23 +366,23 @@ export function hiddenIdsFrom(records: CurationRecord[]): Set<string> {
   return ids
 }
 
-export async function loadHiddenIds(): Promise<Set<string>> {
-  return hiddenIdsFrom(await allCurationByPrefix('hide:'))
+export async function loadHiddenIds(vault?: string): Promise<Set<string>> {
+  return hiddenIdsFrom(await allCurationByPrefix('hide:', vault))
 }
 
-export async function noteOf(eventId: string): Promise<string> {
-  const record = await getCuration(`note:${eventId}`)
+export async function noteOf(eventId: string, vault?: string): Promise<string> {
+  const record = await getCuration(`note:${eventId}`, vault)
   return (record?.value as { text?: string } | undefined)?.text ?? ''
 }
 
-export async function setNote(eventId: string, text: string): Promise<void> {
-  await setCuration(`note:${eventId}`, { text })
+export async function setNote(eventId: string, text: string, vault?: string): Promise<void> {
+  await setCuration(`note:${eventId}`, { text }, vault)
 }
 
 /** Distinct tags across every `tag:` record — the filter-chip and
  * TagEditor-suggestion source. */
-export async function allTags(): Promise<string[]> {
-  const records = await allCurationByPrefix('tag:')
+export async function allTags(vault?: string): Promise<string[]> {
+  const records = await allCurationByPrefix('tag:', vault)
   const tags = new Set<string>()
   for (const record of records) {
     for (const tag of (record.value as { tags?: string[] } | undefined)?.tags ?? []) tags.add(tag)
@@ -394,26 +408,26 @@ export async function allTags(): Promise<string[]> {
  * "past" / "resolved". */
 export type ConceptStatus = 'active' | 'inactive'
 
-export async function getStatus(conceptKey: string): Promise<ConceptStatus | undefined> {
-  const record = await getCuration(`status:${conceptKey}`)
+export async function getStatus(conceptKey: string, vault?: string): Promise<ConceptStatus | undefined> {
+  const record = await getCuration(`status:${conceptKey}`, vault)
   return (record?.value as { status?: ConceptStatus } | undefined)?.status
 }
 
-export async function setStatus(conceptKey: string, status: ConceptStatus): Promise<void> {
-  await setCuration(`status:${conceptKey}`, { status })
+export async function setStatus(conceptKey: string, status: ConceptStatus, vault?: string): Promise<void> {
+  await setCuration(`status:${conceptKey}`, { status }, vault)
 }
 
 /** The owner's display-name override for a concept, or `''` when there is
  * none. A cleared override is stored as `{ display: '' }` (an empty display),
  * not deleted — the sync model has no delete (see favorites.ts), and an empty
  * display naturally means "no override, fall through to the next name layer". */
-export async function getName(conceptKey: string): Promise<string> {
-  const record = await getCuration(`name:${conceptKey}`)
+export async function getName(conceptKey: string, vault?: string): Promise<string> {
+  const record = await getCuration(`name:${conceptKey}`, vault)
   return ((record?.value as { display?: string } | undefined)?.display ?? '').trim()
 }
 
-export async function setName(conceptKey: string, display: string): Promise<void> {
-  await setCuration(`name:${conceptKey}`, { display: display.trim() })
+export async function setName(conceptKey: string, display: string, vault?: string): Promise<void> {
+  await setCuration(`name:${conceptKey}`, { display: display.trim() }, vault)
 }
 
 /** Build the concept -> status map from a set of curation records: reads the
@@ -449,14 +463,14 @@ export function nameMapFrom(records: CurationRecord[]): Map<string, string> {
 /** Concept -> status, for the whole summary (see summary.ts's `buildSummary`,
  * which takes this map). Keyed on the bare `${kind}|${system}|${code}`, the
  * `status:` prefix stripped. */
-export async function allStatuses(): Promise<Map<string, ConceptStatus>> {
-  return statusMapFrom(await allCurationByPrefix('status:'))
+export async function allStatuses(vault?: string): Promise<Map<string, ConceptStatus>> {
+  return statusMapFrom(await allCurationByPrefix('status:', vault))
 }
 
 /** Concept -> display-name override. Empty overrides (a cleared name) are
  * dropped, so a caller sees only real overrides. */
-export async function allNames(): Promise<Map<string, string>> {
-  return nameMapFrom(await allCurationByPrefix('name:'))
+export async function allNames(vault?: string): Promise<Map<string, string>> {
+  return nameMapFrom(await allCurationByPrefix('name:', vault))
 }
 
 /** The routes a medication can be filed under. A closed set (rather than free
@@ -582,16 +596,16 @@ export function regimenChanged(before: Regimen | undefined, after: Regimen | und
 
 /** The owner's regimen for a concept, or `undefined` when there is none (or
  * what is stored no longer normalizes to anything). */
-export async function getRegimen(conceptKey: string): Promise<Regimen | undefined> {
-  const record = await getCuration(`regimen:${conceptKey}`)
+export async function getRegimen(conceptKey: string, vault?: string): Promise<Regimen | undefined> {
+  const record = await getCuration(`regimen:${conceptKey}`, vault)
   return normalizeRegimen(record?.value)
 }
 
 /** Writes the normalized value, so the stored record never carries untrimmed
  * text or a field the readers would drop anyway. An all-empty regimen is
  * stored as `{}` — the clear (see {@link normalizeRegimen}). */
-export async function setRegimen(conceptKey: string, regimen: Regimen): Promise<void> {
-  await setCuration(`regimen:${conceptKey}`, normalizeRegimen(regimen) ?? {})
+export async function setRegimen(conceptKey: string, regimen: Regimen, vault?: string): Promise<void> {
+  await setCuration(`regimen:${conceptKey}`, normalizeRegimen(regimen) ?? {}, vault)
 }
 
 /** Build the concept -> regimen map from a set of curation records (the
@@ -611,8 +625,8 @@ export function regimenMapFrom(records: CurationRecord[]): Map<string, Regimen> 
 
 /** Concept -> regimen, for the whole summary (see summary.ts's `buildSummary`,
  * which takes this map). */
-export async function allRegimens(): Promise<Map<string, Regimen>> {
-  return regimenMapFrom(await allCurationByPrefix('regimen:'))
+export async function allRegimens(vault?: string): Promise<Map<string, Regimen>> {
+  return regimenMapFrom(await allCurationByPrefix('regimen:', vault))
 }
 
 // --- helpers: allergy details ---
@@ -676,13 +690,13 @@ export function allergyChanged(before: AllergyDetails | undefined, after: Allerg
   return a.category !== b.category || a.reaction !== b.reaction || a.severity !== b.severity
 }
 
-export async function getAllergy(conceptKey: string): Promise<AllergyDetails | undefined> {
-  return normalizeAllergy((await getCuration(`allergy:${conceptKey}`))?.value)
+export async function getAllergy(conceptKey: string, vault?: string): Promise<AllergyDetails | undefined> {
+  return normalizeAllergy((await getCuration(`allergy:${conceptKey}`, vault))?.value)
 }
 
 /** An all-empty value is stored as `{}` — the clear (the sync model has no delete). */
-export async function setAllergy(conceptKey: string, details: AllergyDetails): Promise<void> {
-  await setCuration(`allergy:${conceptKey}`, normalizeAllergy(details) ?? {})
+export async function setAllergy(conceptKey: string, details: AllergyDetails, vault?: string): Promise<void> {
+  await setCuration(`allergy:${conceptKey}`, normalizeAllergy(details) ?? {}, vault)
 }
 
 /** Concept -> allergy details from a set of curation records; cleared and
@@ -697,8 +711,8 @@ export function allergyMapFrom(records: CurationRecord[]): Map<string, AllergyDe
   return map
 }
 
-export async function allAllergies(): Promise<Map<string, AllergyDetails>> {
-  return allergyMapFrom(await allCurationByPrefix('allergy:'))
+export async function allAllergies(vault?: string): Promise<Map<string, AllergyDetails>> {
+  return allergyMapFrom(await allCurationByPrefix('allergy:', vault))
 }
 
 // --- helpers: concept priority ---
@@ -732,12 +746,12 @@ export function normalizePriority(value: unknown): ConceptPriority {
   return priority === 'pinned' || priority === 'hidden' ? priority : ''
 }
 
-export async function getPriority(conceptKey: string): Promise<ConceptPriority> {
-  return normalizePriority((await getCuration(`priority:${conceptKey}`))?.value)
+export async function getPriority(conceptKey: string, vault?: string): Promise<ConceptPriority> {
+  return normalizePriority((await getCuration(`priority:${conceptKey}`, vault))?.value)
 }
 
-export async function setPriority(conceptKey: string, priority: ConceptPriority): Promise<void> {
-  await setCuration(`priority:${conceptKey}`, { priority })
+export async function setPriority(conceptKey: string, priority: ConceptPriority, vault?: string): Promise<void> {
+  await setCuration(`priority:${conceptKey}`, { priority }, vault)
 }
 
 /** Build the concept -> priority map from a set of curation records (the
@@ -765,8 +779,8 @@ export function priorityMapFrom(records: CurationRecord[]): Map<string, ConceptP
 
 /** Concept -> priority, for the whole summary (see summary.ts's
  * `buildSummary`, which takes this map). */
-export async function allPriorities(): Promise<Map<string, ConceptPriority>> {
-  return priorityMapFrom(await allCurationByPrefix('priority:'))
+export async function allPriorities(vault?: string): Promise<Map<string, ConceptPriority>> {
+  return priorityMapFrom(await allCurationByPrefix('priority:', vault))
 }
 
 /** The concept keys the owner has hidden, from a priority map. */
@@ -828,8 +842,8 @@ export function targetChanged(before: Target | undefined, after: Target | undefi
 }
 
 /** `{}` clears it (the sync model has no delete). */
-export async function setTarget(targetKey: string, target: Target): Promise<void> {
-  await setCuration(`target:${targetKey}`, normalizeTarget(target) ?? {})
+export async function setTarget(targetKey: string, target: Target, vault?: string): Promise<void> {
+  await setCuration(`target:${targetKey}`, normalizeTarget(target) ?? {}, vault)
 }
 
 /** Target key -> target, cleared and malformed ones dropped. Two records for
@@ -849,8 +863,8 @@ export function targetMapFrom(records: CurationRecord[]): Map<string, Target> {
   return map
 }
 
-export async function allTargets(): Promise<Map<string, Target>> {
-  return targetMapFrom(await allCurationByPrefix('target:'))
+export async function allTargets(vault?: string): Promise<Map<string, Target>> {
+  return targetMapFrom(await allCurationByPrefix('target:', vault))
 }
 
 // --- reminders ---
@@ -922,8 +936,8 @@ export function normalizeReminder(value: unknown): Reminder | undefined {
 }
 
 /** `null` deletes it (the sync model has none, so an empty value stands for it). */
-export async function setReminder(id: string, reminder: Reminder | null): Promise<void> {
-  await setCuration(`reminder:${id}`, (reminder && normalizeReminder(reminder)) ?? {})
+export async function setReminder(id: string, reminder: Reminder | null, vault?: string): Promise<void> {
+  await setCuration(`reminder:${id}`, (reminder && normalizeReminder(reminder)) ?? {}, vault)
 }
 
 /** Id -> reminder, deleted and malformed ones dropped. Two records for one key
@@ -943,8 +957,22 @@ export function reminderMapFrom(records: CurationRecord[]): Map<string, Reminder
   return map
 }
 
-export async function allReminders(): Promise<Map<string, Reminder>> {
-  return reminderMapFrom(await allCurationByPrefix('reminder:'))
+export async function allReminders(vault?: string): Promise<Map<string, Reminder>> {
+  return reminderMapFrom(await allCurationByPrefix('reminder:', vault))
+}
+
+// --- people ---
+
+/** What the owner calls someone they share with, so that every device of theirs
+ * can say who logged an entry. Only the device that made the grant has it
+ * otherwise. */
+export async function setPersonLabel(ed: string, label: string): Promise<void> {
+  await setCuration(`person:${ed}`, { label: label.trim() })
+}
+
+export async function personLabel(ed: string): Promise<string> {
+  const label = ((await getCuration(`person:${ed}`))?.value as { label?: unknown } | undefined)?.label
+  return typeof label === 'string' ? label : ''
 }
 
 // --- favorites migration ---

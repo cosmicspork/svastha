@@ -17,6 +17,7 @@
     ExchangeCodeError,
     type ExchangeCode,
   } from '../../lib/exchange'
+  import { setPersonLabel } from '../../lib/curation'
   import { listShares, removeShare, type Share } from '../../lib/shared'
   import {
     enrollGrantee,
@@ -31,6 +32,7 @@
   import { categoriesText, DEFAULT_CATEGORIES, ownRoles, ROLES, withList, type Access, type Role } from '../../lib/roles'
   import { KeyringBlobKey, revokeAndRotate } from '../../lib/keyring'
   import { dropUncovered } from '../../lib/mailbox'
+  import { settleOwn, takeIn } from '../../lib/sync'
   import { adoptRotatedKeyring } from '../../lib/vault'
   import Avatar from '../../components/Avatar.svelte'
   import QrScanner from '../../components/QrScanner.svelte'
@@ -172,8 +174,9 @@
     enrollError = ''
     try {
       const key = new KeyringBlobKey(session.keyring, session.identity)
-      await changeRole({ relay, identity: session.identity, key }, changing.ed, role, $state.snapshot(categories))
-      await dropUncovered()
+      await changeRole({ relay, identity: session.identity, key, takeIn }, changing.ed, role, $state.snapshot(categories))
+      await Promise.all([dropUncovered(), settleOwn()])
+      if (changing.label) await setPersonLabel(changing.ed, changing.label).catch(() => {})
       enrollDone = `Saved. ${shown}'s app follows the next time it syncs.`
       leave()
       await refresh()
@@ -215,6 +218,8 @@
           expiresAt,
         },
       })
+      // Not worth failing a share that has gone through.
+      await setPersonLabel(code.ed25519Hex, label.trim() || code.label).catch(() => {})
       enrollDone = "Shared. They'll see an invite next time they sync."
       leave()
       await refresh()
@@ -238,8 +243,8 @@
       const meta = await getGrantMeta()
       if (revoke) {
         const key = new KeyringBlobKey(session.keyring, session.identity)
-        await closeRole({ relay, identity: session.identity, key }, revoke.ed)
-        await dropUncovered()
+        await closeRole({ relay, identity: session.identity, key, takeIn }, revoke.ed)
+        await Promise.all([dropUncovered(), settleOwn()])
       }
       const rotated = await revokeAndRotate({
         relay,

@@ -33,6 +33,9 @@ export interface CoRow {
   body?: StoredEvent | SignedCurationRecord
   /** As co-access.ts last decided. */
   counts: boolean
+  /** On what this device wrote, until the relay has it. A number because
+   * IndexedDB does not index booleans. */
+  unsent?: 1
 }
 
 const CO_ID = /^co-([0-9a-f]{64})-(ev|cur|att)-([A-Za-z0-9_-]{43})$/

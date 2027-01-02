@@ -102,6 +102,15 @@ export function maySuggest(access: Access, event: Categorizable): boolean {
   return access.open && access.role === 'contributor' && admits(access, event)
 }
 
+/** Whether someone with this access writes into the record themselves. */
+export function manages(access: Access | undefined): boolean {
+  return !!access && access.open && access.role === 'co_manager'
+}
+
+export function mayLog(access: Access | undefined, event: Categorizable): boolean {
+  return !!access && manages(access) && admits(access, event)
+}
+
 /** "Vitals, Symptoms and Meds". */
 export function withList(items: string[]): string {
   return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
