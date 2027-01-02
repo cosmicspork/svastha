@@ -346,6 +346,50 @@ const both =
     await b()
   }
 
+/** `helpers.ts`'s, which the app's type check cannot import. */
+const PASSPHRASE = 'correct horse battery staple'
+
+/** Seal a throwaway identity's handoff in the page and point its camera at the
+ * QR, as the other device would show it. Returns the one-time code. */
+async function cameraOnHandoff(page: Page): Promise<string> {
+  await shown(page, 'generate-mnemonic')
+  return page.evaluate(async () => {
+    const from = (path: string) => import(path)
+    const { initSvastha, WasmIdentity } = await from('/src/lib/svastha.ts')
+    const { sealHandoff } = await from('/src/lib/deviceHandoff.ts')
+    const { codeQrSvg } = await from('/src/lib/exchange.ts')
+    await initSvastha()
+    const { payload, code } = await sealHandoff(WasmIdentity.generate(), 'https://relay.example.com')
+    const img = new Image()
+    img.src = `data:image/svg+xml,${encodeURIComponent(codeQrSvg(payload))}`
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 480
+    const ctx = canvas.getContext('2d')!
+    setInterval(() => {
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, 480, 480)
+      ctx.drawImage(img, 20, 20, 440, 440)
+    }, 50)
+    navigator.mediaDevices.getUserMedia = async () => canvas.captureStream(20)
+    return code
+  })
+}
+
+/** A camera that sees a plain wall, or none at all. */
+async function camera(page: Page, works: boolean): Promise<void> {
+  await shown(page, 'generate-mnemonic')
+  await page.evaluate((works) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 480
+    canvas.getContext('2d')!.fillRect(0, 0, 480, 480)
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (!works) throw new Error('blocked')
+      return canvas.captureStream(5)
+    }
+  }, works)
+}
+
 const logState = (kind: string, title: string, note?: string): SweepState => ({
   id: `log-${kind}`,
   area: 'log',
@@ -387,6 +431,72 @@ export const STATES: SweepState[] = [
       await byId(page, 'restore-passphrase').fill('a synthetic passphrase')
       await byId(page, 'restore-submit').click()
       await shown(page, 'restore-error')
+    },
+  },
+  {
+    id: 'onboard-scan',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: scan the code',
+    note: 'The camera is a blank stand-in.',
+    context: 'cold',
+    act: async (page) => {
+      await camera(page, true)
+      await byId(page, 'onboard-scan').click()
+      await shown(page, 'scanner-video')
+    },
+  },
+  {
+    id: 'onboard-scan-no-camera',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: the camera is blocked',
+    context: 'cold',
+    act: async (page) => {
+      await camera(page, false)
+      await byId(page, 'onboard-scan').click()
+      await shown(page, 'scanner-error')
+    },
+  },
+  {
+    id: 'onboard-scan-code',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: type the one-time code',
+    context: 'cold',
+    act: async (page) => {
+      await cameraOnHandoff(page)
+      await byId(page, 'onboard-scan').click()
+      await shown(page, 'scan-code')
+    },
+  },
+  {
+    id: 'onboard-scan-wrong',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: wrong one-time code',
+    context: 'cold',
+    act: async (page) => {
+      await cameraOnHandoff(page)
+      await byId(page, 'onboard-scan').click()
+      await byId(page, 'scan-code').fill('ABCDE FGHJK MNPQR')
+      await byId(page, 'scan-open').click()
+      await shown(page, 'scan-error')
+    },
+  },
+  {
+    id: 'onboard-scan-passphrase',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: the code opened, set a passphrase',
+    note: 'The identity is freshly generated each run.',
+    context: 'cold',
+    act: async (page) => {
+      const code = await cameraOnHandoff(page)
+      await byId(page, 'onboard-scan').click()
+      await byId(page, 'scan-code').fill(code)
+      await byId(page, 'scan-open').click()
+      await shown(page, 'scan-passphrase')
     },
   },
   {
@@ -695,6 +805,17 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'medications-add-taken',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, adding one from its logged doses',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'taken-add').first().click()
+      await shown(page, 'add-med-taken')
+    },
+  },
+  {
     id: 'medications-pharmacy',
     area: 'medications',
     route: '/medications/pharmacy',
@@ -755,6 +876,29 @@ export const STATES: SweepState[] = [
   logState('paper', 'Log a paper record'),
   logState('cycle', 'Log cycle'),
   logState('visit', 'Log a visit'),
+  {
+    ...logState('visit', 'Log a visit: searching for a diagnosis'),
+    id: 'log-visit-diagnosis',
+    act: async (page) => {
+      // The sweep's vault has no dictionary, so give it just these entries. The
+      // module caches its index until the page reloads.
+      await page.evaluate(async () => {
+        const from = (path: string) => import(path)
+        const { loadDictionaryIndex } = await from('/src/lib/dictionary.ts')
+        const index = await loadDictionaryIndex()
+        for (const [code, name] of [
+          ['G62.9', 'Polyneuropathy, unspecified'],
+          ['G90.09', 'Other idiopathic peripheral autonomic neuropathy'],
+          ['G57', 'Neuropathy of lower limb'],
+        ]) {
+          index.set(`http://hl7.org/fhir/sid/icd-10-cm|${code}`, name)
+        }
+      })
+      await byId(page, 'visit-conditions-toggle').click()
+      await byId(page, 'visit-condition-0-name').fill('neurop')
+      await shown(page, 'visit-condition-0-matches')
+    },
+  },
   logState('work', 'Log work'),
   logState('result', 'Add a result: choose a test'),
   {
@@ -1097,6 +1241,41 @@ export const STATES: SweepState[] = [
   },
   { id: 'settings-security', area: 'settings', route: '/settings/security', title: 'Security' },
   { id: 'settings-sync', area: 'settings', route: '/settings/sync', title: 'Sync & devices' },
+  {
+    id: 'settings-add-device',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Add a device: unlock again',
+    act: async (page) => {
+      await byId(page, 'add-device').click()
+      await shown(page, 'add-device-passphrase')
+    },
+  },
+  {
+    id: 'settings-add-device-wrong',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Add a device: wrong passphrase',
+    act: async (page) => {
+      await byId(page, 'add-device').click()
+      await byId(page, 'add-device-passphrase').fill('not the passphrase')
+      await byId(page, 'add-device-show').click()
+      await shown(page, 'add-device-error')
+    },
+  },
+  {
+    id: 'settings-add-device-code',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Add a device: the QR and its one-time code',
+    note: 'A fresh code each run, for a synthetic identity.',
+    act: async (page) => {
+      await byId(page, 'add-device').click()
+      await byId(page, 'add-device-passphrase').fill(PASSPHRASE)
+      await byId(page, 'add-device-show').click()
+      await shown(page, 'add-device-qr')
+    },
+  },
   {
     id: 'settings-sync-connect',
     area: 'settings',

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { logEvent } from '../lib/events'
   import { setRegimen, setStatus, REGIMEN_ROUTES, REGIMEN_ROUTE_LABELS } from '../lib/curation'
-  import { planAddMedication, type AddMedicationFields } from '../lib/addMedication'
+  import { planAddMedication, type AddMedicationFields, type TakenMedication } from '../lib/addMedication'
   import { toLocalIso } from '../lib/time'
   import type { SummaryRow } from '../lib/summary'
   import Sheet from './Sheet.svelte'
@@ -12,12 +12,16 @@
   // everything that may change later.
   let {
     medications,
+    taken = null,
     onclose,
     onsaved,
     onedit,
   }: {
     /** The owner's folded medications, for the duplicate check. */
     medications: SummaryRow[]
+    /** Adding from "Taken recently": the name is the logged doses' own, so it is
+     * shown and not typed. */
+    taken?: TakenMedication | null
     onclose: () => void
     /** Re-read events and curation after the write; awaited before closing. */
     onsaved: () => Promise<void>
@@ -25,19 +29,23 @@
     onedit: (row: SummaryRow) => void
   } = $props()
 
+  // svelte-ignore state_referenced_locally -- a sheet is mounted per medication
+  const saved = taken?.row.regimen
+  // svelte-ignore state_referenced_locally
   let fields = $state<AddMedicationFields>({
     name: '',
-    dose: '',
-    schedule: '',
-    route: '',
-    as_needed: false,
-    started: '',
+    // The last amount logged is the likeliest dose, and it is there to change.
+    dose: saved?.dose ?? taken?.row.detail ?? '',
+    schedule: saved?.schedule ?? '',
+    route: saved?.route ?? '',
+    as_needed: saved?.as_needed ?? false,
+    started: saved?.started ?? '',
   })
   let saving = $state(false)
   let error = $state('')
 
   const today = toLocalIso(new Date()).slice(0, 10)
-  const plan = $derived(planAddMedication(fields, medications, new Date()))
+  const plan = $derived(planAddMedication(fields, medications, new Date(), taken))
 
   async function save() {
     if (plan.kind !== 'add') return
@@ -66,21 +74,26 @@
       void save()
     }}
   >
-    <h2 class="add-title">Add something you take</h2>
-    <p class="add-hint muted">
-      A medication or supplement you're on. To note a single dose you took, use the Meds log instead.
-    </p>
+    {#if taken}
+      <h2 class="add-title" data-testid="add-med-taken">Add {taken.row.label} to your list</h2>
+      <p class="add-hint muted">The doses you already logged will show under it.</p>
+    {:else}
+      <h2 class="add-title">Add something you take</h2>
+      <p class="add-hint muted">
+        A medication or supplement you're on. To note a single dose you took, use the Meds log instead.
+      </p>
 
-    <label class="add-field">
-      <span class="add-label">Name</span>
-      <input
-        type="text"
-        bind:value={fields.name}
-        placeholder="Magnesium glycinate"
-        autocomplete="off"
-        data-testid="add-med-name"
-      />
-    </label>
+      <label class="add-field">
+        <span class="add-label">Name</span>
+        <input
+          type="text"
+          bind:value={fields.name}
+          placeholder="Magnesium glycinate"
+          autocomplete="off"
+          data-testid="add-med-name"
+        />
+      </label>
+    {/if}
 
     {#if plan.kind === 'existing'}
       <div class="dup" data-testid="add-med-duplicate">
@@ -163,9 +176,26 @@
   }
 
   .check-field {
+    min-height: 44px;
     display: flex;
     align-items: center;
     gap: var(--space-2);
+  }
+
+  .check-field input {
+    flex: none;
+    width: 20px;
+    min-height: 20px;
+    margin: 0;
+  }
+
+  select {
+    min-height: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
   }
 
   .dup {
