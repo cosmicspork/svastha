@@ -59,6 +59,12 @@ export function fingerprint(ed25519Hex: string): string {
   return (ed25519Hex.match(/.{4}/g) ?? []).slice(0, 4).join(' ')
 }
 
+/** A key as spaced byte pairs, truncated: enough to compare two screens. The
+ * form Settings, Security shows. */
+export function keyPairs(hex: string, pairs = 8): string {
+  return (hex.match(/.{2}/g) ?? []).slice(0, pairs).join(' ') + '…'
+}
+
 /** Render an exchange code (or any app-generated URL, e.g. from
  * {@link exchangeLinkFor}) as an SVG QR string. Safe to inject via `{@html}`:
  * the input is always this app's own generated string (never arbitrary user

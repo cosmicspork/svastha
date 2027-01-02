@@ -703,6 +703,21 @@ credential id into theirs. The at-rest keyvault format lives entirely in the web
 client (`web/src/lib/keyvault.ts`); it is below the wire contract, so it needs no
 `spec/` or `CONTRACT_VERSION` change.
 
+**Adding a device by QR.** An unlocked device can hand its seed phrase and relay
+address to a new one, so nobody has to type 24 words. After the passphrase is
+entered again it shows a QR holding both, sealed as a `core` envelope under
+PBKDF2-SHA256 (600,000 iterations, a fresh salt) of a one-time code shown beside
+it and typed on the new device. The code is 15 random letters, about 68 bits:
+the QR can be photographed and guessed at offline with nothing to limit the
+tries, and a seed cannot be changed afterwards, so the code has to carry the
+strength a six-digit one could not. The envelope also names the identity's
+Ed25519 key, and the new device stores nothing until the seed it opened has
+derived that key. The screen closes after two minutes and when the app is left.
+That limits who can see it and does not revoke a copy: whoever has both the QR
+and the code has the seed. The relay is not involved, and the format
+(`web/src/lib/deviceHandoff.ts`) is below the wire contract, like the keyvault.
+Typing the phrase always remains possible.
+
 ## Sync and backup (web)
 
 Every signed event is sealed under the vault data key and pushed to the relay,

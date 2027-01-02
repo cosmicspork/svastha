@@ -17,16 +17,11 @@
     PasskeyCeremonyError,
   } from '../../lib/passkey'
   import Sheet from '../../components/Sheet.svelte'
+  import { keyPairs } from '../../lib/exchange'
   import { copySensitive } from '../../lib/clipboard'
 
-  /** Show a public key as spaced hex byte-groups, truncated — enough to eyeball
-   * a match, not the full 64-char key. */
-  function fingerprint(hex: string, groups = 8): string {
-    return (hex.match(/.{2}/g) ?? []).slice(0, groups).join(' ') + '…'
-  }
-
-  const ed25519 = $derived(session.identity ? fingerprint(session.identity.ed25519_public_hex) : '')
-  const x25519 = $derived(session.identity ? fingerprint(session.identity.x25519_public_hex) : '')
+  const ed25519 = $derived(session.identity ? keyPairs(session.identity.ed25519_public_hex) : '')
+  const x25519 = $derived(session.identity ? keyPairs(session.identity.x25519_public_hex) : '')
 
   let showingSeedForm = $state(false)
   let seedPassphrase = $state('')
