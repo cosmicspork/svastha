@@ -16,6 +16,7 @@
   import { focusedEventId } from '../lib/spine-focus'
   import { takenMedication, type TakenMedication } from '../lib/addMedication'
   import { navigate } from '../lib/router.svelte'
+  import { DetailPane } from '../lib/detail-pane.svelte'
   import SummarySection from '../components/SummarySection.svelte'
   import RowActionSheet from '../components/RowActionSheet.svelte'
   import AddMedicationSheet from '../components/AddMedicationSheet.svelte'
@@ -78,6 +79,15 @@
   // A filter searches the stopped ones too, so it opens them: otherwise the one
   // row it found reads as "not here".
   const showStopped = $derived(stoppedOpen || searching)
+
+  const detail = new DetailPane(() =>
+    [
+      shelves.unrouted,
+      ...shelves.shelves.map((s) => s.rows),
+      takenRecently,
+      showStopped ? shelves.past : [],
+    ].flatMap((rows) => rows.map((r) => r.key)),
+  )
 
   let action = $state<SummaryRow | null>(null)
   let adding = $state(false)
@@ -165,6 +175,7 @@
       </p>
     {/if}
     {#if hasAny}
+      <div class:md={detail.beside}>
       <div class="filter-row">
         <input
           type="search"
@@ -187,6 +198,7 @@
              heading would be a label for rows that have none. -->
         {#if shelves.unrouted.length > 0}
           <SummarySection
+            {detail}
             title="Needs a route"
             rows={shelves.unrouted}
             hueClass="cat-med"
@@ -207,6 +219,7 @@
 
         {#each shelves.shelves as shelf (shelf.route)}
           <SummarySection
+            {detail}
             title={REGIMEN_ROUTE_LABELS[shelf.route]}
             rows={shelf.rows}
             hueClass="cat-med"
@@ -225,6 +238,7 @@
              on one — nothing here is something the person is on. -->
         {#if takenRecently.length > 0}
           <SummarySection
+            {detail}
             title="Taken recently"
             rows={takenRecently}
             hueClass="cat-med"
@@ -266,6 +280,7 @@
                has no toggle, so a printed med list must carry the stopped ones. -->
           <div class="older" class:open={showStopped}>
             <SummarySection
+            {detail}
               title="Stopped"
               rows={shelves.past}
               hueClass="cat-med"
@@ -280,6 +295,7 @@
             />
           </div>
         {/if}
+      </div>
       </div>
     {/if}
   </div>
@@ -319,6 +335,16 @@
 
   .page-heading {
     margin: 0;
+  }
+
+  @media screen and (min-width: 720px) {
+    .toolbar {
+      justify-content: flex-end;
+    }
+
+    .page-heading {
+      margin-right: auto;
+    }
   }
 
   .print-btn {
