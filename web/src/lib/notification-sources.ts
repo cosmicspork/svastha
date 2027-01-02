@@ -14,7 +14,8 @@ import { get, put } from './db'
 import { pendingInvites, listShares } from './shared'
 import { getGrantMeta } from './grants'
 import { pendingProposals, refreshPendingProposals } from './proposals'
-import { listDoctorShares } from './doctorShare'
+import { describeCategories, listDoctorShares } from './doctorShare'
+import { allLiveLinks } from './curation'
 import { isEnabled, checkForUpdate } from './dictionary'
 
 /** Fan pending share invites into the inbox and keep them in sync as the list
@@ -73,8 +74,12 @@ export async function scanForNotifications(): Promise<void> {
   )
 
   try {
-    const shares = await listDoctorShares()
-    for (const n of deriveExpiringShareNotifications(shares, Date.now())) {
+    const live = [...(await allLiveLinks()).values()].flatMap((l) =>
+      l.ended
+        ? []
+        : [{ token: l.token, scopeDescription: l.label || describeCategories(l.categories), createdAt: l.created, expiresAt: l.ends }],
+    )
+    for (const n of deriveExpiringShareNotifications([...(await listDoctorShares()), ...live], Date.now())) {
       await addNotification(n)
     }
   } catch (err) {

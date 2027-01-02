@@ -504,3 +504,100 @@ async fn list_shares_requires_auth() {
         .unwrap();
     assert_eq!(unauthed.status(), StatusCode::UNAUTHORIZED);
 }
+
+// --- an ended share stays ended ---
+
+fn share_put(identity: &Identity, body: &[u8], at: u64, expires: u64) -> Request<Body> {
+    let mut put = signed(identity, "PUT", &share_path(TOKEN), body, at);
+    put.headers_mut().insert(
+        SHARE_EXPIRES_HEADER,
+        HeaderValue::from_str(&expires.to_string()).unwrap(),
+    );
+    put
+}
+
+#[tokio::test]
+async fn owner_put_replaces_a_live_share_and_renews_it() {
+    let shares = Arc::new(MemoryShareStore::new());
+    let app = router_with_shares(shares.clone());
+    let alice = Identity::from_seed(b"alice");
+    for (body, expires) in [(b"first", now() + 60), (b"again", now() + 6000)] {
+        let put = share_put(&alice, body, now(), expires);
+        let status = app.clone().oneshot(put).await.unwrap().status();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    match shares.get(TOKEN).await.unwrap() {
+        ShareState::Live {
+            sealed_bundle,
+            expires_at,
+            ..
+        } => {
+            assert_eq!(sealed_bundle, b"again");
+            assert!(expires_at > now() + 5000);
+        }
+        _ => panic!("expected a live share"),
+    }
+}
+
+/// A device that has not heard of the revocation must not reopen the link.
+#[tokio::test]
+async fn owner_put_over_a_revoked_share_is_gone() {
+    let app = router();
+    let alice = Identity::from_seed(b"alice");
+    let steps = [
+        (
+            share_put(&alice, b"first", now(), now() + 600),
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            signed(&alice, "DELETE", &share_path(TOKEN), b"", now()),
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            share_put(&alice, b"late", now(), now() + 600),
+            StatusCode::GONE,
+        ),
+        (unauth_get(TOKEN), StatusCode::GONE),
+    ];
+    for (request, expected) in steps {
+        assert_eq!(
+            app.clone().oneshot(request).await.unwrap().status(),
+            expected
+        );
+    }
+    let list = app
+        .oneshot(signed(&alice, "GET", "/v0/shares", b"", now()))
+        .await
+        .unwrap();
+    assert!(list_shares_tokens(&body_bytes(list).await).is_empty());
+}
+
+/// Whether or not anyone fetched it since, a lapsed share is over.
+#[tokio::test]
+async fn owner_put_over_an_expired_share_is_gone() {
+    for fetched in [false, true] {
+        let app = router();
+        let alice = Identity::from_seed(b"alice");
+        let first = share_put(&alice, b"first", now(), now() - 10);
+        let status = app.clone().oneshot(first).await.unwrap().status();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        if fetched {
+            app.clone().oneshot(unauth_get(TOKEN)).await.unwrap();
+        }
+        let late = share_put(&alice, b"late", now(), now() + 600);
+        let status = app.clone().oneshot(late).await.unwrap().status();
+        assert_eq!(status, StatusCode::GONE, "fetched: {fetched}");
+        let get = app.oneshot(unauth_get(TOKEN)).await.unwrap();
+        assert_eq!(get.status(), StatusCode::GONE, "fetched: {fetched}");
+    }
+}
+
+/// How an app knows that it can offer a link it keeps updating.
+#[tokio::test]
+async fn info_says_ended_shares_stay_ended() {
+    let info = Request::builder().uri("/v0/info").body(Body::empty());
+    let resp = router().oneshot(info.unwrap()).await.unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body_bytes(resp).await).unwrap();
+    let features = json["features"].as_array().unwrap();
+    assert!(features.iter().any(|f| f == "share-final"));
+}
