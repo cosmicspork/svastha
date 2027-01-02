@@ -96,24 +96,20 @@
     <dt>Source</dt>
     <dd>{source_}</dd>
   </div>
-  {#if sourceDoc}
+  {#if sourceDoc && onOpenSourceDoc}
     <div class="row">
       <dt>Document</dt>
-      {#if onOpenSourceDoc}
-        <dd class="doc-cell">
-          <button
-            type="button"
-            class="source-doc tonal"
-            onclick={onOpenSourceDoc}
-            data-testid="spine-entry-source-doc"
-          >
-            View source document
-          </button>
-          <span class="doc data muted">{shortenSha(sourceDoc)}</span>
-        </dd>
-      {:else}
-        <dd class="doc data">{sourceDoc}</dd>
-      {/if}
+      <dd class="doc-cell">
+        <button
+          type="button"
+          class="source-doc tonal"
+          onclick={onOpenSourceDoc}
+          data-testid="spine-entry-source-doc"
+        >
+          View source document
+        </button>
+        <span class="doc data muted">{shortenSha(sourceDoc)}</span>
+      </dd>
     </div>
   {/if}
   {@render children?.()}

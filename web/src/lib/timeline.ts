@@ -22,8 +22,10 @@ import {
 } from './codes'
 import { categorize, type Category } from './category'
 import { buildCodeNameIndex, resolveDisplay } from './code-names'
+import { asPrescribed, renderDosage } from './dosage'
 import type { EventKind } from './drafts'
 import type { StoredEvent } from './events'
+import { friendlySource } from './provenance'
 import { dayKey, formatDay } from './time'
 
 /** The first event's raw provenance/coding, carried through for the spine
@@ -71,6 +73,10 @@ export interface TimelineEntry {
    * (a shortened coding, or the provenance source). Undefined when the label
    * already says everything. */
   hint?: string
+  /** How often this record says the medication is taken. This entry's own sig,
+   * never the owner's current schedule: the entry is dated, and today's schedule
+   * under an old date would misstate what was prescribed then. */
+  frequency?: string
   /** First-event provenance/coding for the inline detail panel. */
   detail: EntryDetail
   /** Symptom severity >= 7 — the amber correlation marker. */
@@ -300,7 +306,7 @@ function formatTogether(
   events: Ev[],
   nameIndex: Map<string, string>,
   dictionary: Map<string, string>,
-): { label: string; value: string; flare: false } {
+): { label: string; value: string; frequency?: string; flare: false } {
   const named = events
     .map((e) => {
       const coded = e.value && 'coded' in e.value ? e.value.coded : null
@@ -312,19 +318,22 @@ function formatTogether(
         textOf(e) ??
         e.kind.replace(/_/g, ' ')
       const q = quantityOf(e)
-      return q ? `${name} ${renderQuantity(q)}` : name
+      const sig = e.value && 'dosage' in e.value ? renderDosage(e.value.dosage) : ''
+      return { label: q ? `${name} ${renderQuantity(q)}` : name, sig: sig && `${name} ${sig}` }
     })
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => a.label.localeCompare(b.label))
   const rest = named.length - NAMED_TOGETHER
-  const label = named.slice(0, NAMED_TOGETHER).join(', ') + (rest > 0 ? ` and ${rest} more` : '')
-  return { label, value: '', flare: false }
+  const shown = named.slice(0, NAMED_TOGETHER)
+  const label = shown.map((n) => n.label).join(', ') + (rest > 0 ? ` and ${rest} more` : '')
+  const sigs = shown.map((n) => n.sig).filter(Boolean)
+  return { label, value: '', ...(sigs.length > 0 ? { frequency: asPrescribed(sigs.join(' · ')) } : {}), flare: false }
 }
 
 function formatMedOrFood(
   events: Ev[],
   nameIndex: Map<string, string>,
   dictionary: Map<string, string>,
-): { label: string; value: string; hint?: string; flare: false } {
+): { label: string; value: string; hint?: string; frequency?: string; flare: false } {
   // Per-item events carry no sequence (the store returns id order, i.e.
   // hash order), so sort for a stable join rather than a shuffling one.
   const texts = events
@@ -344,7 +353,14 @@ function formatMedOrFood(
   const q = quantityOf(first)
   const coding = first.code ? `${shortenSystem(first.code.system)} ${first.code.code}` : null
   const hint = coding && coding !== label ? coding : undefined
-  return { label, value: q ? renderQuantity(q) : '', hint, flare: false }
+  const sig = first.value && 'dosage' in first.value ? renderDosage(first.value.dosage) : ''
+  return {
+    label,
+    value: q ? renderQuantity(q) : '',
+    hint,
+    ...(sig ? { frequency: asPrescribed(sig) } : {}),
+    flare: false,
+  }
 }
 
 /** Entries named on one timeline row before the rest are counted. */
@@ -434,7 +450,7 @@ function formatGroup(
       const source = first.provenance.source
       let hint: string | undefined
       if (coding && coding !== label) hint = coding
-      else if (source && source !== 'self' && source !== label) hint = source
+      else if (source && source !== 'self') hint = friendlySource(source)
 
       return { label, value, hint, flare: false }
     }

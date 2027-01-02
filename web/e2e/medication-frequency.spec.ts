@@ -122,6 +122,31 @@ test('frequency chain on the summary, medications page and pharmacy list', async
   await expect(pharm('Warfarin').getByTestId('pharmacy-sig')).toHaveCount(0)
 })
 
+test('the timeline entry states the frequency the summary does', async ({ page }) => {
+  await onboardViaUI(page)
+  await page.evaluate(
+    async ({ rxnorm, none }) => {
+      const { logEvent } = await import('/src/lib/events.ts')
+      await logEvent([
+        {
+          kind: 'medication_statement',
+          code: { system: rxnorm, code: '29046', display: 'Lisinopril' },
+          effective_at: '2024-02-01T00:00:00+00:00',
+          value: { dosage: { ...none, frequency: '2', period: '1', period_unit: 'd', when: 'AC' } },
+        },
+      ])
+    },
+    { rxnorm: RXNORM, none: NO_DOSAGE_FIELDS },
+  )
+  await page.evaluate(() => (window.location.hash = '#/summary'))
+  const onSummary = await row(page, 'Lisinopril').getByTestId('summary-frequency').innerText()
+  expect(onSummary).toBe('As prescribed: twice daily, before meals')
+
+  await page.evaluate(() => (window.location.hash = '#/timeline'))
+  const entry = page.getByTestId('spine-entry').filter({ hasText: 'Lisinopril' })
+  await expect(entry.getByTestId('spine-entry-frequency')).toHaveText(onSummary)
+})
+
 test('a doctor-share recipient sees the record dosage and a plain gap', async ({ browser }) => {
   const ownerContext = await browser.newContext()
   const owner = await ownerContext.newPage()

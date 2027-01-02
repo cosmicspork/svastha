@@ -1,41 +1,41 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { renderSVG } from 'uqr'
+  import { toLocalIso } from '../lib/time'
   import Sheet from './Sheet.svelte'
   import ClinicianSummary from './ClinicianSummary.svelte'
   import PharmacyMedList from './PharmacyMedList.svelte'
+  import WatchedMeasures from './WatchedMeasures.svelte'
   import type { RelayClient } from '../lib/relay'
   import { normalizeRelayUrl } from '../lib/relay'
   import { session } from '../lib/session.svelte'
   import { isMedicationOnlyBundle } from '../lib/shareRecipient'
-  import { allEvents, type StoredEvent } from '../lib/events'
   import { CATEGORIES, CATEGORY_META, isMedicationEvent, type Category } from '../lib/category'
   import {
-    allCurationByPrefix,
-    loadHiddenIds,
+    LIVE_MONTHS,
     statusMapFrom,
     nameMapFrom,
     regimenMapFrom,
     allergyMapFrom,
     priorityMapFrom,
     targetMapFrom,
-    hiddenConceptsFrom,
-    type SignedCurationRecord,
+    type LiveMonths,
   } from '../lib/curation'
   import {
-    applyMedScope,
     createDoctorShare,
-    curationForBundle,
+    describeCategories,
+    loadShareSource,
     resolveShareScope,
-    filterEventsForScope,
-    shareableEvents,
+    selectForShare,
+    shareLink,
     referencedAttachmentShas,
     referencedDocumentShas,
     EXPIRY_CHOICES,
     DEFAULT_EXPIRY_DAYS,
-    type DoctorShareRecord,
     type ShareScope,
+    type ShareSource,
   } from '../lib/doctorShare'
+  import { createLiveLink, liveReach, liveScope, LIVE_MAX_DAYS, RELAY_TOO_OLD } from '../lib/liveShare'
   import { createFileShare, recordFileShare, type FileShareExport } from '../lib/fileShare'
   import { downloadBlob } from '../lib/export'
   import { buildSummary, curationKey } from '../lib/summary'
@@ -88,14 +88,7 @@
   const relayOrigin = normalizeRelayUrl(relayUrl)
   const appOrigin = window.location.origin
 
-  let events = $state<StoredEvent[]>([])
-  // The owner's concept status/name curation, loaded once. `status:` records
-  // decide which meds are past (excluded by default), and both namespaces are
-  // narrowed to the in-scope concepts and carried in the bundle so the recipient
-  // sees the same Current/Stopped + Active/Resolved grouping and name overrides.
-  let curationRecords = $state<SignedCurationRecord[]>([])
-  // Event ids the owner has hidden; see `visible` below.
-  let hiddenIds = $state<Set<string>>(new Set())
+  let source = $state.raw<ShareSource>({ events: [], curation: [] })
 
   // --- scope ---
   // The chip row is the ordinary (non-sensitive) categories; the opt-in group
@@ -126,6 +119,24 @@
   let expiryDays = $state<number>(DEFAULT_EXPIRY_DAYS)
   let showPreview = $state(false)
 
+  // 'link' goes through the relay; 'file' is handed over without one.
+  let delivery = $state<'link' | 'file'>(relay ? 'link' : 'file')
+
+  // --- a live link: one that the owner's devices keep current ---
+  let keepCurrent = $state(false)
+  // null until the relay has said whether it can; see RelayClient.endsForGood.
+  let relayCan = $state<boolean | null>(null)
+  let label = $state('')
+  let months = $state<LiveMonths>(null)
+  const dayFromNow = (days: number): string => {
+    const d = new Date()
+    return toLocalIso(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, 12)).slice(0, 10)
+  }
+  const [firstEnd, lastEnd] = [dayFromNow(1), dayFromNow(LIVE_MAX_DAYS)]
+  let endsOn = $state(dayFromNow(90))
+  const endsOnValid = $derived(endsOn >= firstEnd && endsOn <= lastEnd)
+  const live = $derived(delivery === 'link' && keepCurrent)
+
   function toggle(cat: Category) {
     const next = new Set(selected)
     if (next.has(cat)) next.delete(cat)
@@ -144,7 +155,7 @@
 
   /** The scope this create will use: the controls, or — when locked — the
    * preset alone, so nothing behind the lock can widen it. */
-  const scope = $derived<ShareScope>(
+  const snapshotScope = $derived<ShareScope>(
     resolveShareScope({
       locked: lockScope,
       preset: presetCategories ?? null,
@@ -154,34 +165,29 @@
       toDate,
     }),
   )
+  const liveMonths = $derived(lockScope ? null : months)
+  const scope = $derived(
+    live && snapshotScope.categories
+      ? liveScope({ categories: snapshotScope.categories, months: liveMonths }, new Date())
+      : snapshotScope,
+  )
   const categories = $derived(scope.categories)
   // Nothing chosen — not "everything". The create button disables and says so
   // rather than falling through to a share that carries the whole record.
   const nothingSelected = $derived(categories === null)
 
-  // A hidden entry — or any event of a hidden concept — cannot reach a share
-  // bundle. Hiding is how someone takes it off their own screens, and a share
-  // that carried it anyway would hand a stranger what the owner had already put
-  // away. Applied before the scope filter, so the count, the preview, the
-  // carried curation and both delivery paths all see one visible set.
-  // Guaranteed by e2e/doctor-share.spec.ts's "a hidden entry never reaches the
-  // bundle" and "a hidden problem never reaches the bundle".
-  const hiddenConcepts = $derived(hiddenConceptsFrom(priorityMapFrom(curationRecords)))
-  const visible = $derived(shareableEvents(events, hiddenIds, hiddenConcepts))
-  // Short-circuit the empty selection to no events (rather than leaning on
+  // Short-circuit the empty selection to nothing (rather than leaning on
   // filterEventsForScope's null = all-non-sensitive fallback) so the count and
   // preview never imply data a disabled create couldn't send.
-  const filtered = $derived(nothingSelected ? [] : filterEventsForScope(visible, scope))
-  const statuses = $derived(statusMapFrom(curationRecords))
-  // The scoped subset the bundle actually carries: the category/date filter,
-  // then the meds-scope filter (past meds dropped unless opted in).
-  const scopedEvents = $derived(applyMedScope(filtered, statuses, includePastMeds))
-  // The status/name/regimen/pin records that ride along: narrowed to the concepts
-  // present in `scopedEvents`, so nothing about an excluded concept leaks.
-  // Note the order — `scopedEvents` is already past-meds-filtered, so a past
-  // med's regimen is dropped here with its events rather than hinting at a
-  // medication the share left out.
-  const carriedCuration = $derived(curationForBundle(scopedEvents, curationRecords))
+  const selection = $derived(
+    nothingSelected ? { events: [], curation: [] } : selectForShare(source, scope, includePastMeds),
+  )
+  // The same subset and overlay reach the count, the preview and every way of
+  // sending it. Hidden things are in none of them, which e2e/doctor-share.spec.ts
+  // holds ("a hidden entry never reaches the bundle", "a hidden problem never
+  // reaches the bundle").
+  const scopedEvents = $derived(selection.events)
+  const carriedCuration = $derived(selection.curation)
   // The preview shows exactly the overlay the recipient will get.
   const previewStatus = $derived(statusMapFrom(carriedCuration))
   const previewNames = $derived(nameMapFrom(carriedCuration))
@@ -200,14 +206,15 @@
       priority: previewPriority,
     }),
   )
-  // Whether the meds-scope toggle is relevant: only when medications are in the
-  // selection (and there is at least one past med to include or exclude).
-  const hasPastMeds = $derived(
-    statuses.size > 0 &&
-      filtered.some(
-        (se) => isMedicationEvent(se.event) && statuses.get(curationKey(se.event)) === 'inactive',
-      ),
-  )
+  // Whether the meds-scope toggle is relevant: only when there is at least one
+  // past med in the selection to include or exclude.
+  const hasPastMeds = $derived.by(() => {
+    if (nothingSelected) return false
+    const statuses = statusMapFrom(source.curation)
+    return selectForShare(source, scope, true).events.some(
+      (se) => isMedicationEvent(se.event) && statuses.get(curationKey(se.event)) === 'inactive',
+    )
+  })
   // Paper records and imported source documents both travel inside the share
   // bundle (their bytes are inlined), so surface both counts honestly — they're
   // what can push a share toward the relay's size cap.
@@ -218,34 +225,16 @@
   // differ, and a description sourced from the controls would name data the
   // share does not carry.
   const scopeDescription = $derived.by(() => {
-    const resolved = new Set(categories ?? [])
-    const allNonSensitive = nonSensitiveCategories.every((c) => resolved.has(c))
-    const onSensitive = sensitiveCategories.filter((c) => resolved.has(c))
-    const offSensitive = sensitiveCategories.filter((c) => !resolved.has(c))
-    const label = (c: Category) => CATEGORY_META[c].label
-
-    let cats: string
-    if (allNonSensitive && offSensitive.length === 0) {
-      // Every category, sensitive included — "All categories" is then honest.
-      cats = 'All categories'
-    } else {
-      let start = ''
-      if (allNonSensitive) start = `All categories except ${offSensitive.map(label).join(', ')}`
-      else if (resolved.size > 0)
-        start = CATEGORIES.filter((c) => resolved.has(c) && !CATEGORY_META[c].sensitive)
-          .map(label)
-          .join(', ')
-      const on = onSensitive.map(label)
-      if (on.length > 0) cats = start ? `${start} · plus ${on.join(', ')}` : on.join(', ')
-      else cats = start
-    }
-
     let dates = 'all dates'
-    if (scope.fromIso && scope.toIso) dates = `${fromDate} to ${toDate}`
+    if (live) dates = liveReach(liveMonths)
+    else if (scope.fromIso && scope.toIso) dates = `${fromDate} to ${toDate}`
     else if (scope.fromIso) dates = `from ${fromDate}`
     else if (scope.toIso) dates = `through ${toDate}`
-    return `${cats}; ${dates}`
+    return `${describeCategories(categories ?? [])}; ${dates}`
   })
+
+  const endDay = (day: string): string =>
+    new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
 
   function optinSubcopy(cat: Category): string {
     const prefix = cat === 'mind' ? 'Mood and gratitude. ' : ''
@@ -253,16 +242,14 @@
   }
 
   // --- delivery: a relay link (the shipped path) or a handed-over file ---
-  // Default 'link' keeps the existing flow untouched; 'file' is the relay-less
-  // export. The passphrase toggle is ON by default (the owner's decision): a
+  // The passphrase toggle is ON by default (the owner's decision): a
   // file at rest stays ciphertext unless the owner deliberately embeds the key.
-  let delivery = $state<'link' | 'file'>(relay ? 'link' : 'file')
   let usePassphrase = $state(true)
 
   // --- create / result ---
   let busy = $state(false)
   let error = $state('')
-  let result = $state<{ link: string; record: DoctorShareRecord } | null>(null)
+  let result = $state<{ link: string; description: string; live: boolean } | null>(null)
   let copied = $state(false)
 
   // File-share result: the exported file plus its once-shown passphrase.
@@ -311,17 +298,32 @@
     busy = true
     error = ''
     try {
-      const { record, link } = await createDoctorShare({
-        relay,
-        identity: session.identity,
-        events: scopedEvents,
-        curation: carriedCuration,
-        scopeDescription,
-        expiryDays,
-        appOrigin,
-        relayOrigin,
-      })
-      result = { link, record }
+      if (live) {
+        const { link } = await createLiveLink({
+          relay,
+          identity: session.identity,
+          relayOrigin,
+          label,
+          categories: categories ?? [],
+          months: liveMonths,
+          pastMeds: includePastMeds,
+          // Through the end of that day, here.
+          ends: new Date(`${endsOn}T23:59:59`).toISOString(),
+        })
+        result = { link: shareLink(link, appOrigin), description: scopeDescription, live }
+      } else {
+        const { record, link } = await createDoctorShare({
+          relay,
+          identity: session.identity,
+          events: scopedEvents,
+          curation: carriedCuration,
+          scopeDescription,
+          expiryDays,
+          appOrigin,
+          relayOrigin,
+        })
+        result = { link, description: record.scopeDescription, live }
+      }
       oncreated?.()
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not create the share.'
@@ -344,31 +346,22 @@
   }
 
   onMount(async () => {
-    ;[events, curationRecords, hiddenIds] = await Promise.all([
-      allEvents(),
-      // Every namespace a share may carry must be loaded here: `curationForBundle`
-      // narrows this list, it does not fetch, so a namespace missing from this
-      // read is silently carried as nothing. Keep it in step with
-      // doctorShare.ts's `BUNDLE_CURATION_PREFIXES`.
-      Promise.all([
-        allCurationByPrefix('status:'),
-        allCurationByPrefix('name:'),
-        allCurationByPrefix('regimen:'),
-        allCurationByPrefix('allergy:'),
-        // Also the source of the hidden-concept filter above, not only of the
-        // pinned records that ride along.
-        allCurationByPrefix('priority:'),
-        allCurationByPrefix('target:'),
-      ]).then((namespaces) => namespaces.flat() as SignedCurationRecord[]),
-      loadHiddenIds(),
-    ])
+    source = await loadShareSource()
+  })
+  onMount(async () => {
+    relayCan = (await relay?.endsForGood().catch(() => null)) ?? null
   })
 </script>
 
 <Sheet {onclose}>
   {#if result}
-    <h2>Share ready</h2>
-    <p class="muted">{result.record.scopeDescription}</p>
+    <h2>{result.live ? 'Live link ready' : 'Share ready'}</h2>
+    <p class="muted">{result.description}</p>
+    {#if result.live}
+      <p class="muted" data-testid="share-live-ready">
+        The same link and QR show newer entries as your devices update it, until {endDay(endsOn)}.
+      </p>
+    {/if}
 
     <!-- App-generated link, never user input; the string is a URL this app just
          built, so there is nothing here for a hostile value to exploit. -->
@@ -473,6 +466,49 @@
           expiry, and it cannot be revoked once handed over.
         {/if}
       </p>
+
+      {#if delivery === 'link'}
+        <div class="optin">
+          <button
+            type="button"
+            role="switch"
+            class="optin-row"
+            aria-checked={keepCurrent}
+            disabled={relayCan !== true}
+            onclick={() => {
+              keepCurrent = !keepCurrent
+              showPreview = false
+            }}
+            data-testid="share-keep-current"
+          >
+            <span class="optin-text">
+              <span class="optin-name">Keep this link current</span>
+              <span class="optin-sub muted" data-testid="share-keep-current-note">
+                {#if relayCan === false}
+                  {RELAY_TOO_OLD}
+                {:else if relayCan === null}
+                  Your relay has not answered, so this is not available yet.
+                {:else}
+                  The same link and QR show newer entries until you revoke it or it ends.
+                {/if}
+              </span>
+            </span>
+            <span class="switch" aria-hidden="true"><span class="knob"></span></span>
+          </button>
+        </div>
+        {#if live}
+          <p class="hint muted">
+            It updates while one of your devices is open and syncing, so it is not real-time, and the page tells the
+            doctor when it was last updated. If none of them is opened for 30 days, the link ends. What you hide later
+            is gone from the next update.
+          </p>
+          <label class="field">
+            Who is it for?
+            <input type="text" maxlength="80" placeholder="Dr. Rao" bind:value={label} data-testid="share-live-label" />
+          </label>
+          <p class="hint muted">Only for your own list. The doctor does not see it.</p>
+        {/if}
+      {/if}
     </section>
 
     <section class="stack">
@@ -483,6 +519,31 @@
              read as something the reader could still change. -->
         <p class="locked-scope" data-testid="share-scope-locked">{scopeDescription}</p>
       {:else}
+        {#if live}
+          <div class="seg" role="group" aria-label="How far back">
+            {#each LIVE_MONTHS as choice (choice)}
+              <button
+                type="button"
+                aria-pressed={months === choice}
+                onclick={() => {
+                  months = choice
+                  showPreview = false
+                }}
+                data-testid="share-months-{choice ?? 'all'}"
+              >
+                {choice === null ? 'All dates' : `${choice} months`}
+              </button>
+            {/each}
+          </div>
+          <p class="hint muted">
+            {#if months === null}
+              Everything in the categories below, whenever it is from.
+            {:else}
+              The last {months} months, moving with the calendar. A medication or problem first recorded before then, or
+              with no date, is left out.
+            {/if}
+          </p>
+        {:else}
         <div class="dates">
         <label>
           From
@@ -504,6 +565,7 @@
         </label>
       </div>
       <p class="hint muted">Leave dates empty for your whole history.</p>
+        {/if}
 
       <div class="chips" role="group" aria-label="Categories">
         {#each nonSensitiveCategories as cat (cat)}
@@ -583,7 +645,22 @@
       {/if}
     </section>
 
-    {#if delivery === 'link'}
+    {#if live}
+      <section class="stack">
+        <h3>Link ends</h3>
+        <input
+          type="date"
+          aria-label="Link ends on"
+          min={firstEnd}
+          max={lastEnd}
+          bind:value={endsOn}
+          data-testid="share-live-ends"
+        />
+        {#if !endsOnValid}
+          <p class="hint warn" data-testid="share-live-ends-invalid">Choose a day within the next year.</p>
+        {/if}
+      </section>
+    {:else if delivery === 'link'}
       <section class="stack">
         <h3>Link expires</h3>
         <div class="seg" style:max-width="18rem">
@@ -653,6 +730,7 @@
       {#if showPreview}
         <div class="preview" data-testid="share-preview">
           {#key scopedEvents}
+            {#if live}<WatchedMeasures events={scopedEvents} priority={previewPriority} targets={previewTargets} />{/if}
             {#if isMedicationOnlyBundle(scopedEvents)}
               <!-- Same branch the recipient takes (ShareView), so "Preview what
                    they see" stays literally true for a meds-only share. -->
@@ -667,6 +745,7 @@
               <ClinicianSummary
                 events={scopedEvents}
                 readonly
+                medicationsFirst={live}
                 status={previewStatus}
                 names={previewNames}
                 regimen={previewRegimen}
@@ -688,11 +767,11 @@
       {#if delivery === 'link'}
         <button
           class="primary"
-          disabled={busy || scopedEvents.length === 0}
+          disabled={busy || scopedEvents.length === 0 || (live && !endsOnValid)}
           onclick={create}
           data-testid="share-create"
         >
-          Create share
+          {live ? 'Create live link' : 'Create share'}
         </button>
       {:else}
         <button
@@ -752,6 +831,22 @@
   .dates input {
     width: 100%;
     max-width: 100%;
+  }
+
+  .field {
+    display: block;
+    margin-top: var(--space-3);
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+
+  .field input {
+    width: 100%;
+  }
+
+  .optin-row:disabled {
+    opacity: 1;
+    cursor: default;
   }
 
   .hint {
