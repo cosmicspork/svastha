@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildTimeline } from '../timeline'
+import { buildSummary, medicationFrequency } from '../summary'
 import { dayKey } from '../time'
 import type { StoredEvent } from '../events'
 import { MOOD, MOOD_NOTE, GRATITUDE, CYCLE_START, CYCLE_END, CYCLE_FLOW, CYCLE_CLOTS, LOINC, UCUM } from '../codes'
@@ -171,6 +172,43 @@ describe('buildTimeline: med/food/note formatting', () => {
     const entry = buildTimeline(events, 'all')[0].entries[0]
     expect(entry.label).toBe('Metformin 500 MG')
     expect(entry.value).toBe('500 mg')
+  })
+
+  it.each([
+    ['a free-text sig', { text: '1 tab BID' }, 'As prescribed: 1 tab BID'],
+    [
+      'structured timing',
+      { frequency: '2', period: '1', period_unit: 'd' as const, when: 'AC' },
+      'As prescribed: twice daily, before meals',
+    ],
+    ['a bare dose', { dose: { value: '5', unit: { system: UCUM, code: 'mg' } } }, undefined],
+  ])('states how often for %s, in the words the summary uses', (_name, dosage, expected) => {
+    const events = [
+      ev({
+        kind: 'medication_statement',
+        effective_at: at,
+        code: { system: 'http://www.nlm.nih.gov/research/umls/rxnorm', code: '6809', display: 'Metformin' },
+        value: { dosage },
+      }),
+    ]
+    expect(buildTimeline(events, 'all')[0].entries[0].frequency).toBe(expected)
+    const onSummary = medicationFrequency(buildSummary(events).medications[0])
+    expect(onSummary).toEqual(expected ? { kind: 'prescribed', text: expected } : { kind: 'missing' })
+  })
+
+  it('keeps what an older record said when a later one says otherwise', () => {
+    const code = { system: 'http://www.nlm.nih.gov/research/umls/rxnorm', code: '6809', display: 'Metformin' }
+    const events = [
+      ev({ kind: 'medication_statement', effective_at: at, code, value: { dosage: { text: 'once daily' } } }),
+      ev({
+        kind: 'medication_statement',
+        effective_at: '2026-02-01T10:00:00+00:00',
+        code,
+        value: { dosage: { text: 'twice daily' } },
+      }),
+    ]
+    const entries = buildTimeline(events, 'all').flatMap((d) => d.entries)
+    expect(entries.map((e) => e.frequency)).toEqual(['As prescribed: twice daily', 'As prescribed: once daily'])
   })
 
   it('files a medication dose under meds, like a med entry', () => {

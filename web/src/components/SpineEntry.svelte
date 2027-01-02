@@ -158,6 +158,9 @@
         {#if entry.value}
           <span class="value data">{entry.value}</span>
         {/if}
+        {#if entry.frequency}
+          <span class="frequency muted" data-testid="spine-entry-frequency">{entry.frequency}</span>
+        {/if}
       </span>
       <span class="trail">
         {#if recordedTime}
@@ -384,6 +387,15 @@
     min-width: 0;
     word-break: normal;
     overflow-wrap: anywhere;
+  }
+
+  /* A line of its own: a sig is a sentence, and beside the name it would push
+     the dose around. */
+  .frequency {
+    flex: 1 0 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
   }
 
   .time {

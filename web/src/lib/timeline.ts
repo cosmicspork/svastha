@@ -22,6 +22,7 @@ import {
 } from './codes'
 import { categorize, type Category } from './category'
 import { buildCodeNameIndex, resolveDisplay } from './code-names'
+import { asPrescribed, renderDosage } from './dosage'
 import type { EventKind } from './drafts'
 import type { StoredEvent } from './events'
 import { dayKey, formatDay } from './time'
@@ -71,6 +72,10 @@ export interface TimelineEntry {
    * (a shortened coding, or the provenance source). Undefined when the label
    * already says everything. */
   hint?: string
+  /** How often this record says the medication is taken. This entry's own sig,
+   * never the owner's current schedule: the entry is dated, and today's schedule
+   * under an old date would misstate what was prescribed then. */
+  frequency?: string
   /** First-event provenance/coding for the inline detail panel. */
   detail: EntryDetail
   /** Symptom severity >= 7 — the amber correlation marker. */
@@ -261,7 +266,7 @@ function formatMedOrFood(
   events: Ev[],
   nameIndex: Map<string, string>,
   dictionary: Map<string, string>,
-): { label: string; value: string; hint?: string; flare: false } {
+): { label: string; value: string; hint?: string; frequency?: string; flare: false } {
   // Per-item events carry no sequence (the store returns id order, i.e.
   // hash order), so sort for a stable join rather than a shuffling one.
   const texts = events
@@ -280,7 +285,14 @@ function formatMedOrFood(
   const q = quantityOf(first)
   const coding = first.code ? `${shortenSystem(first.code.system)} ${first.code.code}` : null
   const hint = coding && coding !== label ? coding : undefined
-  return { label, value: q ? renderQuantity(q) : '', hint, flare: false }
+  const sig = first.value && 'dosage' in first.value ? renderDosage(first.value.dosage) : ''
+  return {
+    label,
+    value: q ? renderQuantity(q) : '',
+    hint,
+    ...(sig ? { frequency: asPrescribed(sig) } : {}),
+    flare: false,
+  }
 }
 
 /** Results named on one timeline row before the rest are counted. */
