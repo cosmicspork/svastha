@@ -40,6 +40,12 @@ test('captures a photo and a PDF in one record and views both', async ({ page })
     await page.getByTestId('viewer-next').click()
     await expect(image).toBeVisible()
   }
+
+  // Beside a wide list the record is already shown, with its own way in.
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('viewer-counter')).toHaveCount(0)
+  await page.getByTestId('spine-entry-open-pages').click()
+  await expect(page.getByTestId('viewer-counter')).toContainText('of 2')
 })
 
 test('rejects an oversize PDF at pick time and adds nothing', async ({ page }) => {

@@ -48,6 +48,12 @@
     padding: 0;
   }
 
+  @media screen and (min-width: 720px) {
+    ul {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    }
+  }
+
   p {
     font-size: var(--text-sm);
   }
