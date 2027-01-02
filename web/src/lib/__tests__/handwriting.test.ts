@@ -26,7 +26,7 @@ import { ImageConsentError, recordImageConsent, revokeImageConsent, saveConfig, 
 import { listProposals, removeProposal } from '../proposals'
 import { proposeFromTranscript, readAndPropose, UnreadableAnswerError, UnsurePageError } from '../read-page'
 import { searchEvents } from '../search'
-import { buildTimeline } from '../timeline'
+import { buildTimeline, hideIds } from '../timeline'
 import { transcriptsByPage, withoutReplacedTranscripts } from '../transcripts'
 import { del } from '../db'
 
@@ -180,6 +180,31 @@ describe('a saved transcript', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0].label).toBe('Prescription')
     expect(entries[0].eventIds[0]).toBe(before.eventIds[0])
+  })
+
+  // A correction hides the transcript it replaces, and a row hides with any of
+  // its events.
+  it('leaves the document showing when its transcript is corrected', async () => {
+    await save(['Tab Telmisartan 40 mg'])
+    await save(['Tab Telmisartan 80 mg'])
+    const hidden = await loadHiddenIds()
+    expect(hidden.size).toBe(1)
+    const [entry] = buildTimeline(await allEvents(), 'all', new Map(), { hidden, labels: new Map() })[0].entries
+    expect(entry.hidden).toBe(false)
+    expect(entry.label).toBe('Prescription')
+  })
+
+  // Showing the row again would otherwise bring back every replaced transcript.
+  it('is left alone when the document is hidden and shown again', async () => {
+    await save(['Tab Telmisartan 40 mg'])
+    const [entry] = buildTimeline(await allEvents(), 'all')[0].entries
+    const transcript = transcriptsByPage(await allEvents(), new Set()).get(sha)!
+    expect(hideIds(entry)).toHaveLength(2)
+    expect(hideIds(entry)).not.toContain(transcript.id)
+
+    const hidden = new Set(hideIds(entry))
+    const [after] = buildTimeline(await allEvents(), 'all', new Map(), { hidden, labels: new Map() })[0].entries
+    expect(after.hidden).toBe(true)
   })
 
   it('is not offered as a note to write again', async () => {

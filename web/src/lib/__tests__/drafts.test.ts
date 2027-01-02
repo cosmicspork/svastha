@@ -286,6 +286,25 @@ describe('visitProceduresDrafts', () => {
   })
 })
 
+describe('coded visit rows', () => {
+  const asthma = { system: 'http://snomed.info/sct', code: '195967001', display: 'Asthma' }
+
+  it('records the picked code with its name, and no free text beside it', () => {
+    expect(visitConditionsDrafts([{ name: 'Asthma', code: asthma }], AT)).toEqual([
+      { kind: 'condition', code: asthma, effective_at: AT, value: null },
+    ])
+    expect(visitImmunizationsDrafts([{ name: 'Asthma', code: asthma }], AT)).toEqual([
+      { kind: 'immunization', code: asthma, effective_at: AT, value: null },
+    ])
+  })
+
+  it('drops a code the typed name no longer matches', () => {
+    expect(visitConditionsDrafts([{ name: 'Asthma, mild', code: asthma }], AT)).toEqual([
+      conditionDraft('Asthma, mild', AT),
+    ])
+  })
+})
+
 describe('visitImmunizationsDrafts', () => {
   it('emits nothing for an untouched row', () => {
     expect(visitImmunizationsDrafts([{ name: '' }], AT)).toEqual([])

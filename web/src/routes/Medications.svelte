@@ -14,6 +14,7 @@
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { shortenSystem } from '../lib/codes'
   import { focusedEventId } from '../lib/spine-focus'
+  import { takenMedication, type TakenMedication } from '../lib/addMedication'
   import { navigate } from '../lib/router.svelte'
   import SummarySection from '../components/SummarySection.svelte'
   import RowActionSheet from '../components/RowActionSheet.svelte'
@@ -80,6 +81,13 @@
 
   let action = $state<SummaryRow | null>(null)
   let adding = $state(false)
+  /** The "Taken recently" medication being added, or null for a typed one. */
+  let addingTaken = $state.raw<TakenMedication | null>(null)
+
+  function openAdd(taken: TakenMedication | null): void {
+    addingTaken = taken
+    adding = true
+  }
 
   /** After an add: the new statement is an event, so the events re-read too. */
   async function reloadAll() {
@@ -136,7 +144,7 @@
         </svg>
         For the pharmacy
       </button>
-      <button type="button" class="tonal print-btn" onclick={() => (adding = true)} data-testid="medications-add">
+      <button type="button" class="tonal print-btn" onclick={() => openAdd(null)} data-testid="medications-add">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 5v14" /><path d="M5 12h14" />
         </svg>
@@ -225,7 +233,22 @@
             {coveredSystems}
             detailLabel="Dose"
             onviewtimeline={viewOnTimeline}
-          />
+          >
+            {#snippet rowAction(row)}
+              {@const taken = takenMedication(row, events)}
+              {#if taken}
+                <button
+                  type="button"
+                  class="tonal print-btn add-taken"
+                  aria-label="Add to my list: {row.label}"
+                  onclick={() => openAdd(taken)}
+                  data-testid="taken-add"
+                >
+                  Add to my list
+                </button>
+              {/if}
+            {/snippet}
+          </SummarySection>
         {/if}
 
         {#if shelves.past.length > 0}
@@ -264,6 +287,8 @@
   {#if adding}
     <AddMedicationSheet
       medications={summary.medications}
+      {dictionary}
+      taken={addingTaken}
       onclose={() => (adding = false)}
       onsaved={reloadAll}
       onedit={editExisting}
@@ -303,6 +328,11 @@
     min-height: 36px;
     min-width: 0;
     font-size: var(--text-sm);
+  }
+
+  .add-taken {
+    flex: none;
+    min-height: 44px;
   }
 
   /* The shelves are sub-groups of one list, not independent sections: the same
