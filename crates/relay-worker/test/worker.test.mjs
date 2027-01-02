@@ -163,6 +163,23 @@ test('the schedule buries lapsed shares and drops old tombstones', async () => {
   assert.equal(await bucket.head(`o/${owner}/lapsed`), null)
 })
 
+test('an update racing a revocation never reopens the share', async () => {
+  const alice = identity()
+  for (let round = 0; round < 10; round++) {
+    const path = `/v0/share/race-${String(round).padStart(20, '0')}`
+    assert.equal((await call(alice, 'PUT', path, 'first')).status, 204)
+    const [revoked] = await Promise.all([
+      call(alice, 'DELETE', path),
+      ...['a', 'b', 'c'].map((body) => call(alice, 'PUT', path, body)),
+    ])
+    // The relay may give up on a share that keeps changing, and says so.
+    if (revoked.status !== 204) assert.equal((await call(alice, 'DELETE', path, 'x')).status, 204)
+    assert.equal((await fetch(url + path)).status, 410)
+    assert.equal((await call(alice, 'PUT', path, 'late')).status, 410)
+  }
+  assert.deepEqual((await (await call(alice, 'GET', '/v0/shares')).json()).shares, [])
+})
+
 test('a listing longer than one R2 page is whole', async () => {
   const alice = identity()
   const bucket = await relay.getR2Bucket('BUCKET')

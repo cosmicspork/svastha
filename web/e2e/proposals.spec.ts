@@ -279,7 +279,7 @@ test('reviews proposed drafts with provenance, approves/edits/rejects, and echoe
 
   await expect(page.getByTestId('proposal-draft')).toHaveCount(3)
   await expect(page.getByTestId('draft-label').first()).toHaveText('Headache')
-  await expect(page.getByTestId('draft-provenance').first()).toContainText('ocr')
+  await expect(page.getByTestId('draft-provenance').first()).toContainText('Read from a page')
   await expect(page.getByTestId('draft-provenance').first()).toContainText('vision-1')
 
   // The source page renders in the shared attachment viewer.

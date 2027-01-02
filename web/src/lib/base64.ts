@@ -30,3 +30,7 @@ export function base64UrlToBytes(b64url: string): Uint8Array {
   const padded = standard.padEnd(Math.ceil(standard.length / 4) * 4, '=')
   return base64ToBytes(padded)
 }
+
+export function bytesToBase64Url(bytes: Uint8Array): string {
+  return bytesToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}

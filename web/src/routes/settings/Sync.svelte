@@ -6,6 +6,8 @@
   import { connectRelay } from '../../lib/vault'
   import { syncTeardown, syncStatus, pullAll } from '../../lib/sync'
   import { deviceLinkUrl, codeQrSvg } from '../../lib/exchange'
+  import { Icon } from '@svastha/ui/svelte'
+  import AddDeviceSheet from '../../components/AddDeviceSheet.svelte'
 
   let relayUrlInput = $state('')
   let relayConnected = $state(false)
@@ -85,6 +87,7 @@
   // with this relay prefilled (see `Onboard.svelte`'s `relay=` handling); the
   // seed phrase itself is entered by hand there, never carried by the QR.
   let showLinkDevice = $state(false)
+  let addingDevice = $state(false)
   const linkDeviceUrl = $derived(deviceLinkUrl(window.location.origin, relayUrlInput))
   const linkDeviceQrSvg = $derived(showLinkDevice ? codeQrSvg(linkDeviceUrl) : '')
 </script>
@@ -129,12 +132,25 @@
       <button onclick={syncNow} data-testid="sync-now">Sync now</button>
       <button onclick={disconnect} data-testid="relay-disconnect">Disconnect</button>
     </div>
+  {/if}
+</section>
+
+{#if relayConnected}
+  <section class="stack">
+    <h2>Devices</h2>
+    <button class="primary add" onclick={() => (addingDevice = true)} data-testid="add-device">
+      <Icon name="qr" /> Add a device
+    </button>
+    <p class="muted">
+      Shows a code to scan on the new device, so nobody has to type 24 words. Typing the seed phrase
+      on the new device still works.
+    </p>
     <button
       class="ghost"
       onclick={() => (showLinkDevice = !showLinkDevice)}
       data-testid="link-device"
     >
-      Link another device
+      Use the seed phrase instead
     </button>
     {#if showLinkDevice}
       <!-- App-generated URL, never user input — see exchange.ts's codeQrSvg doc comment. -->
@@ -146,8 +162,12 @@
         in this code.
       </p>
     {/if}
-  {/if}
-</section>
+  </section>
+{/if}
+
+{#if addingDevice}
+  <AddDeviceSheet relayUrl={relayUrlInput} onclose={() => (addingDevice = false)} />
+{/if}
 
 <style>
   section {
@@ -173,6 +193,13 @@
     display: block;
     font-size: var(--text-sm);
     color: var(--muted);
+  }
+
+  .add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
   }
 
   .swatches {
