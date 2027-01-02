@@ -13,9 +13,25 @@
 //   ever drifts to a stale key. New vaults are born v1; a device migrates to v2
 //   the first time it enrolls a passkey (see `enrollPasskey`).
 //
+// From the second record on, the `mk:*` records live in the device's own database
+// instead, so one unlock opens every record (see `shareUnlock` and records.ts).
+// Each record keeps its own three canonicals, sealed under the one MK.
+//
 // The KDF itself lives in ./kdf.ts (no wasm dependency) so it stays unit
 // testable without booting the wasm module — see __tests__/kdf.test.ts.
-import { get, put, del, getAll, deleteDb } from './db'
+import {
+  currentDb,
+  del,
+  deleteDb,
+  device,
+  get,
+  getAll,
+  put,
+  shareApart,
+  sharedApart,
+  type RecordRow,
+  type Stores,
+} from './db'
 import { initSvastha, WasmIdentity, WasmDataKey } from './svastha'
 import { toHex, fromHex } from './hex'
 import { deriveKdfBytes, DEFAULT_ITERATIONS, SALT_LEN } from './kdf'
@@ -121,7 +137,7 @@ function sealed(key32: Uint8Array, aad: Uint8Array, plaintext: Uint8Array): Seal
 }
 
 async function isV2(): Promise<boolean> {
-  return (await get<number>('keyvault', FORMAT_KEY)) === 2
+  return (await sharedApart()) || (await get<number>('keyvault', FORMAT_KEY)) === 2
 }
 
 export async function hasVault(): Promise<boolean> {
@@ -188,7 +204,7 @@ async function openWithMk(mk: Uint8Array): Promise<UnlockedSession> {
   // A crash after the migration commit can leave v1 records the v2 path ignores;
   // clear them opportunistically (they are the per-method-copy stale-key hazard
   // if any code ever read them again). Fire-and-forget — never blocks unlock.
-  void cleanupLegacyV1()
+  void cleanupSuperseded()
 
   return { identity, vaultKey, wrapKey: mk }
 }
@@ -226,7 +242,7 @@ async function unlockV1(passphrase: string): Promise<UnlockedSession> {
 }
 
 async function unlockV2(passphrase: string): Promise<UnlockedSession> {
-  const mkRec = await get<KdfRecord>('keyvault', MK_PASSPHRASE)
+  const mkRec = await device.get<KdfRecord>('keyvault', MK_PASSPHRASE)
   if (!mkRec) throw new Error('No vault found on this device — set one up first.')
 
   const salt = fromHex(mkRec.salt_hex)
@@ -255,7 +271,7 @@ export async function unlockWithPasskey(
   passkeySecret: Uint8Array,
 ): Promise<UnlockedSession> {
   await initSvastha()
-  const rec = await get<PasskeyRecord>('keyvault', mkPasskeyKey(credId))
+  const rec = await device.get<PasskeyRecord>('keyvault', mkPasskeyKey(credId))
   if (!rec) throw new PasskeyUnlockError()
   let mk: Uint8Array
   try {
@@ -296,7 +312,7 @@ export async function changePassphrase(oldPassphrase: string, newPassphrase: str
     const { wrapKey: mk } = await unlockV2(oldPassphrase)
     const salt = crypto.getRandomValues(new Uint8Array(SALT_LEN))
     const kdfOut = await deriveKdfBytes(newPassphrase, salt, DEFAULT_ITERATIONS)
-    await put('keyvault', kdfRecord(kdfOut, salt, DEFAULT_ITERATIONS, AAD.mkPassphrase, mk), MK_PASSPHRASE)
+    await device.put('keyvault', kdfRecord(kdfOut, salt, DEFAULT_ITERATIONS, AAD.mkPassphrase, mk), MK_PASSPHRASE)
     return
   }
 
@@ -351,7 +367,7 @@ export async function enrollPasskey(
   if (await isV2()) {
     // Already migrated: the session's wrapKey is MK. Just add the wrap.
     const mk = session.wrapKey
-    await put('keyvault', record(mk), mkPasskeyKey(cred.credId))
+    await device.put('keyvault', record(mk), mkPasskeyKey(cred.credId))
     return mk
   }
 
@@ -368,9 +384,7 @@ export async function enrollPasskey(
 
   // Step 1: additive writes at new keys — nothing overwrites a v1 record.
   await Promise.all([
-    put('keyvault', sealed(mk, AAD.v2mnemonic, enc.encode(mnemonic)), V2.mnemonic),
-    put('keyvault', sealed(mk, AAD.v2vaultkey, session.vaultKey.to_bytes()), V2.vaultkey),
-    put('keyvault', sealed(mk, AAD.v2check, CHECK_PLAINTEXT), V2.check),
+    putCanonicals({ put }, mk, mnemonic, session.vaultKey),
     put('keyvault', kdfRecord(kdfOut, salt, v1check.iterations, AAD.mkPassphrase, mk), MK_PASSPHRASE),
     put('keyvault', record(mk), mkPasskeyKey(cred.credId)),
   ])
@@ -384,24 +398,95 @@ export async function enrollPasskey(
   return mk
 }
 
+/** A record's own three, sealed under the master key. */
+async function putCanonicals(
+  to: Pick<Stores, 'put'>,
+  mk: Uint8Array,
+  mnemonic: string,
+  vaultKey: WasmDataKey,
+): Promise<void> {
+  await Promise.all([
+    to.put('keyvault', sealed(mk, AAD.v2mnemonic, enc.encode(mnemonic)), V2.mnemonic),
+    to.put('keyvault', sealed(mk, AAD.v2vaultkey, vaultKey.to_bytes()), V2.vaultkey),
+    to.put('keyvault', sealed(mk, AAD.v2check, CHECK_PLAINTEXT), V2.check),
+  ])
+}
+
+/** Seal another record's seed into its own database, under the device's master
+ * key, with a vault key of its own. */
+export async function sealRecord(to: Stores, mk: Uint8Array, mnemonic: string): Promise<void> {
+  await putCanonicals(to, mk, mnemonic, WasmDataKey.generate())
+  await to.put('keyvault', 2, FORMAT_KEY)
+}
+
+/**
+ * Move the unlock out of the open record, so that it opens every record this
+ * device holds. Returns the master key, which the session's `wrapKey` becomes.
+ * Follows `enrollPasskey`'s order: the record's own copies under the master key
+ * first, then the commit, which here is the device database's one transaction,
+ * then what both leave superseded.
+ */
+export async function shareUnlock(
+  session: UnlockedSession,
+  prefs: [IDBValidKey, unknown][],
+  dictionary: unknown[],
+  name: string,
+): Promise<Uint8Array> {
+  if (await sharedApart()) return session.wrapKey
+  const first: RecordRow = {
+    db: await currentDb(),
+    ed: session.identity.ed25519_public_hex,
+    name,
+    added: Date.now(),
+  }
+  if (await isV2()) {
+    const wraps: [IDBValidKey, unknown][] = (await listPasskeys()).map((p) => [mkPasskeyKey(p.credId), p])
+    wraps.push([MK_PASSPHRASE, await get('keyvault', MK_PASSPHRASE)])
+    await shareApart(wraps, prefs, dictionary, first)
+    await cleanupSuperseded()
+    return session.wrapKey
+  }
+  const check = await get<KdfRecord>('keyvault', V1.check)
+  const mnemonic = session.identity.mnemonic
+  if (!check || !mnemonic) throw new Error('No unlocked vault to share the unlock of.')
+  const mk = WasmDataKey.generate().to_bytes()
+  await putCanonicals({ put }, mk, mnemonic, session.vaultKey)
+  // The session holds the passphrase's own key, so the same passphrase opens this.
+  const wrap = kdfRecord(session.wrapKey, fromHex(check.salt_hex), check.iterations, AAD.mkPassphrase, mk)
+  await shareApart([[MK_PASSPHRASE, wrap]], prefs, dictionary, first)
+  await put('keyvault', 2, FORMAT_KEY)
+  await cleanupSuperseded()
+  return mk
+}
+
+/** What a later format has replaced in this record: the v1 copies, and once the
+ * unlock is the device's, the wraps that were here. An old passphrase would
+ * still open one of those after a change. */
+async function cleanupSuperseded(): Promise<void> {
+  await cleanupLegacyV1()
+  if (!(await sharedApart())) return
+  await del('keyvault', MK_PASSPHRASE)
+  for (const r of passkeysAmong(await getAll('keyvault'))) await del('keyvault', mkPasskeyKey(r.credId))
+}
+
 async function cleanupLegacyV1(): Promise<void> {
   if ((await get('keyvault', V1.check)) === undefined) return
   await Promise.all([del('keyvault', V1.mnemonic), del('keyvault', V1.vaultkey), del('keyvault', V1.check)])
 }
 
+const passkeysAmong = (rows: unknown[]): PasskeyRecord[] =>
+  rows.filter((r): r is PasskeyRecord => !!r && typeof r === 'object' && 'credId' in r)
+
 /** The passkeys enrolled on this device, newest first. */
 export async function listPasskeys(): Promise<PasskeyRecord[]> {
-  const all = await getAll<unknown>('keyvault')
-  return all
-    .filter((r): r is PasskeyRecord => !!r && typeof r === 'object' && 'credId' in r)
-    .sort((a, b) => b.created - a.created)
+  return passkeysAmong(await device.getAll('keyvault')).sort((a, b) => b.created - a.created)
 }
 
 /** Forget a passkey's local wrap. The passphrase always remains; the credential
  * itself is not deletable from here (WebAuthn has no site-initiated deletion — it
  * lingers in the platform manager until the user removes it there). */
 export async function removePasskey(credId: string): Promise<void> {
-  await del('keyvault', mkPasskeyKey(credId))
+  await device.del('keyvault', mkPasskeyKey(credId))
 }
 
 /** Delete the entire local database — used before a restore-from-seed wipes

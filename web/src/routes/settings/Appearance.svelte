@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { get, put } from '../../lib/db'
+  import { device, get, put } from '../../lib/db'
   import { loadTheme, setTheme, type ThemePref } from '../../lib/theme'
   import { CATEGORY_META } from '../../lib/category'
   import { LOG_KINDS } from '../../lib/log-kinds'
@@ -84,8 +84,8 @@
   // reorders silently otherwise.
   let orderAnnouncement = $state('')
   onMount(async () => {
-    customOrderOn = (await get<boolean>('prefs', BLOOM_ORDER_ON_PREF)) === true
-    savedOrder = (await get<string[]>('prefs', BLOOM_ORDER_PREF)) ?? null
+    customOrderOn = (await device.get<boolean>('prefs', BLOOM_ORDER_ON_PREF)) === true
+    savedOrder = (await device.get<string[]>('prefs', BLOOM_ORDER_PREF)) ?? null
   })
 
   const orderedKinds = $derived(
@@ -94,7 +94,7 @@
 
   async function useAutomaticOrder() {
     customOrderOn = false
-    await put('prefs', false, BLOOM_ORDER_ON_PREF)
+    await device.put('prefs', false, BLOOM_ORDER_ON_PREF)
   }
 
   async function useCustomOrder() {
@@ -104,10 +104,10 @@
       // the order the owner already sees rather than the factory default.
       const seeded = (await byUse()).map((k) => k.kind)
       savedOrder = seeded
-      await put('prefs', seeded, BLOOM_ORDER_PREF)
+      await device.put('prefs', seeded, BLOOM_ORDER_PREF)
     }
     customOrderOn = true
-    await put('prefs', true, BLOOM_ORDER_ON_PREF)
+    await device.put('prefs', true, BLOOM_ORDER_ON_PREF)
   }
 
   async function moveKind(kind: string, delta: -1 | 1) {
@@ -121,7 +121,7 @@
     savedOrder = current
     const label = LOG_KINDS.find((k) => k.kind === kind)?.label ?? kind
     orderAnnouncement = `${label}, position ${j + 1} of ${current.length}`
-    await put('prefs', current, BLOOM_ORDER_PREF)
+    await device.put('prefs', current, BLOOM_ORDER_PREF)
     // A move into first/last place disables the arrow that was just pressed,
     // which would drop keyboard focus to <body>; hand it to the row's other
     // arrow instead.

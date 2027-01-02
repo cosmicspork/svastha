@@ -1,0 +1,80 @@
+// The records this device holds: each with its own seed, database and relay, and
+// one unlock over them all. See docs/ARCHITECTURE.md, "Several records on one
+// device".
+import { BLOOM_ORDER_ON_PREF, BLOOM_ORDER_PREF } from './bloom-order'
+import { currentDb, device, dropRecord, get, recordDb, records, sharedApart, type RecordRow } from './db'
+import { sealRecord, shareUnlock, type UnlockedSession } from './keyvault'
+import { toHex } from './hex'
+import { WasmIdentity } from './svastha'
+
+export type { RecordRow }
+
+/** Settings of the device rather than of one record: how the app looks, and the
+ * files it downloaded. Each is read through `device`. */
+export const SHARED_PREFS = [
+  'theme',
+  'install-nudge-dismissed',
+  'nav-destinations',
+  'fab-hand',
+  BLOOM_ORDER_PREF,
+  BLOOM_ORDER_ON_PREF,
+  'dict-enabled',
+  'dict-manifest',
+  'ocr-enabled',
+  'ocr-manifest',
+]
+
+/** Every record held here, oldest first. Empty while there is only one. */
+export async function listRecords(): Promise<RecordRow[]> {
+  return (await records.getAll<RecordRow>('records')).sort((a, b) => a.added - b.added)
+}
+
+/** The one this page has open, or undefined while there is only one. */
+export async function openRecord(): Promise<RecordRow | undefined> {
+  return records.get<RecordRow>('records', await currentDb())
+}
+
+/** Keep the list's name for the open record in step with its own. */
+export async function renameOpenRecord(name: string): Promise<void> {
+  await records.mutate<RecordRow>('records', await currentDb(), (row) => row && { ...row, name })
+}
+
+/** Hold another record here, from its seed phrase. Returns its database. The
+ * session's `wrapKey` must be replaced with the one returned. */
+export async function addRecord(
+  session: UnlockedSession,
+  mnemonic: string,
+  name: string,
+  relayUrl = '',
+): Promise<{ db: string; wrapKey: Uint8Array }> {
+  const ed = WasmIdentity.from_mnemonic(mnemonic, '').ed25519_public_hex
+  if (ed === session.identity.ed25519_public_hex || (await listRecords()).some((r) => r.ed === ed)) {
+    throw new Error('That record is already on this device.')
+  }
+
+  let wrapKey = session.wrapKey
+  if (!(await sharedApart())) {
+    const prefs: [string, unknown][] = []
+    for (const key of SHARED_PREFS) {
+      const value = await get('prefs', key)
+      if (value !== undefined) prefs.push([key, value])
+    }
+    const ownName = (await get<string>('prefs', 'displayName'))?.trim() ?? ''
+    wrapKey = await shareUnlock(session, prefs, await device.getAll('dictionary'), ownName)
+  }
+
+  const db = `svastha-${toHex(crypto.getRandomValues(new Uint8Array(8)))}`
+  const to = recordDb(db)
+  try {
+    await sealRecord(to, wrapKey, mnemonic)
+    await to.put('prefs', ed, 'ed25519-pub')
+    await to.put('prefs', name, 'displayName')
+    await to.put('prefs', 'b', 'hue')
+    if (relayUrl) await to.put('prefs', relayUrl, 'relayUrl')
+    await records.put('records', { db, ed, name, added: Date.now() } satisfies RecordRow)
+  } catch (err) {
+    await dropRecord(db).catch(() => {})
+    throw err
+  }
+  return { db, wrapKey }
+}

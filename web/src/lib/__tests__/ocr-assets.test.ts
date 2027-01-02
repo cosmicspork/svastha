@@ -2,10 +2,12 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 
 const prefs = vi.hoisted(() => new Map<string, unknown>())
 vi.mock('../db', () => ({
-  get: vi.fn(async (_store: string, key: string) => prefs.get(key)),
-  put: vi.fn(async (_store: string, value: unknown, key: string) => {
-    prefs.set(key, value)
-  }),
+  device: {
+    get: vi.fn(async (_store: string, key: string) => prefs.get(key)),
+    put: vi.fn(async (_store: string, value: unknown, key: string) => {
+      prefs.set(key, value)
+    }),
+  },
 }))
 
 import {

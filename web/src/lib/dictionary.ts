@@ -16,7 +16,7 @@
 // sync.ts: `writable` is a normal function, so this module and its tests run
 // under plain vitest without the Svelte compiler.
 import { writable } from 'svelte/store'
-import { getAll, put, del, get, clear } from './db'
+import { device } from './db'
 
 /** A terminology system's `{ "<code>": "<name>" }` map, as served and stored. */
 export type CodeMap = Record<string, string>
@@ -126,7 +126,7 @@ export async function loadDictionaryIndex(): Promise<Map<string, string>> {
   if (cachedIndex) return cachedIndex
   const index = new Map<string, string>()
   if (await isEnabled()) {
-    const rows = await getAll<DictRow>(STORE)
+    const rows = await device.getAll<DictRow>(STORE)
     for (const row of rows) {
       for (const code in row.entriesMap) index.set(`${row.system}|${code}`, row.entriesMap[code])
     }
@@ -138,14 +138,14 @@ export async function loadDictionaryIndex(): Promise<Map<string, string>> {
 // --- enable / status helpers ---
 
 export async function isEnabled(): Promise<boolean> {
-  return (await get<boolean>('prefs', ENABLED_PREF)) === true
+  return (await device.get<boolean>('prefs', ENABLED_PREF)) === true
 }
 
 /** Rebuild the status store from what's in IndexedDB. Call on mount so Settings
  * reflects a dictionary downloaded in an earlier session. */
 export async function refreshDictionaryStatus(): Promise<void> {
   const enabled = await isEnabled()
-  const manifest = await get<DictManifest>('prefs', MANIFEST_PREF)
+  const manifest = await device.get<DictManifest>('prefs', MANIFEST_PREF)
   if (!enabled || !manifest) {
     dictionaryStatus.set({ ...EMPTY_STATUS, enabled })
     return
@@ -223,7 +223,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * `downloadDictionary` resume after a mid-loop failure instead of re-fetching
  * files that already succeeded. */
 async function matchesStored(file: ManifestFile, version: string): Promise<boolean> {
-  const row = await get<DictRow>(STORE, file.system)
+  const row = await device.get<DictRow>(STORE, file.system)
   return row?.sha256 === file.sha256 && row?.version === version
 }
 
@@ -263,7 +263,7 @@ export async function downloadDictionary(manifest?: DictManifest): Promise<void>
       if ((await sha256Hex(bytes)) !== file.sha256) throw new DictionaryVerificationError(file)
       const entriesMap = JSON.parse(new TextDecoder().decode(bytes)) as CodeMap
       const row: DictRow = { ...file, version: m.version, entriesMap }
-      await put(STORE, row)
+      await device.put(STORE, row)
       fileStatuses[i] = { ...fileStatuses[i], state: 'verified' }
       dictionaryStatus.update((s) => ({
         ...s,
@@ -271,8 +271,8 @@ export async function downloadDictionary(manifest?: DictManifest): Promise<void>
         fileStatuses: [...fileStatuses],
       }))
     }
-    await put('prefs', m, MANIFEST_PREF)
-    await put('prefs', true, ENABLED_PREF)
+    await device.put('prefs', m, MANIFEST_PREF)
+    await device.put('prefs', true, ENABLED_PREF)
     invalidateDictionaryCache()
     await refreshDictionaryStatus()
   } catch (err) {
@@ -296,9 +296,9 @@ export async function downloadDictionary(manifest?: DictManifest): Promise<void>
 
 /** Delete the downloaded dictionaries and turn the feature off. */
 export async function removeDictionary(): Promise<void> {
-  await clear(STORE)
-  await del('prefs', ENABLED_PREF)
-  await del('prefs', MANIFEST_PREF)
+  await device.clear(STORE)
+  await device.del('prefs', ENABLED_PREF)
+  await device.del('prefs', MANIFEST_PREF)
   invalidateDictionaryCache()
   await refreshDictionaryStatus()
 }
@@ -318,7 +318,7 @@ export interface UpdateCheck {
 /** Compare the live manifest against what's stored. Does not download. */
 export async function checkForUpdate(): Promise<UpdateCheck> {
   const manifest = await fetchManifest()
-  const stored = await get<DictManifest>('prefs', MANIFEST_PREF)
+  const stored = await device.get<DictManifest>('prefs', MANIFEST_PREF)
   const current = stored?.version ?? null
   return {
     current,
