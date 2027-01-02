@@ -8,7 +8,11 @@
   import AttachmentPicks from './AttachmentPicks.svelte'
   import BulkReadSheet from '../BulkReadSheet.svelte'
   import Sheet from '../Sheet.svelte'
+  import { getLogTarget } from '../../lib/log-target'
+  import TargetNote from './TargetNote.svelte'
   import { unreadAttachmentPages, type BulkPage } from '../../lib/bulk-read'
+
+  const target = getLogTarget()
 
   let photos = $state<PendingAttachment[]>([])
   let caption = $state('')
@@ -60,6 +64,11 @@
       // the ev- ones), then create the events.
       const captured = []
       for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
+      if (target) {
+        await target.save(paperRecordDrafts(captured, caption, effectiveAt()), captured.map((c) => c.sha256))
+        // Reading pages suggests entries for this device's own record.
+        return navigate(`#/person/${target.ed}/timeline`)
+      }
       await enqueue(captured.map((c) => `att-${c.sha256}`))
       void drain()
 
@@ -84,14 +93,16 @@
   }
 
   function cancel() {
-    navigate('#/')
+    navigate(target ? `#/person/${target.ed}` : '#/')
   }
 </script>
 
 <div class="head">
   <span class="dot" style:background="var(--cat-note)"></span>
-  <h1>Paper record</h1>
+  <h1>Paper record{target ? ` for ${target.name}` : ''}</h1>
 </div>
+
+{#if target}<TargetNote {target} />{/if}
 
 <p class="muted intro">
   Photograph a handout, a doctor's note, or any paper record — or attach a PDF you were sent.
@@ -142,7 +153,7 @@
       onclick={save}
       data-testid="save"
     >
-      {saving ? 'Saving…' : saveLabel}
+      {saving ? 'Saving…' : target ? `Save in ${target.name}'s record` : saveLabel}
     </button>
   </div>
 </div>

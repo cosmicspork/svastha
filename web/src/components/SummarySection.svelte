@@ -97,7 +97,7 @@
     targetOf?: (row: SummaryRow) => string
   } = $props()
 
-  // Curation is owner-only in v1 (see ClinicianSummary), so a recipient's rows
+  // A recipient is never sent the overlay (see ClinicianSummary), so their rows
   // expand and link to the timeline but never offer the action sheet.
   const canCurate = $derived(!readonly && onrowtap !== undefined)
   const canViewTimeline = $derived(onviewtimeline !== undefined)

@@ -50,8 +50,8 @@
   async function load(): Promise<void> {
     const [events, priorities, names, dictionary, enabled] = await Promise.all([
       target ? target.events() : allEvents(),
-      target ? new Map() : allPriorities(),
-      target ? new Map<string, string>() : allNames(),
+      allPriorities(target?.ed),
+      allNames(target?.ed),
       loadDictionaryIndex(),
       isEnabled(),
     ])
@@ -111,7 +111,7 @@
     saving = true
     error = ''
     try {
-      if (target) {
+      if (target && !target.direct) {
         await target.save([draft])
         sent = true
         return
@@ -120,11 +120,13 @@
       // what it points at.
       const captured = []
       for (const p of items) captured.push(await storeAttachment(p.bytes, p.mime))
-      if (captured.length > 0) {
+      if (captured.length > 0 && !target) {
         await enqueue(captured.map((c) => `att-${c.sha256}`))
         void drain()
       }
-      await logEvent([draft, ...paperRecordDrafts(captured, '', storedDate)])
+      const drafts = [draft, ...paperRecordDrafts(captured, '', storedDate)]
+      if (target) await target.save(drafts, captured.map((c) => c.sha256))
+      else await logEvent(drafts)
       saved = `${test.label} saved`
       if (another) {
         // The date and the report stay: the next number is usually off the same
@@ -132,7 +134,7 @@
         changeTest()
         void load()
       } else {
-        navTimer = setTimeout(() => navigate('#/timeline'), 900)
+        navTimer = setTimeout(() => navigate(target ? `#/person/${target.ed}/timeline` : '#/timeline'), 900)
       }
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not save — try again.'
@@ -210,7 +212,7 @@
       <p class="error" data-testid="result-date-problem">Choose the day on the report, today or earlier.</p>
     {/if}
 
-    {#if !target}
+    {#if !target || target.takesPages}
       <div class="report">
         <span class="muted small">Photo or PDF of the report (optional)</span>
         <AttachmentPicks bind:items bind:processing bind:error testid="result" />
@@ -272,7 +274,7 @@
       onclick={() => save(false)}
       data-testid="save"
     >
-      {target ? `Send to ${target.name}` : 'Save result'}
+      {target ? (target.direct ? `Save in ${target.name}'s record` : `Send to ${target.name}`) : 'Save result'}
     </button>
   </div>
 </div>

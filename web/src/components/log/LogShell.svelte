@@ -98,10 +98,11 @@
     try {
       if (target) {
         await target.save(drafts)
-        sent = true
-        return
-      }
-      await logEvent(drafts)
+        if (!target.direct) {
+          sent = true
+          return
+        }
+      } else await logEvent(drafts)
       if (fromForm) await afterSave?.(drafts)
       favorited = false
       toast = { label, templates: drafts.map(toTemplate) }
@@ -112,7 +113,7 @@
       } else {
         // Linger long enough to read the checkmark and reach "Favorite this",
         // then land on the timeline so the just-logged entry is right there.
-        navTimer = setTimeout(() => navigate('#/timeline'), 900)
+        navTimer = setTimeout(() => navigate(target ? `#/person/${target.ed}/timeline` : '#/timeline'), 900)
       }
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not save — try again.'
@@ -208,7 +209,7 @@
       onclick={() => save(false)}
       data-testid="save"
     >
-      {target ? `Send to ${target.name}` : saveLabel}
+      {target ? (target.direct ? `Save in ${target.name}'s record` : `Send to ${target.name}`) : saveLabel}
     </button>
   </div>
 </div>
@@ -225,8 +226,10 @@
 
 {#if toast}
   <div class="toast" role="status" data-testid="save-toast">
-    <span>✓ Logged</span>
-    {#if favorited}
+    <span>✓ Logged{target ? ` in ${target.name}'s record` : ''}</span>
+    {#if target}
+      <!-- A favorite is kept in this device's own record. -->
+    {:else if favorited}
       <span class="muted" data-testid="favorited">Favorited</span>
     {:else}
       <button type="button" onclick={favoriteThis} data-testid="favorite-this">

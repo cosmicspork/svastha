@@ -5,7 +5,7 @@
   import { navigate, route } from '../lib/router.svelte'
   import { arrange, BACK_TO_OWN, destinationOf, personDestinations, SETTINGS, type Destination } from '../lib/nav'
   import { loadNavPrefs, navPrefs, navSide } from '../lib/navPrefs'
-  import { suggestKinds } from '../lib/log-target'
+  import { addsTo } from '../lib/log-target'
   import { getShare, type Share } from '../lib/shared'
   import { pendingProposals } from '../lib/proposals'
   import Sheet from './Sheet.svelte'
@@ -31,8 +31,7 @@
     if (!person) share = undefined
     else void getShare(person).then((s) => (share = s))
   })
-  const suggests = $derived(suggestKinds(share).length > 0)
-  const shown = $derived(person ? personDestinations(person, suggests) : arrange($navPrefs).shown)
+  const shown = $derived(person ? personDestinations(person, addsTo(share)) : arrange($navPrefs).shown)
   const foot = $derived(person ? [BACK_TO_OWN, SETTINGS] : [SETTINGS])
   const waiting = $derived(!person && $pendingProposals.length > 0)
 

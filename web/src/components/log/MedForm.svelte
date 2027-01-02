@@ -42,13 +42,13 @@
 
   onMount(async () => {
     // Someone else's choices come from their record. What they have renamed or
-    // stopped does not travel with a share, and this record's notes are not theirs.
+    // stopped is only here for a record this device co-manages.
     const [events, status, names, regimen, hiddenIds] = await Promise.all([
       target ? target.events() : allEvents(),
-      target ? undefined : allStatuses(),
-      target ? undefined : allNames(),
-      target ? undefined : allRegimens(),
-      target ? undefined : loadHiddenIds(),
+      allStatuses(target?.ed),
+      allNames(target?.ed),
+      allRegimens(target?.ed),
+      loadHiddenIds(target?.ed),
     ])
     const byId = new Map(events.map((se) => [se.event.id, se.event]))
     const { medications } = buildSummary(events, { status, names, regimen, hiddenIds })

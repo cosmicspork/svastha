@@ -4,20 +4,22 @@
   import { CATEGORY_META } from '../lib/category'
   import { loadLogOrder } from '../lib/log-order'
   import type { LogKind } from '../lib/log-kinds'
-  import { suggestKinds } from '../lib/log-target'
+  import { addsTo, kindsFor } from '../lib/log-target'
   import { fingerprint } from '../lib/exchange'
   import type { Share } from '../lib/shared'
   import Sheet from './Sheet.svelte'
 
-  // With `share`, for suggesting entries to the person whose record it is.
+  // With `share`, for adding entries to that person's record.
   let { onclose, share }: { onclose: () => void; share?: Share } = $props()
+
+  const direct = $derived(addsTo(share) === 'log')
 
   // Nothing is drawn until the order is known: a kind that moved as it loaded
   // would do so under a thumb already on its way down.
   let order = $state<{ kinds: LogKind[]; custom: boolean } | null>(null)
   onMount(async () => {
     const own = await loadLogOrder()
-    const allowed = share && suggestKinds(share)
+    const allowed = share && kindsFor(share)
     order = allowed ? { ...own, kinds: own.kinds.filter((k) => allowed.includes(k)) } : own
   })
 
@@ -28,11 +30,11 @@
 </script>
 
 <Sheet {onclose}>
-  <h2>{share ? `Suggest to ${share.label || fingerprint(share.ownerEd)}` : 'Log'}</h2>
+  <h2>{share ? `${direct ? 'Log for' : 'Suggest to'} ${share.label || fingerprint(share.ownerEd)}` : 'Log'}</h2>
   {#if order}
     <p class="muted">
       {#if share}
-        They approve each entry before it joins their record.
+        {direct ? 'It goes straight into their record, signed in your name.' : 'They approve each entry before it joins their record.'}
       {:else}
         {order.custom ? 'In your own order.' : 'What you log most comes first.'}
       {/if}

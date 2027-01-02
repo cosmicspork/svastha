@@ -34,7 +34,11 @@
     type PendingInvite,
     type Share,
   } from '../lib/shared'
-  import { suggestKinds } from '../lib/log-target'
+  import { addsTo } from '../lib/log-target'
+  import { notArrived } from '../lib/co-write'
+  import { buildTimeline } from '../lib/timeline'
+  import { provideRecord } from '../lib/record'
+  import { session } from '../lib/session.svelte'
   import { suggestionsChanged } from '../lib/suggestions'
   import { isWaiting, viewSuggestions, type SuggestionView } from '../lib/suggestions-view'
   import { provideNamesOf } from '../lib/logged-by'
@@ -46,12 +50,14 @@
   import Sparkline from '../components/Sparkline.svelte'
   import { shouldNudgeInstall, dismissInstallNudge } from '../lib/install'
 
-  // Your own day, or someone else's with `ed`: theirs is read-only and has none
-  // of their curation, which a share does not carry, so it shows what was last
-  // measured rather than what they chose to watch.
+  // Your own day, or someone else's with `ed`. One you co-manage reads like your
+  // own. Any other is read-only and has none of their curation, which a share does
+  // not carry, so it shows what was last measured rather than what they watch.
   let { ed }: { ed?: string } = $props()
   // svelte-ignore state_referenced_locally
   const reloadNames = provideNamesOf(ed)
+  // svelte-ignore state_referenced_locally
+  provideRecord(ed)
 
   const VITALS_SHOWN = 6
   const RESULTS_SHOWN = 3
@@ -69,7 +75,12 @@
   })
   let sent = $state.raw<SuggestionView[]>([])
   let suggesting = $state(false)
-  const suggests = $derived(suggestKinds(share).length > 0)
+  let late = $state.raw<Awaited<ReturnType<typeof notArrived>>>({ waiting: [], refused: [] })
+  const adds = $derived(addsTo(share))
+  const managed = $derived(adds === 'log')
+  /** Whether this has an overlay to show, and can change it. */
+  const full = $derived(!ed || managed)
+  const personName = $derived(share ? share.label || fingerprint(share.ownerEd) : '')
   let dictionary = $state.raw<Map<string, string>>(new Map())
   let loaded = $state(false)
   let showInstallSheet = $state(false)
@@ -84,19 +95,18 @@
       share = await getShare(ed)
       events = share ? await sharedEventsFor(ed) : []
       sent = share ? await viewSuggestions(share) : []
-    } else {
-      const [own, hiddenIds, priorities, targets, status, names, reminders] = await Promise.all([
-        allEvents(),
-        loadHiddenIds(),
-        allPriorities(),
-        allTargets(),
-        allStatuses(),
-        allNames(),
-        allReminders(),
-      ])
-      events = own
-      curation = { hiddenIds, priorities, targets, status, names, reminders }
-    }
+      late = await notArrived(ed, session.identity?.ed25519_public_hex ?? '')
+    } else events = await allEvents()
+    // Empty for a record this device only reads.
+    const [hiddenIds, priorities, targets, status, names, reminders] = await Promise.all([
+      loadHiddenIds(ed),
+      allPriorities(ed),
+      allTargets(ed),
+      allStatuses(ed),
+      allNames(ed),
+      allReminders(ed),
+    ])
+    curation = { hiddenIds, priorities, targets, status, names, reminders }
     loaded = true
   }
   onMount(load)
@@ -128,12 +138,12 @@
 
   const onRecord = $derived(measuresOnRecord(events, curation.hiddenIds))
   const tiles = $derived(
-    ed
-      ? tilesOf(onRecord.slice(0, VITALS_SHOWN))
-      : tilesOf(watchedMeasures(events, curation.hiddenIds, curation.priorities)),
+    full
+      ? tilesOf(watchedMeasures(events, curation.hiddenIds, curation.priorities))
+      : tilesOf(onRecord.slice(0, VITALS_SHOWN)),
   )
   /** What could be watched, while nothing is. */
-  const suggestions = $derived(ed || tiles.length > 0 ? [] : tilesOf(onRecord.slice(0, VITALS_SHOWN)))
+  const suggestions = $derived(!full || tiles.length > 0 ? [] : tilesOf(onRecord.slice(0, VITALS_SHOWN)))
 
   const summary = $derived(
     buildSummary(events, {
@@ -158,11 +168,11 @@
   /** The page a result's readings are on, or null for one that is in words. */
   function resultHref(focusId: string): string | null {
     const event = events.find((e) => e.event.id === focusId)?.event
-    const key = event && !ed ? measureKey(event) : null
-    return key ? measureHref(key) : null
+    const key = event && full ? measureKey(event) : null
+    return key ? measureHref(key, ed) : null
   }
 
-  const due = $derived(ed ? [] : dueList(curation.reminders, events, curation.hiddenIds, now))
+  const due = $derived(!full ? [] : dueList(curation.reminders, events, curation.hiddenIds, now))
   const left = $derived(due.filter((i) => i.state === 'due').length)
 
   function dueText(i: DueItem): string {
@@ -175,8 +185,8 @@
   }
 
   async function skip(i: DueItem, skipped: string | undefined): Promise<void> {
-    await setReminder(i.id, { ...i.reminder, skipped })
-    curation = { ...curation, reminders: await allReminders() }
+    await setReminder(i.id, { ...i.reminder, skipped }, ed)
+    curation = { ...curation, reminders: await allReminders(ed) }
   }
 
   const waiting = $derived(ed ? 0 : pendingDraftCount($pendingProposals))
@@ -212,17 +222,39 @@
   <button onclick={() => navigate('#/')} data-testid="person-back">Back to my record</button>
 {:else if loaded}
   <div data-testid="today">
-    <h1 style:color={share ? `var(--person-${share.hue})` : undefined}>{share ? share.label || fingerprint(share.ownerEd) : 'Today'}</h1>
-    <p class="muted sub">{today}{share ? (suggests ? ' · You can suggest entries' : ' · Read-only') : ''}</p>
+    <h1 style:color={share ? `var(--person-${share.hue})` : undefined}>{share ? personName : 'Today'}</h1>
+    <p class="muted sub">{today}{share ? (managed ? ' · You co-manage this record' : adds ? ' · You can suggest entries' : ' · Read-only') : ''}</p>
     {#if share?.stale}
       <p class="muted" data-testid="person-stale">No longer shared with you.</p>
     {/if}
 
-    {#if suggests}
-      <button type="button" class="tonal suggest" onclick={() => (suggesting = true)} data-testid="person-suggest">
-        <Icon name="log" /> Suggest an entry
+    {#if adds}
+      <button type="button" class="tonal suggest" onclick={() => (suggesting = true)} data-testid="person-{adds}">
+        <Icon name="log" /> {managed ? `Log for ${personName}` : 'Suggest an entry'}
       </button>
     {/if}
+    {#if managed}
+      <p class="muted small">What you log is signed in your name.</p>
+    {/if}
+    {#each [{ list: late.waiting, id: 'waiting' }, { list: late.refused, id: 'refused' }] as { list, id } (id)}
+      {#if list.length > 0}
+        <section class="late" data-testid="person-{id}">
+          <p>
+            {#if id === 'waiting'}
+              <b>Not sent yet.</b> {list.length === 1 ? 'This waits' : 'These wait'} on your device until it can reach the relay.
+            {:else}
+              <b>Not in {personName}'s record.</b> Your role changed before {list.length === 1 ? 'this was' : 'these were'} sent.
+              Tell {personName} if it matters.
+            {/if}
+          </p>
+          <ul>
+            {#each buildTimeline(list, 'all', dictionary).flatMap((d) => d.entries.map((e) => ({ e, day: d.label }))) as { e, day } (e.eventIds[0])}
+              <li>{e.label} <span class="data">{e.value}</span> <span class="muted small">{day}</span></li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    {/each}
     {#if sent.length > 0}
       <section data-testid="person-suggestions">
         <div class="heading">
@@ -236,7 +268,7 @@
               {events}
               {outcome}
               {dictionary}
-              name={share?.label || fingerprint(ed ?? '')}
+              name={personName}
             />
           {/each}
         {/each}
@@ -268,7 +300,7 @@
         <div class="heading">
           <h2>Due today</h2>
           <span class="muted small" data-testid="today-due-count">{left} of {due.length} left</span>
-          <a href="#/settings/reminders">Reminders</a>
+          <a href={ed ? `#/person/${ed}/reminders` : '#/settings/reminders'}>Reminders</a>
         </div>
         <ul class="due">
           {#each due as i (i.id)}
@@ -277,7 +309,7 @@
               <Icon name={i.state === 'due' ? 'clock' : 'check'} />
               <span class="body">{name}<span class="muted small">{dueText(i)}</span></span>
               {#if i.state === 'due'}
-                <button onclick={() => navigate(logHref(i.reminder))} aria-label="Log {name}" data-testid="today-due-log">Log</button>
+                <button onclick={() => navigate(logHref(i.reminder, ed))} aria-label="Log {name}" data-testid="today-due-log">Log</button>
                 <button class="ghost" onclick={() => skip(i, i.day)} aria-label="Skip {name} for today" data-testid="today-due-skip">Skip</button>
               {:else if i.state === 'skipped'}
                 <button class="ghost" onclick={() => skip(i, undefined)} aria-label="Undo skipping {name}" data-testid="today-due-undo">Undo</button>
@@ -314,14 +346,14 @@
     {:else}
       {#if tiles.length > 0}
         <section data-testid="today-watched">
-          <h2>{ed ? 'Latest readings' : 'Watched'}</h2>
+          <h2>{full ? 'Watched' : 'Latest readings'}</h2>
           <ul class="tiles">
             {#each tiles as t (t.key)}
               <li>
-                {#if ed}
+                {#if !full}
                   <div class="tile" data-testid="today-tile-{t.key}">{@render tileBody(t)}</div>
                 {:else}
-                  <button type="button" class="tile" class:out={t.flag} onclick={() => navigate(measureHref(t.key))} data-testid="today-tile-{t.key}">
+                  <button type="button" class="tile" class:out={t.flag} onclick={() => navigate(measureHref(t.key, ed))} data-testid="today-tile-{t.key}">
                     {@render tileBody(t)}
                   </button>
                 {/if}
@@ -335,7 +367,7 @@
           <p class="muted">Nothing yet. Open a measure and choose Watch to keep it here.</p>
           <div class="btns">
             {#each suggestions as t (t.key)}
-              <button type="button" onclick={() => navigate(measureHref(t.key))} data-testid="today-suggest-{t.key}">{t.name}</button>
+              <button type="button" onclick={() => navigate(measureHref(t.key, ed))} data-testid="today-suggest-{t.key}">{t.name}</button>
             {/each}
           </div>
         </section>
@@ -345,7 +377,7 @@
         <button type="button" onclick={() => navigate(ed ? `#/person/${ed}/summary` : '#/medications')} data-testid="today-meds">
           <span class="num">{medCount}</span>
           <!-- A share carries no record of what its owner stopped. -->
-          <span class="muted small">{ed ? (medCount === 1 ? 'medication on record' : 'medications on record') : 'taking now'}</span>
+          <span class="muted small">{full ? 'taking now' : medCount === 1 ? 'medication on record' : 'medications on record'}</span>
         </button>
         <button type="button" onclick={() => navigate(ed ? `#/person/${ed}/timeline` : '#/symptoms')} data-testid="today-symptoms">
           <span class="num">{symptomCount}</span>
@@ -397,6 +429,23 @@
     align-items: center;
     gap: var(--space-2);
     --icon-size: 20px;
+  }
+
+  .late {
+    margin-top: var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+    background: var(--flare-muted);
+    font-size: var(--text-sm);
+  }
+
+  .late p,
+  .late ul {
+    margin: 0;
+  }
+
+  .late ul {
+    padding-left: var(--space-4);
   }
 
   .sub {

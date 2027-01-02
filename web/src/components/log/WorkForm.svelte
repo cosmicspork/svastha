@@ -3,6 +3,7 @@
   import { OCCUPATION, OCCUPATIONAL_HAZARD } from '../../lib/codes'
   import { workDrafts, freeJobStart, type Draft, type DraftTemplate } from '../../lib/drafts'
   import { allEvents } from '../../lib/events'
+  import { getLogTarget } from '../../lib/log-target'
   import { getStatus, setStatus } from '../../lib/curation'
   import { conceptKey } from '../../lib/summary'
   import { toLocalIso } from '../../lib/time'
@@ -28,9 +29,10 @@
   let pending = $state('')
 
   // Start instants already used by a logged job; see freeJobStart.
+  const target = getLogTarget()
   let takenStarts = $state<Set<string>>(new Set())
   onMount(async () => {
-    const events = await allEvents()
+    const events = await (target ? target.events() : allEvents())
     takenStarts = new Set(
       events
         .filter(
@@ -98,9 +100,9 @@
   async function afterSave(drafts: Draft[]) {
     const key = conceptKey(drafts[0])
     takenStarts = new Set([...takenStarts, drafts[0].effective_at])
-    if (!current) await setStatus(key, 'inactive')
+    if (!current) await setStatus(key, 'inactive', target?.ed)
     // Logging a job as current again undoes an earlier "past" mark.
-    else if ((await getStatus(key)) === 'inactive') await setStatus(key, 'active')
+    else if ((await getStatus(key, target?.ed)) === 'inactive') await setStatus(key, 'active', target?.ed)
   }
 
   function onReset() {

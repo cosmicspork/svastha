@@ -13,7 +13,7 @@ import { KeyringBlobKey } from '../keyring'
 import { configure, pullAll, settleOwn, syncTeardown, takeIn } from '../sync'
 import { configureSharing, getShare, ownerCuration, pullShared, putShare, sharedEventsFor } from '../shared'
 import { allEvents, type StoredEvent } from '../events'
-import { getCuration, loadHiddenIds as allHidden, setCuration, setHidden, setName, setPersonLabel, setReminder, setTarget } from '../curation'
+import { allReminders, getCuration, loadHiddenIds as allHidden, setCuration, setHidden, setName, setPersonLabel, setReminder, setTarget } from '../curation'
 import { namesIn } from '../logged-by'
 import { logFor, notArrived, sendCo } from '../co-write'
 import { changeRole, closeRole, enrollGrantee, getGrantMeta, putGrantMeta, type ChangeDeps } from '../grants'
@@ -265,6 +265,18 @@ describe('editing a record you co-manage', () => {
     expect(await allHidden()).toEqual(new Set([id]))
     expect((await getCuration('target:bp#systolic'))?.author).toBe(ed(co))
     expect((await getCuration('reminder:r'))?.author).toBe(ed(co))
+  })
+
+  it('can delete a reminder a co-manager made', async () => {
+    await share(co, 'co_manager', ['vital'])
+    const made = { log: 'vitals', repeat: 'daily', start: '2027-01-01', at: '08:00' } as const
+    await setReminder('r', made, ed(owner))
+    await setReminder('r', null, ed(owner))
+    expect((await allReminders(ed(owner))).size).toBe(0)
+    await as(owner)
+    await pullAll()
+    expect((await getCuration('reminder:r'))?.author).toBe(ed(co))
+    expect((await allReminders()).size).toBe(0)
   })
 
   it('refuses what is outside your categories, and the settings of the owner', async () => {

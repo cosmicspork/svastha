@@ -83,11 +83,11 @@ export function setDestinationHidden(prefs: NavPrefs, key: string, hide: boolean
 }
 
 /** The destinations of someone else's record: what a share can show, and a way
- * to suggest entries for it where its owner takes them. */
-export function personDestinations(ed: string, suggests = false): Destination[] {
+ * to add to it where its owner lets this device. */
+export function personDestinations(ed: string, adds: 'suggest' | 'log' | null = null): Destination[] {
   return [
     { key: 'today', label: 'Today', icon: 'today', href: `#/person/${ed}`, hint: '' },
-    ...(suggests ? [{ key: 'log', label: 'Suggest', icon: 'log' as const, hint: '' }] : []),
+    ...(adds ? [{ key: 'log', label: adds === 'log' ? 'Log' : 'Suggest', icon: 'log' as const, hint: '' }] : []),
     { key: 'timeline', label: 'Timeline', icon: 'timeline', href: `#/person/${ed}/timeline`, hint: '' },
     { key: 'summary', label: 'Summary', icon: 'summary', href: `#/person/${ed}/summary`, hint: '' },
     { key: 'search', label: 'Search', icon: 'search', href: `#/search?person=${ed}`, hint: '' },
@@ -107,7 +107,7 @@ export const BACK_TO_OWN: Destination = {
 export function destinationOf(pattern: string): string | undefined {
   if (pattern === '/' || pattern === '/person/:ed' || pattern === '/measure/:key') return 'today'
   // Today is where a person's suggestions are listed and opened from.
-  if (pattern === '/person/:ed/suggestions') return 'today'
+  if (['/person/:ed/suggestions', '/person/:ed/reminders', '/person/:ed/measure/:key'].includes(pattern)) return 'today'
   const first = pattern.startsWith('/person/:ed/') ? pattern.split('/')[3] : pattern.split('/')[1]
   return {
     log: 'log',

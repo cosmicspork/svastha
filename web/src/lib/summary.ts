@@ -105,7 +105,7 @@ export interface SummaryRow {
    * `status:` namespace), `'active'` by default. Only the meds and problems
    * sections split on it (current/past, active/resolved); it is `'active'` and
    * inert elsewhere. A read-only (recipient) render leaves it `'active'` — the
-   * owner's curation is owner-only in v1. */
+   * owner's curation does not reach them. */
   status: ConceptStatus
   /** The owner's curated regimen for this concept (see curation.ts's `regimen:`
    * namespace), absent when there is none. Only medication rows are expected to

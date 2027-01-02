@@ -4,7 +4,7 @@
   import { navigate, route } from '../lib/router.svelte'
   import { listShares, type Share } from '../lib/shared'
   import { fingerprint } from '../lib/exchange'
-  import { suggestKinds } from '../lib/log-target'
+  import { addsTo } from '../lib/log-target'
   import Avatar from './Avatar.svelte'
   import Sheet from './Sheet.svelte'
 
@@ -36,7 +36,7 @@
   )
 
   const allows = (s: Share | undefined) =>
-    suggestKinds(s).length > 0 ? 'you can suggest entries' : 'read-only'
+    ({ log: 'you co-manage it', suggest: 'you can suggest entries', none: 'read-only' })[addsTo(s) ?? 'none']
 
   async function openSheet(): Promise<void> {
     await load()

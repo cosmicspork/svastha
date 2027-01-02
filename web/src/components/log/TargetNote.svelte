@@ -8,11 +8,19 @@
 </script>
 
 <div class="note" data-testid="log-target">
-  <Icon name="send" />
-  <p>
-    <b>This goes to {target.name} for approval.</b> It is encrypted to them and waits in their suggestions. It joins their
-    record only if they approve it, signed by them and marked as suggested by you.
-  </p>
+  {#if target.direct}
+    <Icon name="user" />
+    <p>
+      <b>This goes straight into {target.name}'s record.</b> It is signed with your key and shown as logged by you
+      everywhere.
+    </p>
+  {:else}
+    <Icon name="send" />
+    <p>
+      <b>This goes to {target.name} for approval.</b> It is encrypted to them and waits in their suggestions. It joins
+      their record only if they approve it, signed by them and marked as suggested by you.
+    </p>
+  {/if}
 </div>
 
 <style>

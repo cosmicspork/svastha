@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Icon } from '@svastha/ui/svelte'
   import { CATEGORIES, CATEGORY_META, type Category } from '../lib/category'
-  import { categoriesText, OFFERED_ROLES, ROLES, withList, type Access, type Role } from '../lib/roles'
+  import { categoriesText, offeredRoles, ROLES, withList, type Access, type Role } from '../lib/roles'
 
   // Role and categories for one person, with what they come to in plain words
   // beside them, so nobody confirms a role without having read what it allows.
@@ -10,13 +10,19 @@
     role = $bindable(),
     categories = $bindable(),
     current,
+    coWrites,
   }: {
     name: string
     role: Role
     categories: Category[]
     /** What they have now, when this changes an existing grant. */
     current?: Access
+    /** Whether their relay can hold a co-manager; undefined until it has said. */
+    coWrites?: boolean
   } = $props()
+
+  // One they already have stays on the list, whatever the relay says.
+  const offered = $derived(offeredRoles(!!coWrites || current?.role === 'co_manager'))
 
   const ordinary = CATEGORIES.filter((c) => !CATEGORY_META[c].sensitive)
   const sensitive = CATEGORIES.filter((c) => CATEGORY_META[c].sensitive)
@@ -39,7 +45,7 @@
   <div>
     <h2 id="role-heading">What can {name} do?</h2>
     <div class="roles" role="radiogroup" aria-labelledby="role-heading">
-      {#each OFFERED_ROLES as r (r)}
+      {#each offered as r (r)}
         <label class:on={role === r} data-testid="role-{r}">
           <input type="radio" name="role" value={r} bind:group={role} />
           <span>
@@ -48,7 +54,19 @@
           </span>
         </label>
       {/each}
+      {#if coWrites === false && !offered.includes('co_manager')}
+        <p class="muted small" data-testid="role-unsupported">
+          Co-manager is not offered here. Your relay does not support it yet.
+        </p>
+      {/if}
     </div>
+
+    {#if role === 'co_manager'}
+      <p class="warn" data-testid="role-co-note">
+        <b>Co-manager entries land without your approval.</b> Each one is signed by {name} and shown as "logged by
+        {name}". You can revoke at any time. Earlier entries stay, under their name.
+      </p>
+    {/if}
 
     <h2>In which categories?</h2>
     {#snippet chips(list: Category[], name: string)}
@@ -185,6 +203,19 @@
     border-color: var(--action);
     box-shadow: inset 0 0 0 1px var(--action);
     font-weight: 700;
+  }
+
+  .warn {
+    margin: 0 0 var(--space-5);
+    padding: var(--space-3);
+    border-radius: var(--radius-lg);
+    background: var(--flare-muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .roles p {
+    margin: 0;
   }
 
   .sensitive {

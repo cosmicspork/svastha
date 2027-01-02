@@ -125,10 +125,10 @@ the wire contract is in `spec/README.md`.)
 statement naming a role and the categories it covers, and the other person's app
 reads and stores only those. The latest statement is the one in force, so a
 change is a new statement, needs no new key, and reaches the owner's other
-devices by ordinary sync. Viewer is the role today; contributor
+devices by ordinary sync. The roles are viewer, contributor
 ([#255](https://github.com/cosmicspork/svastha/issues/255)) and co-manager
-([#256](https://github.com/cosmicspork/svastha/issues/256)) are added with their
-mechanisms, and the app offers a role only once it can carry it out. Sensitive
+([#256](https://github.com/cosmicspork/svastha/issues/256)). The app offers
+co-manager only where the relay advertises `co-writes`. Sensitive
 categories stay out unless the owner names them. A grant from before roles has no
 statement and reads as a viewer of everything, so nothing migrates.
 
@@ -359,7 +359,8 @@ author }` — plus a `signature`:
   after a flight or a clock change. `skipped` is the day of the last occurrence
   the owner skipped, kept here so that a skip reaches every device; two devices
   writing one reminder at once resolve by last writer, like any record. A
-  deleted reminder is the empty object, not a delete. What is due is never
+  deleted reminder is the empty object, not a delete; a co-manager's deletion keeps
+  `log`, which says it was theirs to delete. What is due is never
   stored: an occurrence is cleared by a matching entry dated on or after the
   start of its day, and one that is neither logged nor skipped waits until the
   next takes its place. A reminder never leaves the vault, in a doctor share or

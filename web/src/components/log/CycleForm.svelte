@@ -9,7 +9,10 @@
   } from '../../lib/drafts'
   import { FLOW_WORDS } from '../../lib/timeline'
   import { navigate } from '../../lib/router.svelte'
+  import { getLogTarget } from '../../lib/log-target'
   import LogShell from './LogShell.svelte'
+
+  const target = getLogTarget()
 
   type Pane = 'start' | 'flow' | 'end'
 
@@ -102,7 +105,7 @@
     {#if pane === 'flow'}
       <p class="hint">
         Cramps or breast tenderness?
-        <button type="button" class="link" onclick={() => navigate('#/log/symptom')} data-testid="cycle-symptom-link">
+        <button type="button" class="link" onclick={() => navigate(target ? `#/person/${target.ed}/log/symptom` : '#/log/symptom')} data-testid="cycle-symptom-link">
           Log a symptom
         </button>
         — symptoms chart against your cycle in Patterns.

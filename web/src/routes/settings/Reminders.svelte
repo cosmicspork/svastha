@@ -3,11 +3,23 @@
   import { Icon } from '@svastha/ui/svelte'
   import { allReminders, loadHiddenIds, type Reminder } from '../../lib/curation'
   import { allEvents, type StoredEvent } from '../../lib/events'
+  import { fingerprint } from '../../lib/exchange'
+  import { provideRecord } from '../../lib/record'
+  import { manages } from '../../lib/roles'
+  import { getShare, sharedEventsFor, standingAccess, type Share } from '../../lib/shared'
   import { buildCodeNameIndex } from '../../lib/code-names'
   import { loadDictionaryIndex } from '../../lib/dictionary'
   import { dayText, dueList, nextOccurrence, reminderName, scheduleText } from '../../lib/reminders'
   import { dayKey, formatTime, toLocalIso } from '../../lib/time'
   import ReminderSheet from '../../components/ReminderSheet.svelte'
+
+  // Your own, or those of a record you co-manage with `ed`.
+  let { ed }: { ed?: string } = $props()
+  // svelte-ignore state_referenced_locally
+  provideRecord(ed)
+  let share = $state.raw<Share | undefined>()
+  const allowed = $derived(!ed || (!!share && manages(standingAccess(share))))
+  const name = $derived(share ? share.label || fingerprint(share.ownerEd) : '')
 
   let reminders = $state.raw<Map<string, Reminder>>(new Map())
   let events = $state.raw<StoredEvent[]>([])
@@ -17,7 +29,12 @@
   let editing = $state<{ id?: string; reminder?: Reminder } | null>(null)
 
   async function load(): Promise<void> {
-    ;[reminders, events, hiddenIds] = await Promise.all([allReminders(), allEvents(), loadHiddenIds()])
+    ;[reminders, events, hiddenIds] = await Promise.all([
+      allReminders(ed),
+      ed ? sharedEventsFor(ed) : allEvents(),
+      loadHiddenIds(ed),
+    ])
+    if (ed) share = await getShare(ed)
     loaded = true
   }
   onMount(() => {
@@ -54,19 +71,21 @@
 
 <div class="head">
   <div>
-    <h1>Reminders</h1>
+    <h1>Reminders{ed && name ? ` for ${name}` : ''}</h1>
     {#if list.length > 0}
       <p class="muted">{list.length - pausedCount} on{pausedCount > 0 ? `, ${pausedCount} paused` : ''}</p>
     {/if}
   </div>
-  {#if loaded}
+  {#if loaded && allowed}
     <button class="primary" onclick={() => (editing = {})} data-testid="reminder-add">Add a reminder</button>
   {/if}
 </div>
 
-{#if loaded && list.length === 0}
+{#if loaded && !allowed}
+  <p class="muted" data-testid="reminders-refused">You do not co-manage this record.</p>
+{:else if loaded && list.length === 0}
   <p data-testid="reminders-empty">No reminders yet.</p>
-  <p class="muted">Say what you want to log and when. What is due shows at the top of Today.</p>
+  <p class="muted">{ed ? `Say what to log for ${name} and when. What is due shows at the top of Today, for both of you.` : 'Say what you want to log and when. What is due shows at the top of Today.'}</p>
 {:else if loaded}
   <ul data-testid="reminders-list">
     {#each list as { id, reminder, name } (id)}
@@ -84,7 +103,7 @@
     {/each}
   </ul>
   <p class="muted small">
-    Reminders sync to your devices with the rest of your record. Logging the thing a reminder asks for clears it;
+    {ed ? `These are in ${name}'s record, and both of you can change them.` : 'Reminders sync to your devices with the rest of your record.'} Logging the thing a reminder asks for clears it;
     logging something else does not.
   </p>
 {/if}

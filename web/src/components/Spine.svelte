@@ -24,18 +24,25 @@
   import { navigate } from '../lib/router.svelte'
   import TagChips from './TagChips.svelte'
   import { focusedEventId } from '../lib/spine-focus'
+  import { recordHere } from '../lib/record'
+  import { sharedEventsFor } from '../lib/shared'
 
+  // A record this device co-manages is not `readonly`: it loads and edits that
+  // record's entries and overlay, which `recordHere` names.
+  //
   // `readonly` (the person screen, over a share's cached events) supplies its
   // own already-loaded `events` and skips the own-vault fetch, the shared
   // `spine-filter` pref, and all curation reads/writes — a shared timeline's
   // filter shouldn't clobber (or be clobbered by) the owner's own spine, and
-  // curation is owner-only in v1 (see docs/ARCHITECTURE.md, "Sync and
-  // backup" — shared pulls never fetch `cur-*`).
+  // a viewer is never sent the overlay (see docs/ARCHITECTURE.md, "Curation
+  // overlay").
   let {
     hue,
     events: providedEvents,
     readonly = false,
   }: { hue: 'a' | 'b'; events?: StoredEvent[]; readonly?: boolean } = $props()
+
+  const vault = recordHere()
 
   let ownEvents = $state<StoredEvent[]>([])
   const events = $derived(readonly ? (providedEvents ?? []) : ownEvents)
@@ -155,9 +162,9 @@
 
   async function loadCuration() {
     const [tagRecords, hideRecords, tags] = await Promise.all([
-      allCurationByPrefix('tag:'),
-      allCurationByPrefix('hide:'),
-      allTags(),
+      allCurationByPrefix('tag:', vault),
+      allCurationByPrefix('hide:', vault),
+      allTags(vault),
     ])
     tagsByEvent = new Map(
       tagRecords.map((r) => [
@@ -180,9 +187,10 @@
       loaded = true
       return
     }
-    const storedFilter = await get<Category | 'all'>('prefs', 'spine-filter')
+    // The filter kept is the one on your own record.
+    const storedFilter = vault ? undefined : await get<Category | 'all'>('prefs', 'spine-filter')
     if (storedFilter) filter = storedFilter
-    ownEvents = await allEvents()
+    ownEvents = await (vault ? sharedEventsFor(vault) : allEvents())
     await loadCuration()
     loaded = true
     // One-shot: after the entrance has played, later re-renders (filter
@@ -193,7 +201,7 @@
   async function setFilter(next: Category | 'all') {
     filter = next
     animate = false
-    if (!readonly) await put('prefs', next, 'spine-filter')
+    if (!readonly && !vault) await put('prefs', next, 'spine-filter')
   }
 
   function toggleTagFilter(tag: string) {
@@ -205,11 +213,11 @@
 
   async function handleTagsChanged(eventId: string, tags: string[]) {
     tagsByEvent = new Map(tagsByEvent).set(eventId, tags)
-    allTagsList = await allTags()
+    allTagsList = await allTags(vault)
   }
 
   async function handleToggleHidden(eventId: string, hidden: boolean) {
-    await setHidden(eventId, hidden)
+    await setHidden(eventId, hidden, vault)
     const next = new Set(hiddenEvents)
     if (hidden) next.add(eventId)
     else next.delete(eventId)
@@ -417,7 +425,9 @@
       <p class="empty-copy" data-testid="empty-state">
         {readonly
           ? "They haven't logged anything yet."
-          : 'Nothing logged yet. Start with today — tap Log below.'}
+          : vault
+            ? 'Nothing logged yet.'
+            : 'Nothing logged yet. Start with today — tap Log below.'}
       </p>
     {:else}
       {#each shown as day, dayIndex (day.day)}
@@ -469,7 +479,7 @@
       recordedIso={viewerEntry.effective_at}
       source={viewerEntry.detail.source}
       loadBytes={attachmentBytes}
-      onread={readPage}
+      onread={vault && !readonly ? undefined : readPage}
       notice={readNotice}
       {readPages}
       onclose={() => (viewerEntry = null)}

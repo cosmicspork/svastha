@@ -6,6 +6,7 @@
   import EventDetail from './EventDetail.svelte'
   import LoggedBy from './LoggedBy.svelte'
   import Menu, { type MenuItem } from './Menu.svelte'
+  import { recordHere } from '../lib/record'
   import TagEditor from './TagEditor.svelte'
 
   let {
@@ -50,6 +51,7 @@
      * Empty on a shared spine: a measure page reads the owner's own record. */
     measures?: { key: string; name: string }[]
   } = $props()
+  const vault = recordHere()
 
   const meta = $derived(CATEGORY_META[entry.category])
   const primaryEventId = $derived(entry.eventIds[0])
@@ -221,7 +223,7 @@
           {#if measures.length > 0}
             <div class="measures">
               {#each measures as m (m.key)}
-                <a class="measure-link" href={measureHref(m.key)} data-testid="spine-entry-measure">{m.name} over time</a>
+                <a class="measure-link" href={measureHref(m.key, vault)} data-testid="spine-entry-measure">{m.name} over time</a>
               {/each}
             </div>
           {/if}
