@@ -425,6 +425,7 @@ describe('curationForBundle', () => {
       rec(`tag:m1`, { tags: ['a'] }), // never carried, even for an included event
       rec(`hide:m1`, { hidden: true }), // never carried
       rec(`note:c1`, { text: 'x' }), // never carried
+      rec(`label:m1`, { text: 'x' }), // never carried
     ]
     const carried = curationForBundle(events, records)
     expect(carried.map((r) => r.key).sort()).toEqual(

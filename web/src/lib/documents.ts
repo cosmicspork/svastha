@@ -23,6 +23,7 @@ import {
 } from './providers'
 import { dayKey } from './time'
 import { buildTimeline, UNTITLED_RECORD, type AttachmentRef, type TimelineDay } from './timeline'
+import { isTranscript } from './transcripts'
 
 export const DOCUMENT_TYPES = ['prescription', 'lab_report', 'imaging', 'discharge_summary', 'bill', 'other'] as const
 export type DocumentType = (typeof DOCUMENT_TYPES)[number]
@@ -116,9 +117,9 @@ export function capturedDocuments(
   hiddenIds: ReadonlySet<string>,
 ): CapturedDocument[] {
   const byId = new Map(events.map(({ event }) => [event.id, event]))
-  return buildTimeline(events, 'note')
+  return buildTimeline(events, 'note', new Map(), { hidden: new Set(hiddenIds), labels: new Map() })
     .flatMap((day) => day.entries)
-    .filter((e) => e.attachments && !e.eventIds.some((id) => hiddenIds.has(id)))
+    .filter((e) => e.attachments && !e.hidden)
     .map((e) => {
       const pageIds = e.eventIds.filter((id) => isPage(byId.get(id)!)).sort()
       return {
@@ -126,7 +127,7 @@ export function capturedDocuments(
         pageIds,
         eventIds: e.eventIds,
         pages: e.attachments!,
-        caption: pageIds.length < e.eventIds.length ? e.label : '',
+        caption: e.eventIds.some((id) => !isPage(byId.get(id)!) && !isTranscript(byId.get(id)!)) ? e.label : '',
         capturedAt: e.effective_at,
         description: described(pageIds, descriptions),
       }

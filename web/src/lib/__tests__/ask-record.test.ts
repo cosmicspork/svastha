@@ -35,6 +35,7 @@ vi.mock('../events', () => ({ allEvents: vi.fn(async () => []) }))
 vi.mock('../curation', () => ({
   allStatuses: vi.fn(async () => new Map()),
   allNames: vi.fn(async () => new Map()),
+  loadHiddenIds: vi.fn(async () => new Set()),
 }))
 vi.mock('../dictionary', () => ({ loadDictionaryIndex: vi.fn(async () => new Map()) }))
 vi.mock('../summary', () => ({ conceptKey: vi.fn(() => 'k') }))

@@ -81,7 +81,7 @@ is tested deterministically with no model and no recognition engine in the loop.
 
 ### Rendered pages, for the accuracy harness
 
-Five synthetic **page images** and their answer keys, scored by
+Seven synthetic **page images** and their answer keys, scored by
 `cargo run -p svastha-devtool -- accuracy` (see `crates/devtool/README.md`).
 Where the transcripts above test the coding step with no recognizer in the loop,
 these test the recognizers themselves.
@@ -98,19 +98,26 @@ these test the recognizers themselves.
   handwriting, and labelled that way in their answer keys; a reader that fails
   here would fail on real handwriting, but a reader that passes here has not
   been shown to handle it.
+- `handwritten-prescription.png`, `handwritten-labs.png` — the same jitter in two
+  handwriting faces (the devDependencies `@fontsource/reenie-beanie` and
+  `@fontsource/homemade-apple`) that the on-device reader is not confident about,
+  so they take the vision model's path. The prescription has one drug name
+  scribbled over beside a clear dose.
 
 Each has a `<name>.truth.json` answer key listing the result rows actually
-printed on the page. Reference ranges are deliberately **excluded** from the
+printed on the page, and under `lines` the page's whole text, with `[can't read]`
+where nobody could read it. Reference ranges are deliberately **excluded** from the
 keys even though they are printed: a reader that reports `Sodium 135` has read
 the low end of the range as the result, and that must score as a miss, not a hit.
 
 Both the PNG and its key are generated from one spec by
 `web/scripts/accuracy/render.ts` (`cd web && bun run scripts/accuracy/render.ts`),
 so an edited value changes the pixels and the ground truth together or not at
-all. The PNGs are committed rather than rendered on demand because text
+all. Name pages to redraw only those, or pass `--keys` to rewrite the keys and
+leave every image alone. The PNGs are committed rather than rendered on demand because text
 rasterization is not reproducible across machines — regenerating them on a
 different box will shift pixels, which is fine deliberately and not fine
-silently. Regenerating the hand-style pages needs a cursive font installed
+silently. Regenerating `handwritten-vitals` and `handwritten-meds` needs a cursive font installed
 (the script names the ones it looks for and refuses rather than quietly
 emitting typeset text under a handwriting filename).
 

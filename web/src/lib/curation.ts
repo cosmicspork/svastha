@@ -341,6 +341,25 @@ export async function loadHiddenIds(): Promise<Set<string>> {
   return hiddenIdsFrom(await allCurationByPrefix('hide:'))
 }
 
+/** The owner's own name for one entry, keyed on its event like a tag or a hide.
+ * A concept's name (`name:`, below) is the other kind: that one follows the
+ * concept onto the summary and into doctor shares, and this one goes nowhere.
+ * Clearing it stores an empty text, since the sync model has no delete. */
+export async function setLabel(eventId: string, text: string): Promise<void> {
+  await setCuration(`label:${eventId}`, { text: text.trim() })
+}
+
+/** Event id to the owner's name for it. Blank or malformed records are no name. */
+export function labelMapFrom(records: CurationRecord[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const r of records) {
+    if (!r.key.startsWith('label:')) continue
+    const text = (r.value as { text?: unknown } | undefined)?.text
+    if (typeof text === 'string' && text.trim()) map.set(r.key.slice('label:'.length), text.trim())
+  }
+  return map
+}
+
 export async function noteOf(eventId: string): Promise<string> {
   const record = await getCuration(`note:${eventId}`)
   return (record?.value as { text?: string } | undefined)?.text ?? ''

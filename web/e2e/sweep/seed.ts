@@ -112,6 +112,11 @@ async function logEntries(page: Page, labReport: Buffer): Promise<void> {
   await page.getByTestId('visit-provider').fill('Dr. Rivera')
   await page.getByTestId('visit-reason').fill('Annual check-up')
   await page.getByTestId('visit-note').fill('Blood pressure fine. Recheck A1c in six months.')
+  await page.getByTestId('visit-vitals-toggle').click()
+  await page.getByTestId('visit-vital-0-systolic').fill('124')
+  await page.getByTestId('visit-vital-0-diastolic').fill('78')
+  await page.getByTestId('visit-meds-toggle').click()
+  await page.getByTestId('visit-med-0-name').fill('Vitamin D')
   await save(page, 50)
 
   await openLog(page, 'paper')
@@ -224,6 +229,26 @@ async function seedAnswer(page: Page): Promise<void> {
   await page.getByTestId('search-input').fill('How has my blood pressure been lately?')
   await page.getByTestId('search-send').click()
   await expect(page.getByTestId('search-turn').filter({ hasText: 'normal range' })).toBeVisible()
+}
+
+/** A handwritten prescription, which the on-device reader declines. After the
+ * proposal, which points at whichever page is first. */
+async function seedHandwriting(page: Page): Promise<void> {
+  await openLog(page, 'paper')
+  await page.getByTestId('paper-file').setInputFiles('../fixtures/ocr/handwritten-prescription.png')
+  await expect(page.getByTestId('paper-thumbs').locator('img')).toHaveCount(1)
+  await page.getByTestId('paper-caption').fill('Handwritten prescription')
+  // At its own time: entries logged in one minute share a group, and a viewer.
+  await page.getByTestId('time-earlier').click()
+  await page.getByTestId('effective-at').fill(localDatetimeInput(new Date(Date.now() - 20 * HOUR)))
+  await page.getByTestId('save').click()
+  await page.getByTestId('bulk-read-import-decline').click({ timeout: 3000 }).catch(() => undefined)
+  await expect(page).toHaveURL(/#\/timeline$/)
+  // The reader's one-time download, so each state goes straight to its answer.
+  await page.evaluate(async () => {
+    const { enableAssets } = await import('/src/lib/ocr-assets.ts')
+    await enableAssets()
+  })
 }
 
 /** Set this identity's display name on Your people and return its exchange
@@ -378,6 +403,7 @@ export async function seedVault(page: Page, browser: Browser): Promise<Record<st
   await curate(page)
   await seedProposal(page, words)
   await seedAnswer(page)
+  await seedHandwriting(page)
   const ed = await seedPeople(page, browser)
   const frag = await seedDoctorLink(page)
   await seedLiveLinks(page)

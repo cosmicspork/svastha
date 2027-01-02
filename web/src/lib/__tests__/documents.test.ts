@@ -5,6 +5,7 @@ import type { StoredEvent } from '../events'
 import { paperRecordDrafts } from '../drafts'
 import { providerNamesFrom } from '../providers'
 import { buildTimeline } from '../timeline'
+import { TRANSCRIPT_SOURCE } from '../transcripts'
 import {
   captureTime,
   dateRanges,
@@ -105,6 +106,24 @@ describe('capturedDocuments', () => {
   it('leaves out a document the owner hid, and anything with no page', () => {
     const note = capture('note', 0, MAY, 'Just a note')
     expect(capturedDocuments([...events, ...note], new Map(), new Set(['rx-1'])).map((d) => d.id)).toEqual(['lab-0'])
+  })
+
+  it('keeps a document whose transcript was corrected, and does not take the text for a caption', () => {
+    const transcript = (id: string): StoredEvent => ({
+      event: {
+        id,
+        kind: 'document',
+        code: null,
+        effective_at: MAY,
+        value: { text: 'Hb 13.2' },
+        provenance: { source: TRANSCRIPT_SOURCE, source_doc: 'lab-sha-0' },
+      },
+      author: '',
+      signature: '',
+    })
+    const all = [transcript('old'), ...capture('lab', 1, MAY), transcript('new')]
+    const docs = capturedDocuments(all, new Map(), new Set(['old']))
+    expect(docs.map((d) => [d.id, d.pageIds, d.caption])).toEqual([['lab-0', ['lab-0'], '']])
   })
 })
 

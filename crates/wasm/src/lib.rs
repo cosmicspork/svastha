@@ -696,6 +696,58 @@ pub fn code_from_lines(answer: &str, lines_json: &str) -> Result<String, JsError
     serde_json::to_string(&extraction).map_err(to_js)
 }
 
+// --- Transcribing a page image with the owner's vision model -----------------
+
+/// The system instruction for transcribing one page image.
+#[wasm_bindgen]
+pub fn transcribe_system_prompt() -> String {
+    svastha_import::transcribe::SYSTEM_PROMPT.to_string()
+}
+
+/// The user instruction sent beside the page image.
+#[wasm_bindgen]
+pub fn transcribe_user_prompt() -> String {
+    svastha_import::transcribe::USER_PROMPT.to_string()
+}
+
+/// A vision model's reply as a JSON array of lines, or `undefined` when the
+/// reply was not a transcript.
+#[wasm_bindgen]
+pub fn parse_transcript(answer: &str) -> Result<Option<String>, JsError> {
+    svastha_import::transcribe::parse(answer)
+        .map(|lines| serde_json::to_string(&lines).map_err(to_js))
+        .transpose()
+}
+
+/// Lines as they are saved (a JSON array in and out): one row each, blanks
+/// gone, unread marks in one form.
+#[wasm_bindgen]
+pub fn clean_transcript(lines_json: &str) -> Result<String, JsError> {
+    let lines: Vec<String> = serde_json::from_str(lines_json).map_err(to_js)?;
+    serde_json::to_string(&svastha_import::transcribe::clean(&lines)).map_err(to_js)
+}
+
+/// The lines coding may see (a JSON array in and out): one with a part that
+/// could not be read is emptied, and keeps its number.
+#[wasm_bindgen]
+pub fn codable_lines(lines_json: &str) -> Result<String, JsError> {
+    let lines: Vec<String> = serde_json::from_str(lines_json).map_err(to_js)?;
+    serde_json::to_string(&svastha_import::transcribe::codable(&lines)).map_err(to_js)
+}
+
+/// The transcript as the coding prompt carries it. `lines_json` as above.
+#[wasm_bindgen]
+pub fn render_transcript(lines_json: &str) -> Result<String, JsError> {
+    let lines: Vec<String> = serde_json::from_str(lines_json).map_err(to_js)?;
+    Ok(svastha_import::transcribe::render(&lines))
+}
+
+/// Whether part of this line could not be read.
+#[wasm_bindgen]
+pub fn line_is_unread(line: &str) -> bool {
+    svastha_import::transcribe::is_unread(line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

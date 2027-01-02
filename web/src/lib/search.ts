@@ -8,6 +8,7 @@ import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import { shortenSystem, type Code } from './codes'
 import { categorize, CATEGORY_META } from './category'
 import { isoToMillis } from './time'
+import { isTranscript } from './transcripts'
 
 /** Cap on returned hits — a search box wants the strongest matches, not the
  * whole record; the UI notes when more were elided. */
@@ -62,7 +63,20 @@ function haystack(ev: Ev, index: Map<string, string>, dictionary: Map<string, st
     .toLowerCase()
 }
 
-function labelFor(ev: Ev, index: Map<string, string>, dictionary: Map<string, string>): string {
+/** A transcript is a whole page, so its row shows the line that matched. */
+function matchingLine(text: string, terms: string[]): string {
+  const lines = text.split('\n')
+  const matches = (line: string) => terms.filter((t) => line.toLowerCase().includes(t)).length
+  return lines.reduce((best, line) => (matches(line) > matches(best) ? line : best), lines[0])
+}
+
+function labelFor(
+  ev: Ev,
+  index: Map<string, string>,
+  dictionary: Map<string, string>,
+  terms: string[],
+): string {
+  if (isTranscript(ev) && ev.value && 'text' in ev.value) return matchingLine(ev.value.text, terms)
   const resolved = ev.code?.display ?? resolveDisplay(index, ev.code, dictionary)
   if (resolved) return resolved
   if (ev.value && 'text' in ev.value && ev.value.text.trim()) return ev.value.text
@@ -74,11 +88,12 @@ function hitFor(
   index: Map<string, string>,
   dictionary: Map<string, string>,
   described: ReadonlyMap<string, string>,
+  terms: string[],
 ): SearchHit {
   const ev = e.event
   return {
     event: e,
-    label: described.get(ev.id) ?? labelFor(ev, index, dictionary),
+    label: described.get(ev.id) ?? labelFor(ev, index, dictionary, terms),
     coding: ev.code ? `${shortenSystem(ev.code.system)} ${ev.code.code}` : '',
     category: CATEGORY_META[categorize(ev)].label,
   }
@@ -107,7 +122,7 @@ export function closeInMeaning(
     .filter((e) => scoreOf(e) >= floor && !taken.has(e.event.id))
     .sort((a, b) => scoreOf(b) - scoreOf(a))
     .slice(0, MEANING_CAP)
-    .map((e) => hitFor(e, index, dictionary, described))
+    .map((e) => hitFor(e, index, dictionary, described, []))
 }
 
 /**
@@ -137,7 +152,7 @@ export function searchEvents(
     const said = described.get(ev.id)
     const blob = `${haystack(ev, index, dictionary)} ${said?.toLowerCase() ?? ''}`
     if (!terms.every((t) => blob.includes(t))) continue
-    matched.push(hitFor(e, index, dictionary, described))
+    matched.push(hitFor(e, index, dictionary, described, terms))
   }
 
   matched.sort((a, b) => {
