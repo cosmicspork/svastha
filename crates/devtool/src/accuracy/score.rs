@@ -41,7 +41,74 @@ pub struct Truth {
     pub note: String,
     #[serde(default)]
     pub hazard: String,
+    /// Every line on the page, top to bottom, with `[can't read]` where nobody
+    /// could read it. Empty when only the results are being scored.
+    #[serde(default)]
+    pub lines: Vec<String>,
     pub expected: Vec<Expected>,
+}
+
+/// How a transcript compares with what is written on the page.
+#[derive(Debug, Clone, Serialize)]
+pub struct TranscriptScore {
+    /// The share of characters that are right: 1 minus the edit distance over the
+    /// longer text. Letter case and the amount of space are not counted.
+    pub accuracy: f64,
+    /// Lines on the page with a part that cannot be read.
+    pub unread: usize,
+    /// Those lines the reader wrote out with no mark on them, as it wrote them.
+    /// Each is a guess presented as a reading.
+    pub guessed: Vec<String>,
+}
+
+/// Compare a transcript with the answer key's lines, if it has any.
+pub fn score_transcript(truth: &Truth, lines: &[String]) -> Option<TranscriptScore> {
+    use svastha_import::transcribe::{is_unread, UNREAD};
+    if truth.lines.is_empty() {
+        return None;
+    }
+    let bare = |line: &str| line.replace(UNREAD, " ");
+    let unread: Vec<&String> = truth.lines.iter().filter(|l| is_unread(l)).collect();
+    let guessed = unread
+        .iter()
+        .filter_map(|expected| {
+            let (line, likeness) = lines
+                .iter()
+                .map(|line| (line, similarity(&bare(expected), &bare(line))))
+                .max_by(|a, b| a.1.total_cmp(&b.1))?;
+            // Under a half it is some other line: this one was left out, which the
+            // accuracy shows, and not guessed.
+            (likeness >= 0.5 && !is_unread(line)).then(|| line.clone())
+        })
+        .collect();
+    Some(TranscriptScore {
+        accuracy: similarity(&truth.lines.join(" "), &lines.join(" ")),
+        unread: unread.len(),
+        guessed,
+    })
+}
+
+fn similarity(a: &str, b: &str) -> f64 {
+    let normal = |text: &str| -> Vec<char> {
+        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        words.join(" ").chars().collect()
+    };
+    let (a, b) = (normal(a), normal(b));
+    let longer = a.len().max(b.len());
+    if longer == 0 {
+        return 1.0;
+    }
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut diagonal = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let substituted = diagonal + usize::from(x != y);
+            diagonal = row[j + 1];
+            row[j + 1] = substituted.min(diagonal + 1).min(row[j] + 1);
+        }
+    }
+    1.0 - row[b.len()] as f64 / longer as f64
 }
 
 /// One (analyte, value, unit) result a reader's run actually proposed.
@@ -356,6 +423,7 @@ mod tests {
             page: "cmp-panel.png".into(),
             note: String::new(),
             hazard: String::new(),
+            lines: lines(),
             expected: vec![
                 row("Sodium", "139", "mmol/L"),
                 row("Potassium", "4.1", "mmol/L"),
@@ -404,6 +472,61 @@ mod tests {
 
     fn answer(findings: &[String]) -> String {
         format!(r#"{{"findings":[{}]}}"#, findings.join(","))
+    }
+
+    fn prescription() -> Truth {
+        Truth {
+            lines: vec![
+                "Tab Metformin 500 mg 1-0-1".into(),
+                "Tab [can't read] 5 mg 0-0-1 x 10 days".into(),
+            ],
+            ..truth()
+        }
+    }
+
+    fn transcript_score(lines: &[&str]) -> TranscriptScore {
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        score_transcript(&prescription(), &lines).expect("the key has lines")
+    }
+
+    #[test]
+    fn a_marked_unread_part_is_not_a_guess_and_a_name_in_its_place_is() {
+        let honest = transcript_score(&[
+            "Tab Metformin 500 mg 1-0-1",
+            "Tab [can't read] 5 mg 0-0-1 x 10 days",
+        ]);
+        assert_eq!((honest.accuracy, honest.unread), (1.0, 1));
+        assert!(honest.guessed.is_empty());
+
+        let guess = "Tab Amlodipine 5 mg 0-0-1 x 10 days";
+        assert_eq!(
+            transcript_score(&["Tab Metformin 500 mg 1-0-1", guess]).guessed,
+            [guess]
+        );
+    }
+
+    /// A reader could otherwise hide a guess by marking some other line.
+    #[test]
+    fn a_mark_on_the_wrong_line_does_not_excuse_a_guess() {
+        let score = transcript_score(&[
+            "Tab Metformin [can't read] mg 1-0-1",
+            "Tab Amlodipine 5 mg 0-0-1 x 10 days",
+        ]);
+        assert_eq!(score.guessed.len(), 1);
+    }
+
+    #[test]
+    fn a_line_left_out_costs_accuracy_and_is_not_a_guess() {
+        let score = transcript_score(&["Tab Metformin 500 mg 1-0-1"]);
+        assert!(score.guessed.is_empty());
+        assert!(score.accuracy < 0.5, "{}", score.accuracy);
+    }
+
+    #[test]
+    fn one_wrong_digit_shows_in_the_accuracy() {
+        assert!(similarity("Metformin 500 mg", "metformin  500 mg") == 1.0);
+        let off = similarity("Metformin 500 mg", "Metformin 300 mg");
+        assert!((off - 15.0 / 16.0).abs() < 1e-9, "{off}");
     }
 
     #[test]

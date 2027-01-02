@@ -15,12 +15,13 @@ import {
   extract_user_prompt,
   code_from_lines,
   codable_lines,
+  render_transcript,
   event_id,
 } from './svastha'
 import { pdfTextEngine } from './pdf'
 import { imageOcrEngine } from './ocr-engine'
 import { assetsEnabled, pageReadingEnabled } from './ocr-assets'
-import { renderPages } from './ocr-layout'
+import { readsConfidently, renderPages } from './ocr-layout'
 import { UnreadablePageError, type OcrLine } from './ocr'
 import { loadConfig, chatComplete, InferenceError, type InferenceConfig } from './inference'
 import type { TranscriptMethod } from './transcripts'
@@ -79,26 +80,6 @@ export class UnsurePageError extends UnreadablePageError {
   }
 }
 
-/**
- * The least confidence, averaged over a page's characters, at which the reader's
- * text goes on to be coded.
- *
- * Measured with the shipped reader: the printed pages in `fixtures/ocr` score
- * 0.91 to 0.92, and prescriptions set in six handwriting faces 0.31 to 0.70,
- * with doses among the misreadings ("500 mg" as "soo wg").
- */
-export const MIN_PAGE_CONFIDENCE = 0.75
-
-function pageConfidence(lines: OcrLine[]): number {
-  let characters = 0
-  let total = 0
-  for (const word of lines.flatMap((line) => line.words)) {
-    characters += word.text.length
-    total += word.conf * word.text.length
-  }
-  return characters > 0 ? total / characters : 0
-}
-
 /** The endpoint answered with something that was not a findings object. Kept
  * apart from "nothing on this page": one is worth retrying, and the other is a
  * conclusion about the page. */
@@ -143,13 +124,17 @@ export async function transcribe(bytes: Uint8Array, mime: string): Promise<OcrLi
   }
 
   const recognized = await imageOcrEngine.recognize(bytes, mime)
-  if (pageConfidence(recognized) >= MIN_PAGE_CONFIDENCE) return [recognized]
+  if (readsConfidently(recognized)) return [recognized]
   throw new UnsurePageError(recognized.map((line) => line.text))
 }
 
 /** The prompt body: the schema, then the page as {@link renderPages} shows it. */
 export function buildExtractionPrompt(pages: OcrLine[][]): string {
-  return [extract_user_prompt(), '', renderPages(pages)].join('\n')
+  return codingPrompt(renderPages(pages))
+}
+
+function codingPrompt(rendered: string): string {
+  return [extract_user_prompt(), '', rendered].join('\n')
 }
 
 /** Stamp provenance and the content-addressed id onto a validated draft. */
@@ -231,7 +216,9 @@ export async function readAndPropose(
   const chunk = document
     .slice(start - 1, toPage)
     .map((page) => page.map((line) => ({ ...line, index: ++numbered })))
-  return propose(config, sourceSha, chunk, METHOD, { fromPage: start, toPage, totalPages })
+  const lines = chunk.flat().map((line) => line.text)
+  const span = { fromPage: start, toPage, totalPages }
+  return propose(config, sourceSha, lines, buildExtractionPrompt(chunk), METHOD, span)
 }
 
 /**
@@ -247,12 +234,10 @@ export async function proposeFromTranscript(
 ): Promise<ReadResult> {
   const config = await codingConfig()
   await initSvastha()
-  const codable = JSON.parse(codable_lines(JSON.stringify(transcript))) as string[]
-  const page = codable.map((text, i): OcrLine => {
-    const words = text ? [{ text, x0: 0, x1: text.length, y0: i, y1: i + 1, conf: 1 }] : []
-    return { index: i + 1, words, text, y: i }
-  })
-  return propose(config, sourceSha, [page], method, { fromPage: 1, toPage: 1, totalPages: 1 })
+  const json = JSON.stringify(transcript)
+  const lines = JSON.parse(codable_lines(json)) as string[]
+  const span = { fromPage: 1, toPage: 1, totalPages: 1 }
+  return propose(config, sourceSha, lines, codingPrompt(render_transcript(json)), method, span)
 }
 
 async function codingConfig(): Promise<InferenceConfig> {
@@ -266,23 +251,22 @@ async function codingConfig(): Promise<InferenceConfig> {
   return config
 }
 
-/** Code some pages' lines and file what holds up into the review queue. */
+/** Code some lines and file what holds up into the review queue. `lines` are what
+ * a finding must quote, numbered as `prompt` shows them. */
 async function propose(
   config: InferenceConfig,
   sourceSha: string,
-  chunk: OcrLine[][],
+  lines: string[],
+  prompt: string,
   method: string,
   span: Pick<ReadResult, 'fromPage' | 'toPage' | 'totalPages'>,
 ): Promise<ReadResult> {
-  const lines = chunk.flat()
   // With every line withheld there is nothing to ask about, but drafts from an
   // earlier version of the transcript still have to go.
-  const answer = lines.some((line) => line.text !== '')
-    ? await chatComplete(config, extract_system_prompt(), buildExtractionPrompt(chunk))
+  const answer = lines.some((line) => line !== '')
+    ? await chatComplete(config, extract_system_prompt(), prompt)
     : '{"findings":[]}'
-  const coded = JSON.parse(
-    code_from_lines(answer, JSON.stringify(lines.map((l) => l.text))),
-  ) as Coded
+  const coded = JSON.parse(code_from_lines(answer, JSON.stringify(lines))) as Coded
 
   const readId = proposalIdFor(sourceSha, span.fromPage)
   // No findings object, or findings of which none held up. Either way a verdict

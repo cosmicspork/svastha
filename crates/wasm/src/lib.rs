@@ -706,6 +706,13 @@ pub fn codable_lines(lines_json: &str) -> Result<String, JsError> {
     serde_json::to_string(&svastha_import::transcribe::codable(&lines)).map_err(to_js)
 }
 
+/// The transcript as the coding prompt carries it. `lines_json` as above.
+#[wasm_bindgen]
+pub fn render_transcript(lines_json: &str) -> Result<String, JsError> {
+    let lines: Vec<String> = serde_json::from_str(lines_json).map_err(to_js)?;
+    Ok(svastha_import::transcribe::render(&lines))
+}
+
 /// Whether part of this line could not be read.
 #[wasm_bindgen]
 pub fn line_is_unread(line: &str) -> bool {

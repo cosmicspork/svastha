@@ -117,6 +117,24 @@ pub fn codable(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The transcript as the coding prompt carries it, numbered for a finding to
+/// cite. Unread lines are left out and the others keep their numbers.
+///
+/// There is no column view here, as there is for a recognized page: a transcript
+/// has one string per line and no positions to lay out.
+pub fn render(lines: &[String]) -> String {
+    let numbered: Vec<String> = codable(lines)
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| !line.is_empty())
+        .map(|(i, line)| format!("[{}] {line}", i + 1))
+        .collect();
+    format!(
+        "The page, one numbered line per row — cite these numbers:\n{}",
+        numbered.join("\n")
+    )
+}
+
 /// Rewrite every way a model marks an unread part as [`UNREAD`]. A guess written
 /// inside the mark (`[illegible: Amlodipine?]`) goes with it.
 fn normalize_marks(line: &str) -> String {
@@ -279,6 +297,16 @@ mod tests {
             let guarded = parse_lines(&answer, &codable(&lines));
             assert_eq!((guarded.drafts.len(), guarded.dropped), (0, 1), "{line}");
         }
+    }
+
+    #[test]
+    fn an_unread_line_is_not_rendered_for_coding() {
+        let rendered = render(&owned(&[
+            "Tab [can't read] 5 mg",
+            "Tab Metformin 500 mg",
+            "Amlodipine ??? 10 mg",
+        ]));
+        assert!(rendered.ends_with("numbers:\n[2] Tab Metformin 500 mg"));
     }
 
     #[test]

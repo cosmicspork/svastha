@@ -15,7 +15,9 @@
     "tauri": "TAURI_APP_PATH=../src-tauri TAURI_FRONTEND_PATH=. tauri"
   },
   "devDependencies": {
+    "@fontsource/homemade-apple": "^6.0.0",
     "@fontsource/ibm-plex-mono": "^5.2.7",
+    "@fontsource/reenie-beanie": "^6.0.0",
     "@playwright/test": "^1.49.0",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
     "@tauri-apps/cli": "2.12.5",
