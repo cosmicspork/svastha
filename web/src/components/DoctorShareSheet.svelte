@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { provideNamesOf } from '../lib/logged-by'
   import { renderSVG } from 'uqr'
   import Sheet from './Sheet.svelte'
   import ClinicianSummary from './ClinicianSummary.svelte'
@@ -84,6 +85,8 @@
   const FILE_HONEST_COPY =
     'A share file never expires and cannot be revoked — once you hand it over it is a copy, ' +
     'like a paper folder. Only save one for someone you trust to hold it.'
+
+  provideNamesOf()
 
   const relayOrigin = normalizeRelayUrl(relayUrl)
   const appOrigin = window.location.origin

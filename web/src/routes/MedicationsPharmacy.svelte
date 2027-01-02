@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { provideNamesOf } from '../lib/logged-by'
   import { allEvents, type StoredEvent } from '../lib/events'
   import {
     allCurationByPrefix,
@@ -28,6 +29,8 @@
   // The pharmacy handoff: the med list as someone filling a prescription needs
   // it. Owner-only, like the Medications page it hangs off — it reads this
   // device's curation, which is where dose, directions and prescriber live.
+
+  provideNamesOf()
 
   let events = $state<StoredEvent[]>([])
   let hiddenIds = $state<Set<string>>(new Set())

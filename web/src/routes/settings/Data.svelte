@@ -15,7 +15,7 @@
   } from '../../lib/sync'
   import { navigate } from '../../lib/router.svelte'
   import { allEvents } from '../../lib/events'
-  import type { CurationRecord } from '../../lib/curation'
+  import { allCurationByPrefix } from '../../lib/curation'
   import {
     buildPlaintextExport,
     provenanceMeta,
@@ -176,7 +176,7 @@
     try {
       const [events, curation, provenance] = await Promise.all([
         allEvents(),
-        getAll<CurationRecord>('curation'),
+        allCurationByPrefix(''),
         getAll<ProvenanceRecord>('provenance'),
       ])
       const now = new Date()

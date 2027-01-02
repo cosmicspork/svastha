@@ -59,6 +59,8 @@ export interface OpenedBundle {
    * counted and surfaced like {@link dropped}, so a tampered status/name record
    * is visibly rejected rather than silently rendered. */
   droppedCuration: number
+  /** The owner's names for people who logged entries here. */
+  people: Record<string, string>
 }
 
 /** Each maps to one specific, honest error state in the UI. `expired` and
@@ -163,6 +165,7 @@ export function validateBundle(json: string): {
   attachments: Record<string, string>
   documents: Record<string, { name: string; bytes: string }>
   curation: SignedCurationRecord[]
+  people: Record<string, string>
 } | null {
   let parsed: unknown
   try {
@@ -225,7 +228,13 @@ export function validateBundle(json: string): {
     curation = b.curation as SignedCurationRecord[]
   }
 
-  return { createdAt: b.created_at, signerHex, events: b.events as StoredEvent[], attachments, documents, curation }
+  // Names only label entries the owner's signature already vouches for, so a
+  // bad one is left out rather than failing the share.
+  const people = Object.fromEntries(
+    Object.entries(b.people && typeof b.people === 'object' ? b.people : {}).filter(([, v]) => typeof v === 'string'),
+  ) as Record<string, string>
+
+  return { createdAt: b.created_at, signerHex, events: b.events as StoredEvent[], attachments, documents, curation, people }
 }
 
 /**
@@ -328,6 +337,7 @@ export function openBundlePlaintext(plaintext: Uint8Array): OpenedBundle | null 
     documents: validated.documents,
     curation: curation.records,
     droppedCuration: curation.dropped,
+    people: validated.people,
   }
 }
 

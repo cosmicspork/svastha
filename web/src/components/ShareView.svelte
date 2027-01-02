@@ -5,12 +5,14 @@
   // life — App.svelte routes to this before any onboarding/unlock/IndexedDB
   // path runs. See shareRecipient.ts for the parse/fetch/open/verify pipeline.
   import { onMount } from 'svelte'
+  import { writable } from 'svelte/store'
   import { initSvastha } from '../lib/svastha'
   import { isMedicationOnlyBundle, loadShare, type ShareLoadResult } from '../lib/shareRecipient'
   import { inspectFileShare, openWithPassphrase } from '../lib/fileShare'
   import { statusMapFrom, nameMapFrom, regimenMapFrom, allergyMapFrom, priorityMapFrom, targetMapFrom } from '../lib/curation'
   import { buildSummary } from '../lib/summary'
   import { fingerprint } from '../lib/exchange'
+  import { namesInBundle, provideNames, type Names } from '../lib/logged-by'
   import { base64ToBytes } from '../lib/base64'
   import { buildTimeline, type TimelineEntry, type AttachmentRef } from '../lib/timeline'
   import { mimeForDocName } from '../lib/provenance'
@@ -23,6 +25,10 @@
   // same `{ status: 'ok', bundle }` shape, so the whole viewer below renders it
   // identically to a link — the format only changes how the bytes and key arrive.
   let result = $state<ShareLoadResult | null>(null)
+  const names = provideNames(writable<Names>(new Map()))
+  $effect(() => {
+    if (result?.status === 'ok') names.set(namesInBundle(result.bundle.events, result.bundle.people))
+  })
 
   // Two entry shapes share this cold view: a link (`#/s/{token}.{key}.{relay}`,
   // a real fetch-and-open) and the relay-less file path (`#/s`, no fragment — a

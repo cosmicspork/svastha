@@ -4,6 +4,7 @@
   import { formatTime } from '../lib/time'
   import type { TimelineEntry } from '../lib/timeline'
   import EventDetail from './EventDetail.svelte'
+  import LoggedBy from './LoggedBy.svelte'
   import Menu, { type MenuItem } from './Menu.svelte'
   import TagEditor from './TagEditor.svelte'
 
@@ -149,6 +150,7 @@
       <span class="row-main">
         <span class="glyph {meta.hueClass}" aria-hidden="true">{meta.glyph}</span>
         <span class="label">{entry.label}</span>
+        <LoggedBy ids={entry.eventIds} />
         {#each tags as tag (tag)}
           <span class="tag-chip" data-testid="spine-entry-tag">#{tag}</span>
         {/each}
@@ -196,6 +198,7 @@
         source={detail.source}
         sourceDoc={detail.sourceDoc}
         category={entry.category}
+        ids={entry.eventIds}
         {onOpenSourceDoc}
       >
         {#snippet children()}

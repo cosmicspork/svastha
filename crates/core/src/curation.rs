@@ -24,6 +24,9 @@
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+const DOMAIN_CURATION_ID: &[u8] = b"svastha/curation-id\0";
 
 /// The curation record body: the fields an author signs, plus the `author` public
 /// key. `value` is namespace-defined and opaque to both the signature preimage
@@ -61,6 +64,17 @@ impl CurationRecord {
         put_bytes(&mut out, &canonical_value(&self.value));
         out.extend_from_slice(&self.updated_at.to_be_bytes());
         out
+    }
+
+    /// What a role statement's `accepted` list names this record by. The key is
+    /// reused by every later write, so the id covers the whole record, and its
+    /// author with it.
+    pub fn id(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(DOMAIN_CURATION_ID);
+        hash.update(self.author);
+        hash.update(self.signing_bytes());
+        hash.finalize().into()
     }
 }
 
@@ -200,6 +214,27 @@ mod tests {
     }
 
     #[test]
+    fn id_changes_with_every_field_and_the_author() {
+        let id = Identity::from_seed(b"author seed");
+        let base = rec(&id, "hide:a", json!({ "hidden": true }), 1).record;
+        let others = [
+            rec(&id, "hide:b", json!({ "hidden": true }), 1),
+            rec(&id, "hide:a", json!({ "hidden": false }), 1),
+            rec(&id, "hide:a", json!({ "hidden": true }), 2),
+            rec(
+                &Identity::from_seed(b"other"),
+                "hide:a",
+                json!({ "hidden": true }),
+                1,
+            ),
+        ];
+        assert_eq!(base.id(), base.clone().id());
+        for other in others {
+            assert_ne!(base.id(), other.record.id());
+        }
+    }
+
+    #[test]
     fn verify_rejects_tampered_value() {
         let id = Identity::from_seed(b"author seed");
         let mut signed = rec(
@@ -319,6 +354,7 @@ mod tests {
         valid: bool,
         signer_seed_hex: Option<String>,
         canon_hex: Option<String>,
+        id_hex: Option<String>,
         record: SignedCurationRecord,
     }
 
@@ -345,6 +381,12 @@ mod tests {
                     hex::encode(v.record.record.signing_bytes()),
                     *v.canon_hex.as_ref().unwrap(),
                     "canon: {}",
+                    v.note
+                );
+                assert_eq!(
+                    hex::encode(v.record.record.id()),
+                    *v.id_hex.as_ref().unwrap(),
+                    "id: {}",
                     v.note
                 );
                 let signer = Identity::from_seed(&hex::decode(seed).unwrap());

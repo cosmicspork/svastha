@@ -501,6 +501,15 @@ describe('buildTimeline: paper records (attachment documents)', () => {
   })
 })
 
+describe('buildTimeline: two people in one record', () => {
+  it('gives each their own row for the same minute, so a row has one name', () => {
+    const at = '2026-01-01T09:00:00+00:00'
+    const mood = (value: string) => ev({ effective_at: at, code: MOOD, value: { quantity: { value, unit: null } } })
+    const entries = buildTimeline([mood('4'), { ...mood('1'), author: 'co-hex' }], 'all')[0].entries
+    expect(entries.map((e) => e.value).sort()).toEqual(['good', 'rough'])
+  })
+})
+
 describe('buildTimeline: glucose', () => {
   it.each([
     ['15074-8', 'Glucose'],

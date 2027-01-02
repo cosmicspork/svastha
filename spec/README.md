@@ -370,7 +370,9 @@ below and `docs/ARCHITECTURE.md`, "Reading and answering"):
   and approved by the same key. Like the rest of `proposed`, this is data the
   owner vouches for by signing, not a key verified here.
 - `source_blob` — the `att-`/`doc-` blob the extraction drew from (optional).
-- `method` — the extraction method, e.g. `"ocr"` (optional).
+- `method` — the extraction method, e.g. `"ocr"` (optional). `"co_manager"` is not
+  an extraction: in a doctor share, `by` logged the entry and the owner signed it
+  again so the recipient can check it.
 - `model` — the inference model id (optional).
 
 It is **absent on every pre-existing and ordinary self-authored event** and, like
@@ -437,7 +439,7 @@ measure). Each entry is a small, namespace-defined value under an app-level key,
 merged last-writer-wins. `core` is namespace-
 agnostic: `key` and `value` are opaque to the contract. The overlay's app-level
 conventions (which key namespaces exist, the mutable `cur-*` blob mapping, and its
-owner-only-in-v1 sync scope) live in `docs/ARCHITECTURE.md`, "Curation overlay".
+sync scope) live in `docs/ARCHITECTURE.md`, "Curation overlay".
 
 A curation record is **signed** — Ed25519, by the same owner identity that signs
 events. A record has:
@@ -487,7 +489,8 @@ would rotate every derived identity and HKDF label and orphan every existing
 vault). New vectors are pinned under the current major.
 
 Test vectors: [`vectors/curation.json`](vectors/curation.json). One valid record
-pins its canonical preimage and deterministic (RFC 8032) signature; three tamper
+pins its canonical preimage, its record id (see "Co-manager entries") and
+deterministic (RFC 8032) signature; three tamper
 cases (a mutated `value`, a mutated `key`, and a signature re-attributed to a
 wrong `author`) each pin `valid: false`, the outcome a correct verifier must
 produce. Regenerate with `cargo run -p svastha-core --example curation_vectors`
@@ -505,9 +508,10 @@ role, for these categories". It is stored, sealed like any other blob, under
 - `categories`: the category names the role covers, sorted bytewise and unique.
   A category that is not listed is not covered.
 - `open`: false when the statement ends the role.
-- `accepted`: event ids (hex), sorted and unique, omitted when empty. When a
+- `accepted`: entry ids (hex), sorted and unique, omitted when empty. When a
   statement narrows or ends a role that could write, these are the entries by
-  that person the owner had accepted. Reserved until a role can write.
+  that person the owner had accepted: an event by its `id`, a curation record by
+  its record id (see "Co-manager entries").
 - `issued_at`: the owner's clock in Unix milliseconds (`i64`).
 - `id`, `author` (the owner's Ed25519 key) and `signature`, all hex.
 
@@ -548,6 +552,66 @@ takes no part in it, so `CONTRACT_VERSION` does not move. Test vectors:
 [`vectors/role.json`](vectors/role.json), two valid statements and three
 tampered ones. Regenerate with
 `cargo run -p svastha-core --example role_vectors`.
+
+## Co-manager entries
+
+A person with the role `co_manager` writes events and curation into the owner's
+record. Each is signed with their own key and never with the owner's, and sits in
+the owner's namespace at the relay, sealed under the owner's vault key with the
+blob id as AAD like everything else there, under:
+
+```
+co-{writer}-ev-{h}     a SignedEvent;            h from its event id
+co-{writer}-cur-{h}    a SignedCurationRecord;   h from SHA-256(key)
+co-{writer}-att-{h}    { mime, bytes }, a page;  h from SHA-256(the page's bytes)
+```
+
+`writer` is their Ed25519 key in lowercase hex. `h` is the 32-byte hash in
+base64url without padding. Hex would take the id past the 128 characters a relay
+id may have, and an app from before this section stops a whole pull at a longer one.
+
+**Checks on each blob.** Its signature verifies, its author is the `writer` in the
+id, and its content hashes to `h`. A blob that fails is dropped.
+
+**Which entries count.** All of these come from the owner's role statements, and
+none from the date on the entry, which its writer chose:
+
+1. Its id is in the `accepted` list of any statement by the owner about `writer`; or
+2. the statement in force about `writer` is open, its role is `co_manager`, and
+   every category the entry touches is one it covers.
+
+With no statement, nothing by that person counts. An entry whose category cannot be
+told is outside every role. Curation takes the category of what it is about: an
+event, the events a concept or a measure folds from, or what a reminder asks for,
+where a reminder being replaced counts too. Any other curation key is the owner's
+own setting and never counts from anyone else.
+
+**Ending or narrowing a role.** The owner's app pulls first, then signs a statement
+whose `accepted` lists the entries by that person which count at that moment.
+Anything else they wrote, or write later with an old key and a relay that helps
+them, is dropped however it is dated. The cost: an entry made offline and not yet
+synced is dropped too.
+
+A curation record's id, for that list:
+
+```
+id = SHA-256( "svastha/curation-id\0" ‖ author ‖ signing preimage )
+```
+
+**Curation** stays last-writer-wins across the owner's record and each
+co-manager's that counts, with one guard: a record by someone else dated more than
+five minutes ahead of the reader's clock is left out until then. The owner's own
+`cur-` blobs are never replaced by a co-manager's.
+
+**What this does not do.** The relay cannot read a blob, so it checks the writer and
+not the category. The record has one key, so a co-manager can technically read all
+of it, whatever categories they may write to.
+
+An `ev-` blob in the owner's own namespace, or a signed `cur-` one, whose author is
+not the owner is dropped: everyone the record is shared with could seal one.
+
+This adds blob ids and changes no existing bytes, so `CONTRACT_VERSION` does not
+move. An app from before it has no codec for `co-` and skips these ids.
 
 ## Mailbox message envelope
 
@@ -1280,7 +1344,9 @@ it travels only in the link's URL *fragment* (`#…`), which browsers never send
 to the server — so it never reaches the relay.
 
 The bundle's internal structure is app-level (opaque to the relay, documented in
-`docs/ARCHITECTURE.md`). A bundle **MAY** carry an optional `curation` array of
+`docs/ARCHITECTURE.md`). Every event is signed by the sharing person: one a
+co-manager logged is signed again by the owner, with `proposed` naming who logged
+it, and an optional `people` object gives the owner's name for each such key. A bundle **MAY** carry an optional `curation` array of
 `SignedCurationRecord`s (see "Curation record" above) alongside its `events`, so
 a share can include the owner's per-concept **status** (current/past,
 active/resolved), **name** overrides, **regimen** (how a medication is

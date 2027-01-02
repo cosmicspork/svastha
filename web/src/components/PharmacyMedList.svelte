@@ -6,6 +6,7 @@
     TAKEN_RECENTLY_TITLE,
   } from '../lib/pharmacy'
   import type { ListSize } from '../lib/pharmacyPrefs'
+  import LoggedBy from './LoggedBy.svelte'
   import { allergyChipText, type SummaryRow } from '../lib/summary'
 
   // The pharmacy handoff, rendered identically wherever it appears: the owner's
@@ -151,6 +152,7 @@
                    it is how a pharmacist and a patient refer to one line. -->
               <div class="med-main">
                 <span class="name" data-testid="pharmacy-name">{row.name}</span>
+                <LoggedBy ids={[row.id]} />
                 {#if row.dose}
                   <span class="dose" data-testid="pharmacy-dose">{row.dose}</span>
                 {/if}

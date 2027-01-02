@@ -171,6 +171,12 @@ describe('buildMeasure', () => {
     expect(series[0].readings.find((r) => r.shown === '150/–')!.values).toEqual([150, null])
   })
 
+  it('never pairs halves two people logged', () => {
+    const at = '2026-03-01T08:00:00-05:00'
+    const halves = [reading(BP_SYSTOLIC, '120', MMHG, at), { ...reading(BP_DIASTOLIC, '80', MMHG, at), author: 'co' }]
+    expect(buildMeasure('bp', halves).series[0].readings).toHaveLength(2)
+  })
+
   it('leaves out hidden readings and lists undated ones last', () => {
     const events = [
       reading(A1C, '9', u('%'), null),

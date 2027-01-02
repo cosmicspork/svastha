@@ -5,6 +5,8 @@
   import { allCurationByPrefix, allPriorities, hiddenConceptsFrom } from '../lib/curation'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { formatDay, formatTime } from '../lib/time'
+  import { provideNamesOf } from '../lib/logged-by'
+  import LoggedBy from '../components/LoggedBy.svelte'
   import {
     SYMPTOM_WINDOWS,
     symptomCounts,
@@ -13,6 +15,8 @@
     withinWindow,
     type SymptomWindow,
   } from '../lib/symptoms'
+
+  provideNamesOf()
 
   let events = $state.raw<StoredEvent[]>([])
   let hidden = $state.raw({ events: new Set<string>(), concepts: new Set<string>() })
@@ -128,6 +132,7 @@
           <li data-testid="symptoms-entry">
             <div class="line">
               <span class="name">{e.name}</span>
+              <LoggedBy ids={[e.id]} />
               {#if e.severity !== null}<span class="data" data-testid="symptoms-severity">{e.severity}/10</span>{/if}
             </div>
             {#if e.at && formatTime(e.at)}<span class="muted time">{formatTime(e.at)}</span>{/if}

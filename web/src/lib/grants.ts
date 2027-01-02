@@ -27,8 +27,9 @@ import { sealKeyHandoff, keyHandoffItemId, type SealingIdentity, type WrappableK
 export type GrantKind = 'household' | 'node'
 
 /** Default blob-id prefix scopes for a grant (design §4): a household member
- * reads the record, its captured documents, and the roles the owner stated. */
-export const HOUSEHOLD_PREFIXES = ['ev-', 'att-', 'role-']
+ * reads the record, its captured documents, the roles the owner stated, and what
+ * co-managers wrote. */
+export const HOUSEHOLD_PREFIXES = ['ev-', 'att-', 'role-', 'co-']
 
 /** Local record of a grant this device issued — the relay returns only the ed
  * list, so the label, kind, scope, and the grantee's X25519 key (needed to

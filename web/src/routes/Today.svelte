@@ -37,6 +37,8 @@
   import { suggestKinds } from '../lib/log-target'
   import { suggestionsChanged } from '../lib/suggestions'
   import { isWaiting, viewSuggestions, type SuggestionView } from '../lib/suggestions-view'
+  import { provideNamesOf } from '../lib/logged-by'
+  import LoggedBy from '../components/LoggedBy.svelte'
   import LogSheet from '../components/LogSheet.svelte'
   import SuggestionRow from '../components/SuggestionRow.svelte'
   import ShareScope from '../components/ShareScope.svelte'
@@ -48,6 +50,8 @@
   // of their curation, which a share does not carry, so it shows what was last
   // measured rather than what they chose to watch.
   let { ed }: { ed?: string } = $props()
+  // svelte-ignore state_referenced_locally
+  const reloadNames = provideNamesOf(ed)
 
   const VITALS_SHOWN = 6
   const RESULTS_SHOWN = 3
@@ -75,6 +79,7 @@
 
   async function load(): Promise<void> {
     now = new Date()
+    void reloadNames()
     if (ed) {
       share = await getShare(ed)
       events = share ? await sharedEventsFor(ed) : []
@@ -197,7 +202,7 @@
   <span class="val">{t.value} <span class="unit">{t.unit}</span></span>
   <span class="spark"><Sparkline lines={t.spark} bands={t.bands} /></span>
   <span class="when">
-    {t.at ? ago(t.at) : 'No date in source'}{#if t.target}<br />Target {t.target}{/if}
+    {t.at ? ago(t.at) : 'No date in source'} <LoggedBy ids={[t.id]} />{#if t.target}<br />Target {t.target}{/if}
   </span>
 {/snippet}
 
@@ -360,7 +365,7 @@
               class="line"
               onclick={href ? () => navigate(href) : undefined}
             >
-              <span class="body">{r.label}{#if r.date}<span class="muted small">{ago(r.date)}</span>{/if}</span>
+              <span class="body">{r.label}{#if r.date}<span class="muted small">{ago(r.date)}</span>{/if} <LoggedBy ids={[r.focusId]} /></span>
               <span class="data">{r.detail}</span>
             </svelte:element>
           {/each}

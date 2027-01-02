@@ -34,6 +34,9 @@ struct RecordVector {
     signer_seed_hex: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     canon_hex: Option<String>,
+    /// What a role statement's `accepted` list names the record by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id_hex: Option<String>,
     /// The full signed record wire form (`{ key, value, updated_at, author,
     /// signature }`), as JSON so the tamper cases can be minted by mutation.
     record: Value,
@@ -74,6 +77,7 @@ fn main() {
                 valid: true,
                 signer_seed_hex: Some(SIGNER_SEED_HEX.into()),
                 canon_hex: Some(canon_hex),
+                id_hex: Some(hex::encode(valid.record.id())),
                 record: valid_json,
             },
             RecordVector {
@@ -81,6 +85,7 @@ fn main() {
                 valid: false,
                 signer_seed_hex: None,
                 canon_hex: None,
+                id_hex: None,
                 record: tampered_value,
             },
             RecordVector {
@@ -88,6 +93,7 @@ fn main() {
                 valid: false,
                 signer_seed_hex: None,
                 canon_hex: None,
+                id_hex: None,
                 record: tampered_key,
             },
             RecordVector {
@@ -95,6 +101,7 @@ fn main() {
                 valid: false,
                 signer_seed_hex: None,
                 canon_hex: None,
+                id_hex: None,
                 record: wrong_author_json,
             },
         ],

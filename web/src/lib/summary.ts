@@ -29,6 +29,7 @@ import {
 import { categorize } from './category'
 import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import { quantityOf, renderQuantity } from './timeline'
+import { LOGGED_BY } from './logged-by'
 import { cycleStats, type CycleStats } from './cycle'
 import type { StoredEvent } from './events'
 import {
@@ -676,7 +677,8 @@ function originOf(group: Ev[]): SummaryRow['origin'] {
   let records = false
   let self = false
   for (const e of group) {
-    const proposed = (e as Ev & { proposed?: unknown }).proposed
+    // In a doctor share, a co-manager's entry: logged by hand, like any other.
+    const proposed = e.proposed?.method !== LOGGED_BY && e.proposed
     const source = e.provenance?.source ?? ''
     if (proposed || source.startsWith('import:')) records = true
     else if (source === 'self') self = true
