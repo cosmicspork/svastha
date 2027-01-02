@@ -34,6 +34,7 @@
   import MedicationsPharmacy from './routes/MedicationsPharmacy.svelte'
   import Documents from './routes/Documents.svelte'
   import DescribeDocuments from './routes/DescribeDocuments.svelte'
+  import DocumentList from './routes/DocumentList.svelte'
   import DocumentPage from './routes/DocumentPage.svelte'
   import Symptoms from './routes/Symptoms.svelte'
   import Import from './routes/Import.svelte'
@@ -204,6 +205,10 @@
       <Symptoms />
     {:else if route.path === '/documents'}
       <Documents />
+    {:else if route.path === '/documents/all'}
+      <DocumentList />
+    {:else if route.path === '/documents/from/:provider'}
+      {#key route.params.provider}<DocumentList provider={route.params.provider} />{/key}
     {:else if route.path === '/documents/describe'}
       <DescribeDocuments />
     {:else if route.path === '/documents/:id'}

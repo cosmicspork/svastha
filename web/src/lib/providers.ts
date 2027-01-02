@@ -95,6 +95,12 @@ export function visitProvider(event: StoredEvent['event']): string | null {
   return splitVisit(event.value.text)[0].trim() || null
 }
 
+/** What followed the provider in a visit that {@link visitProvider} reads. */
+export function visitReason(event: StoredEvent['event']): string {
+  if (visitProvider(event) === null) return ''
+  return splitVisit((event.value as { text: string }).text)[1].slice(REASON.length).trim()
+}
+
 /** {@link storedName} for the provider box of the visit form, which a recent
  * visit fills with its reason attached. */
 export function storedVisitText(names: ProviderNames, input: string): string {
@@ -194,3 +200,24 @@ export async function renameProvider(
     await setCuration(`provider:${id ?? crypto.randomUUID()}`, value)
   }
 }
+
+const KIND_TITLES: [ProviderKind, string][] = [
+  ['doctor', 'Doctors'],
+  ['hospital', 'Hospitals'],
+  ['lab', 'Labs'],
+  ['pharmacy', 'Pharmacies'],
+]
+
+/** The providers whose name holds `query`, a group for each kind there is. */
+export function groupProviders(
+  providers: ProviderInUse[],
+  query: string,
+): { title: string; providers: ProviderInUse[] }[] {
+  const wanted = query.trim().toLowerCase()
+  const found = providers.filter((p) => p.name.toLowerCase().includes(wanted))
+  const groups = KIND_TITLES.map(([kind, title]) => ({ title, providers: found.filter((p) => p.kind === kind) }))
+  const rest = { title: providers.some((p) => p.kind) ? 'Other providers' : 'Providers', providers: found.filter((p) => !p.kind) }
+  return [...groups, rest].filter((g) => g.providers.length > 0)
+}
+
+export const providerHref = (name: string): string => `#/documents/from/${encodeURIComponent(name)}`

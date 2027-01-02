@@ -59,12 +59,18 @@ test('describe at capture, share one provider list with visits, rename it everyw
   await openDestination(page, 'Documents')
   const provider = page.getByTestId('provider-row')
   await expect(provider).toHaveCount(1)
-  await expect(provider).toContainText('Doctor · 1 document · 1 visit')
+  await expect(page.getByTestId('provider-group')).toContainText('Doctors')
+  await expect(provider).toContainText('1 document · 1 visit')
   await provider.click()
+  await expect(page.getByTestId('provider-visit')).toContainText('follow-up')
+  await page.getByTestId('provider-rename').click()
   await page.getByTestId('provider-name').fill('Dr. Anita Rao')
   await page.getByTestId('provider-save').click()
-  await expect(provider).toContainText('Dr. Anita Rao')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dr. Anita Rao')
   await expect(page.getByTestId('document-said')).toContainText('Dr. Anita Rao')
+  // Back does not lead to the name that is gone.
+  await page.goBack()
+  await expect(provider).toContainText('Dr. Anita Rao')
 
   await openDestination(page, 'Timeline')
   await expect(entry(page, 'Dr. Anita Rao — follow-up')).toHaveCount(1)
@@ -86,8 +92,8 @@ test('describe at capture, share one provider list with visits, rename it everyw
   await restoreViaUI(second, words, undefined, RELAY)
   await syncUntil(second, async () => {
     await second.evaluate(() => (window.location.hash = '#/documents'))
-    await expect(second.getByTestId('document-said')).toContainText('Dr. Anita Rao', { timeout: 2000 })
-    await expect(second.getByTestId('provider-row')).toContainText('2 visits', { timeout: 2000 })
+    await expect(second.getByTestId('provider-row')).toContainText('1 document · 2 visits', { timeout: 2000 })
+    await expect(second.getByTestId('provider-row')).toContainText('Dr. Anita Rao', { timeout: 2000 })
   })
   await other.close()
 })
@@ -110,7 +116,8 @@ test('describe several at once, then edit and clear one', async ({ page }) => {
   await save.click()
 
   await expect(page.getByTestId('documents-undescribed')).toHaveCount(0)
-  await expect(page.getByTestId('document-row').filter({ hasText: 'Clearline Labs' })).toHaveCount(2)
+  await page.getByTestId('provider-row').filter({ hasText: 'Clearline Labs' }).click()
+  await expect(page.getByTestId('document-row')).toHaveCount(2)
 
   await page.getByTestId('document-row').first().click()
   await page.getByTestId('document-describe').click()
@@ -137,9 +144,10 @@ test('a doctor link carries a description with its page, under the name it was g
   })
   await openDestination(page, 'Documents')
   await page.getByTestId('provider-row').click()
+  await page.getByTestId('provider-rename').click()
   await page.getByTestId('provider-name').fill('Dr. Anita Rao')
   await page.getByTestId('provider-save').click()
-  await expect(page.getByTestId('provider-row')).toContainText('Dr. Anita Rao')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dr. Anita Rao')
 
   await page.evaluate(() => (window.location.hash = '#/share/doctor'))
   await page.getByTestId('new-doctor-link').click()
@@ -152,4 +160,47 @@ test('a doctor link carries a description with its page, under the name it was g
   await expect(view.getByTestId('share-doc-row')).toContainText('Prescription')
   await expect(view.getByTestId('share-doc-said')).toHaveText('Dr. Anita Rao')
   await doctor.close()
+})
+
+test('find a doctor, then one document by type and date, and go back to it', async ({ page }) => {
+  await onboardViaUI(page)
+  const from = (provider: string, type: string, date: string) => async () => {
+    await page.getByTestId(`describe-type-${type}`).click()
+    await page.getByTestId('describe-provider').fill(provider)
+    await page.getByTestId('describe-date').fill(date)
+  }
+  await logVisit(page, 'Dr. 50% / Rao?', 'knee')
+  await capture(page, PNG, from('Dr. 50% / Rao?', 'prescription', '2024-03-14'))
+  await capture(page, PDF, from('Dr. 50% / Rao?', 'lab_report', '2025-06-01'))
+  await capture(page, PNG, from('Clearline', 'bill', '2024-05-05'))
+
+  await openDestination(page, 'Documents')
+  await expect(page.getByTestId('provider-row')).toHaveCount(2)
+  await page.getByTestId('providers-find').fill('rao')
+  await expect(page.getByTestId('provider-row')).toHaveCount(1)
+  await page.getByTestId('provider-row').click()
+  // A name with characters a link gives a meaning to still opens its own page.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Dr. 50% / Rao?')
+
+  const rows = page.getByTestId('document-row')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('Lab report')
+  await page.getByTestId('filter-type-prescription').click()
+  await expect(rows).toHaveCount(1)
+  await expect(page.getByTestId('provider-visits')).toHaveCount(0)
+  await page.getByTestId('filter-date').selectOption('2025')
+  await expect(page.getByTestId('documents-no-match')).toBeVisible()
+  await page.getByTestId('filter-clear').click()
+  await expect(rows).toHaveCount(2)
+  await page.getByTestId('filter-date').selectOption('2024')
+  await expect(rows).toHaveCount(1)
+
+  await rows.click()
+  await page.getByTestId('document-facts').getByRole('link').click()
+  await expect(page.getByTestId('provider-visit')).toContainText('knee')
+  await page.getByTestId('provider-visit').click()
+  await expect(page.locator('[data-testid="spine-entry"][data-highlighted="true"]')).toContainText('Rao')
+
+  await page.evaluate(() => (window.location.hash = '#/documents/all'))
+  await expect(rows).toHaveCount(3)
 })

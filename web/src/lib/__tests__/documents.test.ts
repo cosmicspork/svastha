@@ -7,6 +7,10 @@ import { providerNamesFrom } from '../providers'
 import { buildTimeline } from '../timeline'
 import {
   captureTime,
+  dateRanges,
+  filterDocuments,
+  typesPresent,
+  visitsWith,
   capturedDocuments,
   describeTimeline,
   descriptionMapFrom,
@@ -153,5 +157,73 @@ describe('describeTimeline', () => {
   it('changes nothing it was not given a description for', () => {
     const [entry] = entries(capture('rx', 1, MAY), new Map())
     expect([entry.label, entry.value]).toEqual(['Paper record', ''])
+  })
+})
+
+describe('filtering one provider\'s documents', () => {
+  const TODAY = '2026-05-31'
+  const doc = (id: string, capturedAt: string, description?: Description) => ({
+    id, pageIds: [id], eventIds: [id], pages: [], caption: '', capturedAt, description,
+  })
+  const docs = [
+    // Captured together, dated years apart.
+    doc('old', MAY, { type: 'prescription', provider: 'Dr Rao', date: '2024-02-10' }),
+    doc('recent', MAY, { type: 'lab_report', provider: 'Dr. Rao', date: '2026-02-28' }),
+    doc('undated', MARCH, { type: 'prescription', provider: 'Dr. Rao' }),
+    doc('other', MAY, { type: 'bill', provider: 'Clearline' }),
+    doc('untyped', MAY),
+  ]
+  const ids = (filter: Parameters<typeof filterDocuments>[1]) =>
+    filterDocuments(docs, filter, names, TODAY).map((d) => d.id)
+
+  it('takes every name that shows as the provider, newest document date first', () => {
+    // An undated one goes by the day it was captured.
+    expect(ids({ provider: 'Dr. Rao' })).toEqual(['undated', 'recent', 'old'])
+    expect(ids({ provider: 'Dr Rao' })).toEqual([])
+    expect(ids({})).toHaveLength(5)
+  })
+
+  it('narrows by type and by date together', () => {
+    expect(ids({ provider: 'Dr. Rao', type: 'prescription' })).toEqual(['undated', 'old'])
+    expect(ids({ provider: 'Dr. Rao', type: 'prescription', range: '2024' })).toEqual(['old'])
+    expect(ids({ provider: 'Dr. Rao', range: '3m' })).toEqual(['undated', 'recent'])
+    expect(ids({ provider: 'Dr. Rao', range: '12m' })).toEqual(['undated', 'recent'])
+  })
+
+  it('counts three months back to the last day of a shorter month', () => {
+    const on = (date: string) => doc(date, MAY, { date })
+    const range = (date: string) => filterDocuments([on(date)], { range: '3m' }, names, TODAY).length
+    expect(range('2026-02-28')).toBe(1)
+    expect(range('2026-02-27')).toBe(0)
+  })
+
+  it('offers the years there are, newest first, and only the types there are', () => {
+    expect(dateRanges(['2024-02-10', '2026-05-02', '2024-11-01']).map((r) => r.key)).toEqual(['all', '3m', '12m', '2026', '2024'])
+    expect(typesPresent(docs)).toEqual([
+      { type: 'prescription', count: 2 },
+      { type: 'lab_report', count: 1 },
+      { type: 'bill', count: 1 },
+    ])
+  })
+})
+
+describe('visitsWith', () => {
+  const visit = (id: string, text: string, at: string): StoredEvent => ({
+    event: { id, kind: 'encounter', code: null, effective_at: at, value: { text }, provenance: { source: 'self', source_doc: null } },
+    author: '',
+    signature: '',
+  })
+
+  it('lists the visits under any of the provider\'s names, with the reason, newest first', () => {
+    const events = [
+      visit('a', 'Dr Rao — knee', MARCH),
+      visit('b', 'Dr. Rao', MAY),
+      visit('c', 'Dr. Rao — hidden', MAY),
+      visit('d', 'Dr. Sen — saw Dr. Rao', MAY),
+    ]
+    expect(visitsWith('Dr. Rao', events, new Set(['c']), names)).toEqual([
+      { id: 'b', reason: '', at: MAY },
+      { id: 'a', reason: 'knee', at: MARCH },
+    ])
   })
 })
