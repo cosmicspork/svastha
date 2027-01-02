@@ -172,6 +172,8 @@ export interface RecordRow {
   /** Readable while the record is closed, like `displayName` inside it. */
   name: string
   added: number
+  /** Someone else's record, held for them. */
+  held?: boolean
 }
 
 type Migrations = typeof MIGRATIONS
@@ -285,6 +287,25 @@ export async function shareApart(
 /** The record the next page opens. */
 export const setNextRecord = (name: string): Promise<void> => records.put('prefs', name, OPEN_KEY)
 
+const writing = new Set<Promise<unknown>>()
+
+function tracked<T>(write: Promise<T>): Promise<T> {
+  writing.add(write)
+  const done = () => writing.delete(write)
+  write.then(done, done)
+  return write
+}
+
+/** Resolves once nothing is being written and nothing follows at once, so that
+ * leaving the page does not cut a save short. Waits a few seconds at most. */
+export async function writesSettled(): Promise<void> {
+  const end = Date.now() + 3000
+  do {
+    await Promise.race([Promise.allSettled([...writing]), new Promise((r) => setTimeout(r, 1000))])
+    await new Promise((r) => setTimeout(r, 50))
+  } while (writing.size > 0 && Date.now() < end)
+}
+
 function committed(tx: IDBTransaction, what: string): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
@@ -310,7 +331,11 @@ function on(open: () => Promise<IDBDatabase>) {
    * a reload issued straight after a tap lost the write most of the time in the
    * e2e browser.
    */
-  async function writeOne(name: string, request: (s: IDBObjectStore) => IDBRequest): Promise<void> {
+  function writeOne(name: string, request: (s: IDBObjectStore) => IDBRequest): Promise<void> {
+    return tracked(writeNow(name, request))
+  }
+
+  async function writeNow(name: string, request: (s: IDBObjectStore) => IDBRequest): Promise<void> {
     const db = await open()
     const tx = db.transaction(name, 'readwrite')
     const done = committed(tx, `write to ${name}`)
@@ -341,7 +366,7 @@ function on(open: () => Promise<IDBDatabase>) {
    */
   function putAll(storeName: string, values: unknown[]): Promise<void> {
     if (values.length === 0) return Promise.resolve()
-    return open().then(
+    return tracked(open().then(
       (db) =>
         new Promise((resolve, reject) => {
           const tx = db.transaction(storeName, 'readwrite')
@@ -352,7 +377,7 @@ function on(open: () => Promise<IDBDatabase>) {
           tx.onerror = () => reject(tx.error)
           tx.onabort = () => reject(tx.error ?? new Error('putAll aborted'))
         }),
-    )
+    ))
   }
 
   /**
@@ -387,7 +412,7 @@ function on(open: () => Promise<IDBDatabase>) {
     key: IDBValidKey,
     fn: (current: T | undefined) => T | undefined,
   ): Promise<{ written: boolean; value: T | undefined }> {
-    return open().then(
+    return tracked(open().then(
       (db) =>
         new Promise((resolve, reject) => {
           let outcome: { written: boolean; value: T | undefined } | undefined
@@ -420,7 +445,7 @@ function on(open: () => Promise<IDBDatabase>) {
           tx.onerror = () => reject(failure ?? tx.error)
           tx.onabort = () => reject(failure ?? tx.error ?? new Error('mutate aborted'))
         }),
-    )
+    ))
   }
 
   async function del(storeName: string, key: IDBValidKey): Promise<void> {

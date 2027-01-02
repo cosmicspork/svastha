@@ -209,6 +209,12 @@ async function openWithMk(mk: Uint8Array): Promise<UnlockedSession> {
   return { identity, vaultKey, wrapKey: mk }
 }
 
+/** Open this page's record with the device key the last page left (handoff.ts). */
+export async function unlockWithKey(mk: Uint8Array): Promise<UnlockedSession> {
+  await initSvastha()
+  return openWithMk(mk)
+}
+
 async function unlockV1(passphrase: string): Promise<UnlockedSession> {
   const [mnemonicRecord, vaultkeyRecord, checkRecord] = await Promise.all([
     get<KdfRecord>('keyvault', V1.mnemonic),

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { initSvastha } from './lib/svastha'
-  import { hasVault } from './lib/keyvault'
-  import { locked, session } from './lib/session.svelte'
+  import { hasVault, unlockWithKey } from './lib/keyvault'
+  import { collectKey } from './lib/handoff'
+  import { loadHeld } from './lib/held.svelte'
+  import { locked, session, setSession } from './lib/session.svelte'
   import { get } from './lib/db'
   import { RelayClient } from './lib/relay'
   import { connectRelay } from './lib/vault'
@@ -38,6 +40,7 @@
   import Import from './routes/Import.svelte'
   import Correlate from './routes/Correlate.svelte'
   import Measure from './routes/Measure.svelte'
+  import AddRecord from './routes/AddRecord.svelte'
   import AppNav from './components/AppNav.svelte'
   import ShareView from './components/ShareView.svelte'
   import AppHeader from './components/AppHeader.svelte'
@@ -58,10 +61,26 @@
   // a share is a fresh tab.
   const isShare = route.path === '/s/:frag' || route.path === '/s'
 
+  /** Carry on unlocked after switching records. Anything amiss leaves the lock. */
+  async function resume(): Promise<void> {
+    const key = await collectKey()
+    if (!key || !vaultExists) return
+    try {
+      const { identity, vaultKey, wrapKey } = await unlockWithKey(key)
+      setSession(identity, vaultKey, wrapKey)
+    } catch (err) {
+      console.warn('resuming after a switch:', err)
+    }
+  }
+
   onMount(async () => {
     applyTheme(await loadTheme())
     await initSvastha()
-    if (!isShare) vaultExists = await hasVault()
+    if (!isShare) {
+      vaultExists = await hasVault()
+      await resume()
+      void loadHeld()
+    }
     ready = true
     // Hydrate the dictionary status store from disk once per session. It backs
     // more than the Settings screen it was written for: the summary's unnamed-
@@ -201,6 +220,8 @@
       <RecordView ed={route.params.ed} view="summary" />
     {:else if route.path === '/import'}
       <Import />
+    {:else if route.path === '/records/add'}
+      <AddRecord />
     {:else if route.path === '/correlate'}
       <Correlate />
     {:else if route.path === '/measure/:key'}

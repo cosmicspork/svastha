@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldName } from '../../lib/held.svelte'
   import { onDestroy, type Snippet } from 'svelte'
   import { navigate } from '../../lib/router.svelte'
   import { toLocalIso } from '../../lib/time'
@@ -48,6 +49,7 @@
   } = $props()
 
   const target = getLogTarget()
+  const whose = $derived(target?.name ?? heldName())
 
   let earlier = $state(false)
   let earlierValue = $state('')
@@ -148,12 +150,11 @@
 
 <div class="head">
   <span class="dot" style:background={`var(--cat-${category})`}></span>
-  <h1>{title}{target ? ` for ${target.name}` : ''}</h1>
+  <h1>{title}{whose ? ` for ${whose}` : ''}</h1>
 </div>
 
-{#if target}
-  <TargetNote {target} />
-{:else}
+<TargetNote {target} />
+{#if !target}
   {#key favoritesVersion}
     <Favorites {category} onPick={onPrefill} onInstant={instantLog} />
   {/key}

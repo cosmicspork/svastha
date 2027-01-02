@@ -59,6 +59,10 @@
           Co-manager is not offered here. Your relay does not support it yet.
         </p>
       {/if}
+      <p class="muted small">
+        Holding a record for a child, or for a parent who can no longer decide, is not a role you give.
+        <a href="#/records/add">Add a record you hold</a> instead.
+      </p>
     </div>
 
     {#if role === 'co_manager'}

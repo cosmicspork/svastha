@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldName } from '../../lib/held.svelte'
   import { navigate } from '../../lib/router.svelte'
   import { toLocalIso } from '../../lib/time'
   import { logEvent } from '../../lib/events'
@@ -13,6 +14,7 @@
   import { unreadAttachmentPages, type BulkPage } from '../../lib/bulk-read'
 
   const target = getLogTarget()
+  const whose = $derived(target?.name ?? heldName())
 
   let photos = $state<PendingAttachment[]>([])
   let caption = $state('')
@@ -99,10 +101,10 @@
 
 <div class="head">
   <span class="dot" style:background="var(--cat-note)"></span>
-  <h1>Paper record{target ? ` for ${target.name}` : ''}</h1>
+  <h1>Paper record{whose ? ` for ${whose}` : ''}</h1>
 </div>
 
-{#if target}<TargetNote {target} />{/if}
+<TargetNote {target} />
 
 <p class="muted intro">
   Photograph a handout, a doctor's note, or any paper record — or attach a PDF you were sent.

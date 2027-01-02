@@ -9,6 +9,7 @@
 // service worker (sw.ts, push-sw.ts) can never decrypt a push's content —
 // and the relay's push carries none anyway (payload-free by construction) —
 // so nothing here ever touches record content either.
+import { othersHavePush } from './records'
 import { get, put } from './db'
 import { base64UrlToBytes } from './base64'
 import { nativeShell } from './native'
@@ -102,6 +103,15 @@ export async function enablePush(
       applicationServerKey: base64UrlToBytes(vapidKey) as BufferSource,
     })
   } catch (err) {
+    // One subscription belongs to one relay's key.
+    if (await othersHavePush(PREF_KEY)) {
+      return {
+        ok: false,
+        reason: 'subscribe-failed',
+        message:
+          'Another record on this device already gets alerts from a different relay, and a browser allows only one.',
+      }
+    }
     return {
       ok: false,
       reason: 'subscribe-failed',
@@ -150,7 +160,8 @@ export async function disablePush(pushManager: PushManagerLike, relay: PushRelay
   const sub = await pushManager.getSubscription()
   if (!sub) return
   const endpoint = sub.endpoint
-  await sub.unsubscribe().catch(() => {})
+  // Another record on this device may still be using it.
+  if (!(await othersHavePush(PREF_KEY))) await sub.unsubscribe().catch(() => {})
   await relay.deletePushSubscription(endpoint).catch(() => {})
 }
 

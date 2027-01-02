@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, openLog } from './helpers'
+import { holdNewRecord, onboardViaUI, openLog, switchRecord } from './helpers'
 
 // The one suite that needs a production build: the dev server registers no
 // service worker, and the service worker is what is under test. The wasm is
@@ -50,6 +50,21 @@ async function photograph(page: Page, line: string): Promise<Buffer> {
   }, line)
   return Buffer.from(base64, 'base64')
 }
+
+test('switching between the records on a device does not ask for the unlock again', async ({ page }) => {
+  await onboardViaUI(page)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await holdNewRecord(page, 'Ira')
+  // The worker had the key, and gave it back once.
+  await expect(page.getByTestId('person-chip')).toContainText('Ira')
+  await switchRecord(page, 'My record')
+  await expect(page.getByTestId('person-chip')).toContainText('My record')
+  await expect(page.getByTestId('unlock-passphrase')).toHaveCount(0)
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0)
+  // An ordinary reload still locks.
+  await page.reload()
+  await expect(page.getByTestId('unlock-passphrase')).toBeVisible()
+})
 
 test('a device that switched reading on reads a new photograph with the network off', async ({
   page,

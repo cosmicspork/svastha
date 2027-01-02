@@ -38,8 +38,9 @@ export interface SweepState {
   /** `vault` (default) shoots the one seeded, unlocked vault. `cold` shoots a
    * brand-new browser context with no vault, the way a first visit or a
    * doctor opening a link sees the app. `empty` shoots one onboarded, unlocked
-   * vault with no relay and no entries; a state must leave it that way. */
-  context?: 'vault' | 'cold' | 'empty'
+   * vault with no relay and no entries; a state must leave it that way. `held`
+   * shoots a device with a second record, held for Ira, which is open. */
+  context?: 'vault' | 'cold' | 'empty' | 'held'
   /** Stages what the state needs before its route loads, and returns how to
    * undo it. The undo always runs after the shot, even one that failed. */
   arrange?: (page: Page, ctx: SweepContext) => Promise<Cleanup | void>
@@ -1388,6 +1389,62 @@ export const STATES: SweepState[] = [
   { id: 'person-managed-summary', area: 'person', route: '/person/{manages}/summary', title: "Esme's summary, co-managed" },
   { id: 'person-timeline', area: 'person', route: '/person/{ed}/timeline', title: "Bailey's timeline" },
   { id: 'person-summary', area: 'person', route: '/person/{ed}/summary', title: "Bailey's summary" },
+
+  // --- records held for someone else ---
+  { id: 'records-add', area: 'records', route: '/records/add', title: 'Add a record you hold', context: 'empty' },
+  {
+    id: 'records-add-restore',
+    area: 'records',
+    route: '/records/add',
+    title: 'Add a record you hold: from a seed phrase, refused',
+    context: 'empty',
+    act: async (page) => {
+      await byId(page, 'add-record-restore').click()
+      await byId(page, 'add-record-name').fill('Ira')
+      await byId(page, 'add-record-phrase').fill('not a seed phrase')
+      await byId(page, 'add-record-submit').click()
+      await shown(page, 'add-record-error')
+    },
+  },
+  {
+    id: 'records-add-words',
+    area: 'records',
+    route: '/records/add',
+    title: 'Add a record you hold: their new seed phrase',
+    context: 'empty',
+    act: async (page) => {
+      await byId(page, 'add-record-name').fill('Ira')
+      await byId(page, 'add-record-submit').click()
+      await shown(page, 'mnemonic-word-1')
+    },
+  },
+  { id: 'records-held', area: 'records', route: '/', title: "Ira's Today, a record you hold", context: 'held' },
+  {
+    id: 'records-held-switch',
+    area: 'records',
+    route: '/',
+    title: 'Switch between your record and one you hold',
+    context: 'held',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'person-chip').click()
+      await shown(page, 'open-record')
+    },
+  },
+  { id: 'records-held-log', area: 'records', route: '/log/vitals', title: "Log in Ira's record", context: 'held' },
+  {
+    id: 'records-held-unlock',
+    area: 'records',
+    route: '/',
+    title: 'Locked, with several records: start over',
+    context: 'held',
+    full: false,
+    act: async (page) => {
+      await page.reload()
+      await byId(page, 'forgot-passphrase').click()
+      await shown(page, 'wipe-all')
+    },
+  },
 
   // --- what a recipient sees, opened cold ---
   {

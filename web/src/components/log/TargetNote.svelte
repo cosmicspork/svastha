@@ -1,14 +1,22 @@
 <script lang="ts">
   import { Icon } from '@svastha/ui/svelte'
+  import { heldName } from '../../lib/held.svelte'
   import type { LogTarget } from '../../lib/log-target'
 
   // Where this form sends what it is given, under the title of every form that
-  // is open on someone else's record.
-  let { target }: { target: LogTarget } = $props()
+  // is open on someone else's record. In your own it shows nothing.
+  let { target }: { target?: LogTarget } = $props()
+  const held = $derived(heldName())
 </script>
 
+{#if target || held}
 <div class="note" data-testid="log-target">
-  {#if target.direct}
+  {#if !target}
+    <Icon name="key" />
+    <p>
+      <b>You are writing in {held}'s record, not your own.</b> It is signed with {held}'s key, which this device holds.
+    </p>
+  {:else if target.direct}
     <Icon name="user" />
     <p>
       <b>This goes straight into {target.name}'s record.</b> It is signed with your key and shown as logged by you
@@ -22,6 +30,7 @@
     </p>
   {/if}
 </div>
+{/if}
 
 <style>
   .note {

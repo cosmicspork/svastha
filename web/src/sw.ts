@@ -18,6 +18,7 @@
 import { precacheAndRoute } from 'workbox-precaching'
 import type { PrecacheEntry } from 'workbox-precaching/_types'
 import { NOTIFICATION_TITLE, NOTIFICATION_BODY, NOTIFICATION_TAG, focusOrOpen } from './lib/push-sw'
+import { keepKey, takeKey } from './lib/handoff-sw'
 import { isOcrRequest, respondOcr } from './lib/ocr-cache'
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<PrecacheEntry | string> }
@@ -32,7 +33,15 @@ self.addEventListener('fetch', (event) => {
 })
 
 self.addEventListener('message', (event) => {
-  if ((event.data as { type?: string } | undefined)?.type === 'SKIP_WAITING') self.skipWaiting()
+  const message = event.data as { type?: string; token?: string; key?: Uint8Array } | undefined
+  if (message?.type === 'SKIP_WAITING') self.skipWaiting()
+  // Switching records: the one time this worker holds key material, in memory and
+  // for seconds (lib/handoff.ts).
+  if (message?.type === 'KEEP_KEY' && message.token && message.key) {
+    event.waitUntil(keepKey(message.token, message.key))
+    event.ports[0]?.postMessage(true)
+  }
+  if (message?.type === 'TAKE_KEY' && message.token) event.ports[0]?.postMessage(takeKey(message.token))
 })
 
 // --- Web Push ---
@@ -60,8 +69,8 @@ self.addEventListener('notificationclick', (event) => {
 
 // Subscriptions rot — the browser or OS can drop one without the app ever
 // being open to notice. Best-effort re-subscribe with the same
-// applicationServerKey; this worker holds no relay identity or signing key
-// (it never holds any key material at all), so it cannot PUT the result to
+// applicationServerKey; this worker holds no relay identity or signing key,
+// so it cannot PUT the result to
 // the relay itself. The next app open reconciles it: push.ts's
 // `reassertPushOnStart` reads whatever `pushManager.getSubscription()` now
 // returns and re-registers it.

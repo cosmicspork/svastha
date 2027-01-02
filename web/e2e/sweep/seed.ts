@@ -13,6 +13,8 @@ import {
   syncNowAndWait,
   syncUntil,
   waitForPushed,
+  holdNewRecord,
+  PASSPHRASE,
 } from '../helpers'
 import {
   fakeLabReportPng,
@@ -374,6 +376,15 @@ async function seedDoctorLink(page: Page): Promise<string> {
  * no endpoint and nothing logged. */
 export async function seedEmpty(page: Page): Promise<void> {
   await onboardViaUI(page)
+}
+
+/** A device holding a second record, for Ira, which is the one open. */
+export async function seedHeld(page: Page): Promise<void> {
+  await onboardViaUI(page)
+  await holdNewRecord(page, 'Ira')
+  await page.getByTestId('unlock-passphrase').fill(PASSPHRASE)
+  await page.getByTestId('unlock-submit').click()
+  await logFood(page, 'mango and curd')
 }
 
 /** Build the vault on `page` and return the route vars the manifest needs. */

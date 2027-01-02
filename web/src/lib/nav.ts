@@ -118,6 +118,7 @@ export function destinationOf(pattern: string): string | undefined {
     summary: 'summary',
     correlate: 'patterns',
     share: 'share',
+    records: 'share',
     proposals: 'inbox',
     settings: 'settings',
   }[first]
