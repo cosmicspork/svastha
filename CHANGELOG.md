@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.20.0](https://github.com/cosmicspork/svastha/compare/v0.19.0...v0.20.0) (2027-01-02)
+
+
+### Features
+
+* **documents:** describe captured documents and find them by doctor ([#328](https://github.com/cosmicspork/svastha/issues/328)) ([c625363](https://github.com/cosmicspork/svastha/commit/c625363cedfbfc289146f319f61bad5b256883cb))
+* **handwriting:** read handwritten pages with a vision model the owner chooses ([#323](https://github.com/cosmicspork/svastha/issues/323)) ([61a36b5](https://github.com/cosmicspork/svastha/commit/61a36b55b6b62086ea3263f599affc15cf1be0cb))
+* **medications:** add a medication from its logged doses ([#327](https://github.com/cosmicspork/svastha/issues/327)) ([86a02e5](https://github.com/cosmicspork/svastha/commit/86a02e544d07fd415cbf9b54d100ddb505b3aaf3))
+* **medications:** pick a coded name when adding something I take ([#331](https://github.com/cosmicspork/svastha/issues/331)) ([ea917d4](https://github.com/cosmicspork/svastha/commit/ea917d498c659dba4513900472cad867f2355c43))
+* **nav:** bloom navigation with touch-and-hold, and a desktop rail ([#316](https://github.com/cosmicspork/svastha/issues/316)) ([8b44115](https://github.com/cosmicspork/svastha/commit/8b441157836265d0c94796cffe08176e4cfeb5d3))
+* **onboarding:** add a device by scanning a code ([#326](https://github.com/cosmicspork/svastha/issues/326)) ([6bed89f](https://github.com/cosmicspork/svastha/commit/6bed89fb50e28bcbe7c1bacabf8dfc43e4f43c29))
+* **provenance:** show a readable source name everywhere ([#320](https://github.com/cosmicspork/svastha/issues/320)) ([4befabb](https://github.com/cosmicspork/svastha/commit/4befabb13523313aa26e73c57bc22fa5a9cb389f))
+* **search:** search by meaning alongside keywords, on the device ([#322](https://github.com/cosmicspork/svastha/issues/322)) ([06da180](https://github.com/cosmicspork/svastha/commit/06da180d25caf304cb7427e84e60d2a23fd14fa4))
+* **share:** a live doctor link that stays current until revoked ([#321](https://github.com/cosmicspork/svastha/issues/321)) ([407d02a](https://github.com/cosmicspork/svastha/commit/407d02a36985104cee40de4f319e79289a4300d1))
+* **sharing:** contributors suggest entries for the owner to approve ([#335](https://github.com/cosmicspork/svastha/issues/335)) ([d9d0aec](https://github.com/cosmicspork/svastha/commit/d9d0aecadbd5729e3272512a12f1e1adc4d5048c))
+* **timeline:** show how often a medication is taken ([#319](https://github.com/cosmicspork/svastha/issues/319)) ([2e6ed66](https://github.com/cosmicspork/svastha/commit/2e6ed660c185d0d501a41c38001c7c83df2acc02))
+* **timeline:** visit cards, and hide, tag or rename one item ([#329](https://github.com/cosmicspork/svastha/issues/329)) ([f7183fe](https://github.com/cosmicspork/svastha/commit/f7183fe594429d671b1ea18aa0fa0deb955bca55))
+* **visits:** pick a diagnosis or vaccine from the offline dictionary ([#333](https://github.com/cosmicspork/svastha/issues/333)) ([50e2f11](https://github.com/cosmicspork/svastha/commit/50e2f1132bd55c3a2110a46931c0ae1ec8228f51))
+* **web:** desktop and tablet layouts ([#324](https://github.com/cosmicspork/svastha/issues/324)) ([c0bbf51](https://github.com/cosmicspork/svastha/commit/c0bbf516cb7a64bb502576ab759c1a80d88e4a49))
+* **web:** log and edit in a record you co-manage ([#338](https://github.com/cosmicspork/svastha/issues/338)) ([2a4007d](https://github.com/cosmicspork/svastha/commit/2a4007dfb5dea9b970a343e74dbdad23fa160a66))
+* **web:** open on Today, with watched measures and a person switcher ([#317](https://github.com/cosmicspork/svastha/issues/317)) ([37eb305](https://github.com/cosmicspork/svastha/commit/37eb305c5dea2b119e4062b45f2f278b1ddc7595))
+* **web:** reminders to log, with a due list on Today ([#318](https://github.com/cosmicspork/svastha/issues/318)) ([1a038be](https://github.com/cosmicspork/svastha/commit/1a038bef388144fb2dcfa8a894a4116e956eef6a))
+* **web:** set a target on a measure and flag readings outside it ([#312](https://github.com/cosmicspork/svastha/issues/312)) ([a66996c](https://github.com/cosmicspork/svastha/commit/a66996cd26765a60ffb17b88a4f1c1eef14f6bc8))
+
+
+### Bug Fixes
+
+* **sharing:** seal new entries under the rotated key right after a revoke ([#325](https://github.com/cosmicspork/svastha/issues/325)) ([e565312](https://github.com/cosmicspork/svastha/commit/e565312872056ad6b782e0bb61c7b1f23303f1bf))
+* **summary:** archive stopped medications and drop "date unknown" ([#315](https://github.com/cosmicspork/svastha/issues/315)) ([5ce3672](https://github.com/cosmicspork/svastha/commit/5ce36725dace2f92c01ce9fdc4169899ded48bd9))
+
 ## [0.19.0](https://github.com/cosmicspork/svastha/compare/v0.18.0...v0.19.0) (2027-01-01)
 
 
