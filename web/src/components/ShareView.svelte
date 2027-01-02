@@ -16,6 +16,8 @@
   import { namesInBundle, provideNames, type Names } from '../lib/logged-by'
   import { base64ToBytes } from '../lib/base64'
   import { buildTimeline, type TimelineEntry, type AttachmentRef } from '../lib/timeline'
+  import { describeTimeline, descriptionMapFrom } from '../lib/documents'
+  import { providerNamesFrom } from '../lib/providers'
   import { friendlyDocName, mimeForDocName } from '../lib/provenance'
   import ClinicianSummary from './ClinicianSummary.svelte'
   import PharmacyMedList from './PharmacyMedList.svelte'
@@ -113,7 +115,8 @@
 
   const paperEntries = $derived.by<TimelineEntry[]>(() => {
     if (result?.status !== 'ok') return []
-    return buildTimeline(result.bundle.events, 'note')
+    const { events, curation } = result.bundle
+    return describeTimeline(buildTimeline(events, 'note'), descriptionMapFrom(curation), providerNamesFrom(curation))
       .flatMap((day) => day.entries)
       .filter((e) => e.attachments && e.attachments.length > 0)
   })
@@ -380,7 +383,10 @@
                 data-testid="share-doc-row"
               >
                 <span class="doc-glyph" aria-hidden="true">📷</span>
-                <span class="doc-label">{entry.label}</span>
+                <span class="doc-label">
+                  {entry.label}
+                  {#if entry.value}<span class="doc-said muted" data-testid="share-doc-said">{entry.value}</span>{/if}
+                </span>
                 <span class="doc-hint muted">{entry.hint}</span>
               </button>
             </li>
@@ -415,7 +421,7 @@
 {#if viewerEntry?.attachments}
   <AttachmentViewer
     pages={viewerEntry.attachments}
-    caption={viewerEntry.label}
+    caption={[viewerEntry.label, viewerEntry.value].filter(Boolean).join(' · ')}
     recordedIso={viewerEntry.effective_at}
     source={viewerEntry.detail.source}
     loadBytes={loadSharedBytes}
@@ -535,6 +541,11 @@
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  .doc-said {
+    display: block;
+    font-size: var(--text-sm);
   }
 
   .doc-hint {

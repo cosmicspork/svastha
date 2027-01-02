@@ -284,6 +284,9 @@ async function withMeaning(page: Page, worker: 'real' | 'silent' = 'real'): Prom
  * request is always intercepted. Its key is 32 zero bytes. */
 const FAKE_LINK = `/s/${'0'.repeat(26)}.${'A'.repeat(43)}.${btoa('https://relay.example.com').replace(/=+$/, '')}`
 
+/** A photo to capture. */
+const TINY_PAGE = 'e2e/fixtures/tiny.png'
+
 /** A real file that is neither an export nor a share file. */
 const NOT_A_RECORD = '../fixtures/README.md'
 
@@ -413,6 +416,55 @@ async function storeReminders(page: Page): Promise<Cleanup> {
       const from = (path: string) => import(path)
       const { del } = await from('/src/lib/db.ts')
       for (let i = 0; i < 4; i++) await del('curation', `reminder:sweep-${i}`)
+    })
+}
+
+/** Documents with and without a description, written straight to the store: one
+ * from a provider of each kind, and two nobody has described. */
+async function storeDocuments(page: Page): Promise<Cleanup> {
+  await page.evaluate(async () => {
+    const from = (path: string) => import(path)
+    const { put } = await from('/src/lib/db.ts')
+    const { toLocalIso } = await from('/src/lib/time.ts')
+    const docs = [
+      { type: 'prescription', provider: 'Dr. Rivera', date: '2026-03-14' },
+      { type: 'lab_report', provider: 'Clearline Labs', date: '2026-02-02' },
+      { type: 'discharge_summary', provider: 'Northgate Hospital', date: '2025-11-20' },
+      { type: 'prescription', provider: 'Dr. Rivera', date: '2025-09-12' },
+      null,
+      null,
+    ]
+    for (const [i, doc] of docs.entries()) {
+      await put('events', {
+        event: {
+          id: `sweep-doc-${i}`,
+          kind: 'document',
+          code: null,
+          effective_at: toLocalIso(new Date(Date.now() - (i * 20 + 3) * 86_400_000)),
+          value: { attachment: { sha256: `sweep-doc-${i}`, mime: i % 2 ? 'application/pdf' : 'image/jpeg', size: 1 } },
+          provenance: { source: 'self', source_doc: null },
+        },
+        author: '',
+        signature: '',
+      })
+      if (doc) await put('curation', { key: `doc:sweep-doc-${i}`, value: doc, updated_at: Date.now(), author: '', signature: '' })
+    }
+    for (const [i, value] of [
+      { name: 'Dr. Rivera', kind: 'doctor' },
+      { name: 'Clearline Labs', kind: 'lab' },
+    ].entries()) {
+      await put('curation', { key: `provider:sweep-${i}`, value, updated_at: Date.now(), author: '', signature: '' })
+    }
+  })
+  return () =>
+    page.evaluate(async () => {
+      const from = (path: string) => import(path)
+      const { del } = await from('/src/lib/db.ts')
+      for (let i = 0; i < 6; i++) {
+        await del('events', `sweep-doc-${i}`)
+        await del('curation', `doc:sweep-doc-${i}`)
+      }
+      for (let i = 0; i < 2; i++) await del('curation', `provider:sweep-${i}`)
     })
 }
 
@@ -987,6 +1039,135 @@ export const STATES: SweepState[] = [
     context: 'empty',
     act: (page) => shown(page, 'symptoms-empty'),
   },
+  {
+    id: 'documents',
+    area: 'documents',
+    route: '/documents',
+    title: 'Documents',
+    arrange: storeDocuments,
+    act: (page) => shown(page, 'provider-group'),
+  },
+  {
+    id: 'documents-find-none',
+    area: 'documents',
+    route: '/documents',
+    title: 'Documents: no provider by that name',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'providers-find').fill('nobody')
+      await shown(page, 'providers-none')
+    },
+  },
+  {
+    id: 'documents-all',
+    area: 'documents',
+    route: '/documents/all',
+    title: 'Every document',
+    arrange: storeDocuments,
+    act: (page) => shown(page, 'documents-list'),
+  },
+  {
+    id: 'documents-provider',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents from one doctor',
+    arrange: storeDocuments,
+    act: (page) => shown(page, 'provider-visits'),
+  },
+  {
+    id: 'documents-provider-filtered',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents from one doctor, none match',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'filter-type-prescription').click()
+      await byId(page, 'filter-date').selectOption({ label: 'Last 3 months' })
+      await shown(page, 'documents-no-match')
+    },
+  },
+  {
+    id: 'documents-provider-missing',
+    area: 'documents',
+    route: '/documents/from/Nobody',
+    title: 'Documents from a provider nothing names',
+    act: (page) => shown(page, 'provider-missing'),
+  },
+  {
+    id: 'documents-rename',
+    area: 'documents',
+    route: '/documents/from/Dr.%20Rivera',
+    title: 'Documents: rename a provider',
+    note: 'To a name already used, so the sheet warns that the two become one.',
+    full: false,
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'provider-rename').click()
+      await byId(page, 'provider-name').fill('Clearline Labs')
+      await shown(page, 'provider-merge')
+    },
+  },
+  {
+    id: 'documents-empty',
+    area: 'documents',
+    route: '/documents',
+    title: 'Documents, none yet',
+    context: 'empty',
+    act: (page) => shown(page, 'documents-empty'),
+  },
+  {
+    id: 'documents-describe',
+    area: 'documents',
+    route: '/documents/describe',
+    title: 'Describe several documents',
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'describe-choice').click()
+      await byId(page, 'describe-type-lab_report').click()
+      await byId(page, 'describe-provider').fill('cle')
+      await shown(page, 'describe-provider-options')
+      await byId(page, 'describe-same-date').check()
+      await shown(page, 'describe-date')
+    },
+  },
+  {
+    id: 'documents-describe-none',
+    area: 'documents',
+    route: '/documents/describe',
+    title: 'Describe several documents, none left',
+    context: 'empty',
+    act: (page) => shown(page, 'describe-none'),
+  },
+  {
+    id: 'document',
+    area: 'documents',
+    route: '/documents/sweep-doc-0',
+    title: 'One document',
+    note: 'The page is not on this device, so its picture is an icon.',
+    arrange: storeDocuments,
+    act: (page) => shown(page, 'document-facts'),
+  },
+  {
+    id: 'document-describe',
+    area: 'documents',
+    route: '/documents/sweep-doc-4',
+    title: 'One document: describe it',
+    full: false,
+    arrange: storeDocuments,
+    act: async (page) => {
+      await byId(page, 'document-describe').click()
+      await byId(page, 'describe-type-bill').click()
+      await byId(page, 'describe-provider').fill('Greenleaf Pharmacy')
+      await shown(page, 'describe-kind-pharmacy')
+    },
+  },
+  {
+    id: 'document-missing',
+    area: 'documents',
+    route: '/documents/not-here',
+    title: 'One document, hidden or not synced yet',
+    act: (page) => shown(page, 'document-missing'),
+  },
 
   // --- logging: one per bloom kind (the coverage test checks LOG_KINDS) ---
   logState('vitals', 'Log vitals'),
@@ -1005,6 +1186,18 @@ export const STATES: SweepState[] = [
   logState('exercise', 'Log movement'),
   logState('note', 'Log a note'),
   logState('paper', 'Log a paper record'),
+  {
+    id: 'log-paper-described',
+    area: 'log',
+    route: '/log/paper',
+    title: 'Log a paper record, captured and described',
+    act: async (page) => {
+      await byId(page, 'paper-file').setInputFiles(TINY_PAGE)
+      await byId(page, 'describe-type-prescription').click()
+      await byId(page, 'describe-provider').fill('Dr. Rivera')
+      await byId(page, 'describe-date').fill('2026-03-14')
+    },
+  },
   logState('cycle', 'Log cycle'),
   logState('visit', 'Log a visit'),
   {

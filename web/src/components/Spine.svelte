@@ -8,6 +8,8 @@
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { CATEGORIES, CATEGORY_META, categorize, type Category } from '../lib/category'
   import { allCurationByPrefix, allTags, hiddenIdsFrom, labelMapFrom, setHidden, setLabel } from '../lib/curation'
+  import { allDescriptions, describeTimeline, type Description } from '../lib/documents'
+  import { allProviderNames, withShownProviders, type ProviderNames } from '../lib/providers'
   import { attachmentBytes } from '../lib/attachments'
   import { friendlyDocName, getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
   import type { AttachmentRef, TimelineEntry } from '../lib/timeline'
@@ -104,7 +106,21 @@
     void loadDictionaryIndex().then((d) => (dictionary = d))
   })
 
-  const days = $derived(buildTimeline(events, filter, dictionary, readonly ? undefined : { hidden: hiddenEvents, labels }))
+  let descriptions = $state.raw<Map<string, Description>>(new Map())
+  let providerNames = $state.raw<ProviderNames>(new Map())
+
+  const days = $derived(
+    describeTimeline(
+      buildTimeline(
+        withShownProviders(events, providerNames),
+        filter,
+        dictionary,
+        readonly ? undefined : { hidden: hiddenEvents, labels },
+      ),
+      descriptions,
+      providerNames,
+    ),
+  )
 
   const eventById = $derived(new Map(events.map(({ event }) => [event.id, event])))
   const nameIndex = $derived(buildCodeNameIndex(events))
@@ -178,12 +194,17 @@
   })
 
   async function loadCuration() {
-    const [tagRecords, hideRecords, labelRecords, tags] = await Promise.all([
+    const [tagRecords, hideRecords, labelRecords, tags, described, names] = await Promise.all([
       allCurationByPrefix('tag:', vault),
       allCurationByPrefix('hide:', vault),
       allCurationByPrefix('label:', vault),
       allTags(vault),
+      allDescriptions(vault),
+      // The owner's settings, so a co-manager is not sent them.
+      vault ? new Map() : allProviderNames(),
     ])
+    descriptions = described
+    providerNames = names
     tagsByEvent = new Map(
       tagRecords.map((r) => [
         r.key.slice('tag:'.length),
@@ -598,7 +619,7 @@
   {#if viewerEntry?.attachments}
     <AttachmentViewer
       pages={viewerEntry.attachments}
-      caption={viewerEntry.label}
+      caption={[viewerEntry.label, viewerEntry.value].filter(Boolean).join(' · ')}
       recordedIso={viewerEntry.effective_at}
       source={viewerEntry.detail.source}
       loadBytes={attachmentBytes}
