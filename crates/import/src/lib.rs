@@ -21,6 +21,7 @@ pub mod dates;
 mod dosage;
 pub mod extract;
 pub mod fhir;
+pub mod transcribe;
 pub mod work;
 
 /// Terminology system URIs shared by both mappers (also mirrored in
