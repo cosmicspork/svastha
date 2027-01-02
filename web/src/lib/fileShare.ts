@@ -237,7 +237,7 @@ export async function createFileShare(params: {
 }): Promise<FileShareExport> {
   const { identity, events, curation = [], mode, now = new Date() } = params
 
-  const bundle = await assembleShareBundle(events, identity.ed25519_public_hex, curation, now.toISOString())
+  const bundle = await assembleShareBundle(events, identity, curation, now.toISOString())
   const plaintext = new TextEncoder().encode(JSON.stringify(bundle))
 
   let header: Uint8Array

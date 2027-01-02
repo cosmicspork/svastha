@@ -502,7 +502,7 @@ export function buildTimeline(
   // afterward).
   const nameIndex = buildCodeNameIndex(events)
   const groups = new Map<string, { effective_at: string; category: Category; events: Ev[] }>()
-  for (const { event } of events) {
+  for (const { event, author } of events) {
     if (!event.effective_at) continue
     const category = categorize(event)
     if (filter !== 'all' && category !== filter) continue
@@ -510,7 +510,8 @@ export function buildTimeline(
     // ("I took this" / "I take this") and get a row each.
     // Likewise a result and the diagnosis or visit a source dated the same day.
     const own = event.kind === 'medication_dose' ? '|dose' : category === 'clinical' && quantityOf(event) ? '|result' : ''
-    const key = `${event.effective_at}|${category}${own}`
+    // And two people's entries: a row says who logged it.
+    const key = `${event.effective_at}|${category}${own}|${author}`
     const group = groups.get(key) ?? { effective_at: event.effective_at, category, events: [] }
     group.events.push(event)
     groups.set(key, group)

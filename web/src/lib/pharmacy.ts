@@ -18,6 +18,8 @@ export interface PharmacyRow {
   /** 1-based position in the whole list, continuous across every group. */
   n: number
   key: string
+  /** The entry the row reads from. */
+  id: string
   name: string
   /** The curated dose, else the recorded dose quantity (`SummaryRow.detail`). */
   dose: string
@@ -101,6 +103,7 @@ export function buildPharmacyGroups(rows: SummaryRow[]): PharmacyGroup[] {
       rows: shelfRows.map((row) => ({
         n: ++n,
         key: row.key,
+        id: row.focusId,
         name: row.label,
         dose: row.detail,
         sig: rowSig(row),

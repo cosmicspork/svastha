@@ -126,13 +126,13 @@ function instant(at: string | null): number | null {
   return Number.isNaN(ms) ? null : ms
 }
 
-/** Blood pressure halves that share a time and a source are one reading. Two
+/** Blood pressure halves that share a time, a source and a writer are one reading. Two
  * pairs on one date (an export with no times) pair in the order they came. */
-function pairBloodPressure(events: Ev[]): (Ev | null)[][] {
+function pairBloodPressure(events: Ev[], authorOf: ReadonlyMap<Ev, string>): (Ev | null)[][] {
   const groups = new Map<string, { sys: Ev[]; dia: Ev[] }>()
   for (const e of events) {
     const { source, source_doc } = e.provenance
-    const key = JSON.stringify([e.effective_at, source, source_doc, quantity(e)!.unit?.code])
+    const key = JSON.stringify([authorOf.get(e), e.effective_at, source, source_doc, quantity(e)!.unit?.code])
     const group = groups.get(key) ?? { sys: [], dia: [] }
     ;(e.code!.code === BP_DIASTOLIC.code ? group.dia : group.sys).push(e)
     groups.set(key, group)
@@ -154,7 +154,7 @@ export function buildMeasure(
     .map((e) => e.event)
     .filter((e) => !hiddenIds.has(e.id) && measureKey(e) === key)
     .filter((e) => context === null || vitalContext(e.code) === context)
-  const groups = key === 'bp' ? pairBloodPressure(mine) : mine.map((e) => [e])
+  const groups = key === 'bp' ? pairBloodPressure(mine, new Map(events.map((e) => [e.event, e.author]))) : mine.map((e) => [e])
 
   const raw: Raw[] = groups.map((group) => {
     const first = group.find((e) => e !== null)!

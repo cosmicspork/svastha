@@ -98,7 +98,7 @@ export async function connectRelay(relay: RelayClient): Promise<void> {
   // `{ seal, open }` key; the keyring adapter makes that epoch-aware without any
   // of them changing interface. `relay` and `identity` satisfy the mailbox/share
   // layers' narrower interfaces structurally.
-  syncInit(relay, new KeyringBlobKey(keyring, identity))
+  syncInit(relay, new KeyringBlobKey(keyring, identity), identity.ed25519_public_hex)
   configureSharing(relay, identity)
   // The mailbox layer routes an incoming `key_handoff` through this handler so a
   // re-keying (post-rotation) handoff merges into an existing share rather than

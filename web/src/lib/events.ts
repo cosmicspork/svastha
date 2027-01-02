@@ -1,7 +1,8 @@
 // Signing and persistence for quick-log drafts, plus the event queries the
 // timeline and recents chips read. Depends on the unlocked session (wasm
 // identity) — the pure builders live in ./drafts.ts.
-import { put, putAll, getAll, getAllFromIndex } from './db'
+import { get, put, putAll, getAll, getAllFromIndex } from './db'
+import { coEvents, OWN } from './co-entries'
 import { session } from './session.svelte'
 import type { Code } from './codes'
 import type { Draft, DraftTemplate, EventKind, EventValue } from './drafts'
@@ -110,8 +111,14 @@ export async function approveProposedEvent(
   return stored
 }
 
-export function allEvents(): Promise<StoredEvent[]> {
-  return getAll<StoredEvent>('events')
+/** Everything in this record: the owner's own entries, and a co-manager's. */
+export async function allEvents(): Promise<StoredEvent[]> {
+  const own = await getAll<StoredEvent>('events')
+  return [...own, ...(await coEvents(OWN, own))]
+}
+
+export async function eventById(id: string): Promise<StoredEvent | undefined> {
+  return (await get<StoredEvent>('events', id)) ?? (await allEvents()).find((e) => e.event.id === id)
 }
 
 /** Events with `fromIso <= effective_at <= toIso`, via the effective_at index.

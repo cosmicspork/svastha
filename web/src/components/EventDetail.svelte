@@ -6,6 +6,8 @@
   import { shortenSystem, vitalContextLabel } from '../lib/codes'
   import { formatTime, formatDay, dayKey } from '../lib/time'
   import { friendlySource } from '../lib/provenance'
+  import { namesHere } from '../lib/logged-by'
+  import { withList } from '../lib/roles'
 
   // One event's provenance/coding panel, shared by the timeline entry (SpineEntry)
   // and the search hit so both read identically. The timeline passes its grouped
@@ -22,6 +24,7 @@
     testid = 'event-detail',
     onOpenSourceDoc = undefined,
     children = undefined,
+    ids = [],
   }: {
     effectiveAt: string | null
     kind: EventKind
@@ -34,7 +37,12 @@
     testid?: string
     onOpenSourceDoc?: () => void
     children?: Snippet
+    /** The entries this describes, to say who logged them. */
+    ids?: string[]
   } = $props()
+
+  const names = namesHere()
+  const by = $derived([...new Set(ids.flatMap((i) => $names.get(i) ?? []))])
 
   const recordedDay = $derived(effectiveAt ? formatDay(dayKey(effectiveAt)) : '')
   const recordedTime = $derived(effectiveAt ? formatTime(effectiveAt) : '')
@@ -90,6 +98,12 @@
     <div class="row">
       <dt>Context</dt>
       <dd>{context}</dd>
+    </div>
+  {/if}
+  {#if by.length > 0}
+    <div class="row" data-testid="detail-logged-by">
+      <dt>Logged by</dt>
+      <dd>{withList(by)}</dd>
     </div>
   {/if}
   <div class="row">

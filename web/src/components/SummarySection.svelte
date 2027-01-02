@@ -1,5 +1,7 @@
 <script lang="ts">
   import { medicationFrequency, allergySubline, type AllergyGroup, type SummaryRow } from '../lib/summary'
+  import LoggedBy from './LoggedBy.svelte'
+  import { namesHere } from '../lib/logged-by'
   import { REGIMEN_ROUTE_LABELS, ALLERGY_CATEGORY_LABELS } from '../lib/curation'
   import {
     startSwipe,
@@ -191,6 +193,8 @@
     return 'no name found — the dictionary may name it after an update'
   }
 
+  const names = namesHere()
+
   const panelId = (key: string): string => `sum-panel-${key.replace(/[^a-zA-Z0-9]+/g, '-')}`
 
   const ORIGIN_LABELS = { records: 'from records', self: 'added by you', both: 'records + you' } as const
@@ -317,7 +321,7 @@
                             >Frequency not recorded</span
                           >
                         {/if}
-                        {#if row.origin}
+                        {#if row.origin && !(row.origin === 'self' && $names.has(row.focusId))}
                           <span class="origin" data-testid="summary-origin">{ORIGIN_LABELS[row.origin]}</span>
                         {/if}
                       </span>
@@ -335,6 +339,7 @@
                       {/if}
                     {/if}
                   </span>
+                  <LoggedBy ids={[row.focusId]} />
                   {#if row.chip}
                     <span class="prn" data-testid="summary-status-chip">{row.chip}</span>
                   {/if}

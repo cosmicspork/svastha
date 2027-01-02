@@ -4,6 +4,7 @@
   import { navigate } from '../lib/router.svelte'
   import { getShare, sharedEventsFor, type Share } from '../lib/shared'
   import type { StoredEvent } from '../lib/events'
+  import { provideNamesOf } from '../lib/logged-by'
   import ShareScope from '../components/ShareScope.svelte'
   import Spine from '../components/Spine.svelte'
   import ClinicianSummary from '../components/ClinicianSummary.svelte'
@@ -14,6 +15,9 @@
   // …/summary) rather than an in-page toggle, so own and shared records look and
   // behave identically — the dashboard's Timeline/Summary buttons pick which.
   let { ed, view }: { ed?: string; view: 'timeline' | 'summary' } = $props()
+
+  // svelte-ignore state_referenced_locally
+  provideNamesOf(ed)
 
   let hue = $state<'a' | 'b'>('a')
   let share = $state<Share | undefined>(undefined)
