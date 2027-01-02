@@ -30,6 +30,13 @@ import {
   recordConsent,
   endpointOrigin,
   chatComplete,
+  completeWithImage,
+  hasImageConsent,
+  recordImageConsent,
+  revokeImageConsent,
+  ImageConsentError,
+  forgetConfig,
+  saveVisionModel,
   COMPLETION_TIMEOUT_MS,
   InferenceError,
 } from '../inference'
@@ -375,5 +382,93 @@ describe('chatComplete', () => {
   it('still reports an unreachable endpoint as unreachable, not as a timeout', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
     await expect(chatComplete(config, 'SYSTEM', 'USER')).rejects.toThrow(/CORS/)
+  })
+})
+
+describe('sending a page image', () => {
+  const config = { endpoint: 'https://ai.example.net/v1', model: 'text-1' }
+  const image = { bytes: new Uint8Array([1, 2, 3]), mime: 'image/png' }
+  const fetchMock = vi.fn()
+  const send = () => completeWithImage(config, 'vision-1', 'SYSTEM', 'USER', image)
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    fetchMock.mockImplementation(async () =>
+      Response.json({ choices: [{ message: { content: '[1] Metformin' } }] }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('sends nothing without the image consent', async () => {
+    await expect(send()).rejects.toBeInstanceOf(ImageConsentError)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('does not take the text consent for the image one', async () => {
+    await recordConsent(config.endpoint)
+    await expect(send()).rejects.toBeInstanceOf(ImageConsentError)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(await hasImageConsent(config.endpoint)).toBe(false)
+  })
+
+  it('does not carry a consent over to another endpoint', async () => {
+    for (const other of [
+      'https://other.example.net/v1',
+      'https://ai.example.net.evil.example/v1',
+      'https://ai.example.net:8443/v1',
+      'http://ai.example.net/v1',
+      '',
+    ]) {
+      store.clear()
+      await recordImageConsent(other)
+      await expect(send(), other).rejects.toBeInstanceOf(ImageConsentError)
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('stops once the consent is taken back', async () => {
+    await recordImageConsent(config.endpoint)
+    await revokeImageConsent()
+    await expect(send()).rejects.toBeInstanceOf(ImageConsentError)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('sends the one image to the vision model once consented', async () => {
+    await recordImageConsent(config.endpoint)
+    expect(await send()).toBe('[1] Metformin')
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('https://ai.example.net/v1/chat/completions')
+    const body = JSON.parse(init.body as string)
+    expect(body.model).toBe('vision-1')
+    expect(body.messages[1].content).toEqual([
+      { type: 'text', text: 'USER' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,AQID' } },
+    ])
+    // A redirect would repeat the image to a host the owner never allowed.
+    expect(init.redirect).toBe('error')
+  })
+
+  it('drops the consent when the endpoint changes, and does not restore it on the way back', async () => {
+    await saveInferenceConfig(config.endpoint, 'text-1')
+    await recordImageConsent(config.endpoint)
+    await saveInferenceConfig(`${config.endpoint}/`, 'text-2')
+    expect(await hasImageConsent(config.endpoint)).toBe(true)
+
+    await saveInferenceConfig('https://other.example.net/v1', 'text-1')
+    await saveInferenceConfig(config.endpoint, 'text-1')
+    expect(await hasImageConsent(config.endpoint)).toBe(false)
+  })
+
+  it('forgets the consent and the vision model with the endpoint', async () => {
+    await saveInferenceConfig(config.endpoint, 'text-1')
+    await saveVisionModel(' vision-1 ')
+    expect((await loadConfig())?.visionModel).toBe('vision-1')
+    await recordImageConsent(config.endpoint)
+    await forgetConfig()
+    await saveInferenceConfig(config.endpoint, 'text-1')
+    expect((await loadConfig())?.visionModel).toBe('')
+    expect(await hasImageConsent(config.endpoint)).toBe(false)
   })
 })

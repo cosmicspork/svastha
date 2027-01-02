@@ -51,6 +51,11 @@ pub struct AccuracyConfig {
     /// Include the retired single-pass vision path. Off by default: not every
     /// OpenAI-compatible endpoint accepts images.
     pub vision: bool,
+    /// Include the owner's vision model as a transcriber, the app's handwriting
+    /// path.
+    pub handwriting: bool,
+    /// Score the pages in this directory in place of the committed fixtures.
+    pub pages: Option<PathBuf>,
     /// Score only fixtures whose name contains this.
     pub only: Option<String>,
 }
@@ -62,8 +67,16 @@ struct Fixture {
     truth: Truth,
 }
 
-/// Load every `<name>.truth.json` in `fixtures/ocr/` with its matching
-/// `<name>.png`.
+/// The image types a page can be, and how each is named to a model.
+fn page_mime(path: &Path) -> Option<&'static str> {
+    match path.extension()?.to_str()? {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        _ => None,
+    }
+}
+
+/// Load every `<name>.truth.json` in a directory with its matching page image.
 ///
 /// A fixture pair is one test case. A missing, mismatched, or empty answer key
 /// would leave a hole in the gate's evidence, so reject it rather than silently
@@ -76,10 +89,7 @@ fn load_fixtures(dir: &Path, only: Option<&str>) -> Result<Vec<Fixture>> {
         .with_context(|| format!("could not list {}", dir.display()))?;
     entries.sort();
 
-    for page in entries
-        .iter()
-        .filter(|path| path.extension().and_then(|extension| extension.to_str()) == Some("png"))
-    {
+    for page in entries.iter().filter(|path| page_mime(path).is_some()) {
         let name = page
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -106,16 +116,17 @@ fn load_fixtures(dir: &Path, only: Option<&str>) -> Result<Vec<Fixture>> {
             .and_then(|name| name.strip_suffix(".truth.json"))
             .filter(|name| !name.is_empty())
             .ok_or_else(|| anyhow::anyhow!("invalid answer-key name {}", truth_path.display()))?;
-        let expected_page = format!("{name}.png");
         let raw = fs::read_to_string(truth_path)?;
         let truth: Truth = serde_json::from_str(&raw)
             .with_context(|| format!("could not parse {}", truth_path.display()))?;
+        let page = Path::new(&truth.page);
         anyhow::ensure!(
-            truth.page == expected_page,
-            "{} names {} but must name {}",
+            page.file_stem().and_then(|stem| stem.to_str()) == Some(name)
+                && page.components().count() == 1
+                && page_mime(page).is_some(),
+            "{} names {} but must name {name}.png (or .jpg)",
             truth_path.display(),
             truth.page,
-            expected_page
         );
         anyhow::ensure!(
             !truth.expected.is_empty(),
@@ -135,12 +146,12 @@ fn load_fixtures(dir: &Path, only: Option<&str>) -> Result<Vec<Fixture>> {
             );
         }
 
-        let path = dir.join(&expected_page);
+        let path = dir.join(&truth.page);
         anyhow::ensure!(
             path.is_file(),
             "{} names {} but that page is not committed",
             truth_path.display(),
-            expected_page
+            truth.page
         );
         if only.is_some_and(|filter| !name.contains(filter)) {
             continue;
@@ -158,7 +169,8 @@ fn load_fixtures(dir: &Path, only: Option<&str>) -> Result<Vec<Fixture>> {
 pub fn run(config: &AccuracyConfig) -> Result<Report> {
     let endpoint = Endpoint::from_env()?;
     let root = reader::repo_root();
-    let all_fixtures = load_fixtures(&root.join("fixtures/ocr"), None)?;
+    let committed = root.join("fixtures/ocr");
+    let all_fixtures = load_fixtures(config.pages.as_deref().unwrap_or(&committed), None)?;
     let fixture_names: Vec<String> = all_fixtures
         .iter()
         .map(|fixture| fixture.name.clone())
@@ -184,25 +196,45 @@ pub fn run(config: &AccuracyConfig) -> Result<Report> {
                 fixture: fixture.name.clone(),
                 reader: Reader::Tesseract,
                 score: score::unreadable(&fixture.truth, format!("{e:#}")),
+                transcript: None,
             },
         };
         runs.push(run);
+
+        let mime = page_mime(&fixture.path).unwrap_or("image/png");
+        if config.handwriting {
+            eprintln!("transcribing {} with the vision model...", fixture.name);
+            let run = match reader::vision_transcript(&endpoint, &bytes, mime) {
+                Ok(transcript) => {
+                    transcript_run(&endpoint, fixture, Reader::Transcribe, &transcript)
+                }
+                Err(e) => Run {
+                    fixture: fixture.name.clone(),
+                    reader: Reader::Transcribe,
+                    score: score::unreadable(&fixture.truth, format!("{e:#}")),
+                    transcript: None,
+                },
+            };
+            runs.push(run);
+        }
 
         if config.vision {
             eprintln!("reading {} with the vision path...", fixture.name);
             // No transcript exists, so the answer goes through the *unverified*
             // parse. That is not a shortcut in the harness — it is the property
             // being measured.
-            let run = match reader::vision_answer(&endpoint, &bytes, "image/png") {
+            let run = match reader::vision_answer(&endpoint, &bytes, mime) {
                 Ok(answer) => Run {
                     fixture: fixture.name.clone(),
                     reader: Reader::Vision,
                     score: score::score(&fixture.truth, &svastha_import::extract::parse(&answer)),
+                    transcript: None,
                 },
                 Err(e) => Run {
                     fixture: fixture.name.clone(),
                     reader: Reader::Vision,
                     score: score::unreadable(&fixture.truth, format!("{e:#}")),
+                    transcript: None,
                 },
             };
             runs.push(run);
@@ -225,13 +257,19 @@ fn transcript_run(
         return Run {
             fixture: fixture.name.clone(),
             reader: which,
-            score: score::unreadable(&fixture.truth, "no text recognized".into()),
+            score: score::unreadable(&fixture.truth, "nothing read with confidence".into()),
+            transcript: None,
         };
     }
     let score = match endpoint.code(transcript) {
         Ok(answer) => score::score(
             &fixture.truth,
-            &svastha_import::extract::parse_lines(&answer, &transcript.lines),
+            // As the app does for a transcript. On a recognized page there are no
+            // unread marks, so this changes nothing.
+            &svastha_import::extract::parse_lines(
+                &answer,
+                &svastha_import::transcribe::codable(&transcript.lines),
+            ),
         ),
         Err(e) => score::unreadable(&fixture.truth, format!("{e:#}")),
     };
@@ -239,6 +277,7 @@ fn transcript_run(
         fixture: fixture.name.clone(),
         reader: which,
         score,
+        transcript: score::score_transcript(&fixture.truth, &transcript.lines),
     }
 }
 
@@ -284,6 +323,8 @@ mod tests {
             "skewed-panel",
             "handwritten-vitals",
             "handwritten-meds",
+            "handwritten-prescription",
+            "handwritten-labs",
         ] {
             assert!(names.iter().any(|n| n == required), "missing {required}");
         }
@@ -328,6 +369,34 @@ mod tests {
         );
     }
 
+    /// Photographs are how a real page arrives, and the key must not be able to
+    /// point anywhere but the page beside it.
+    #[test]
+    fn a_page_may_be_a_jpeg_beside_its_key_and_nowhere_else() {
+        let dir = tempfile::tempdir().expect("temporary fixture directory");
+        std::fs::write(dir.path().join("note.jpg"), []).expect("write page");
+        let key = |page: &str| {
+            let truth =
+                format!(r#"{{"page":"{page}","expected":[{{"analyte":"Sodium","value":"139"}}]}}"#);
+            std::fs::write(dir.path().join("note.truth.json"), truth).expect("write truth");
+            load_fixtures(dir.path(), None)
+        };
+        assert_eq!(key("note.jpg").expect("a jpeg loads").len(), 1);
+        for page in ["sub/note.jpg", "../note.jpg", "note.txt"] {
+            assert!(key(page).is_err(), "{page}");
+        }
+    }
+
+    /// The handwriting measure compares whole lines, so a page without them
+    /// would report no accuracy at all.
+    #[test]
+    fn every_committed_answer_key_has_the_page_text() {
+        let dir = reader::repo_root().join("fixtures/ocr");
+        for f in load_fixtures(&dir, None).expect("fixtures load") {
+            assert!(f.truth.lines.len() >= f.truth.expected.len(), "{}", f.name);
+        }
+    }
+
     #[test]
     fn empty_answer_keys_are_rejected_at_load_time() {
         let dir = tempfile::tempdir().expect("temporary fixture directory");
@@ -350,6 +419,6 @@ mod tests {
     fn a_filter_narrows_the_run() {
         let dir = reader::repo_root().join("fixtures/ocr");
         let only = load_fixtures(&dir, Some("handwritten")).expect("fixtures load");
-        assert_eq!(only.len(), 2);
+        assert_eq!(only.len(), 4);
     }
 }

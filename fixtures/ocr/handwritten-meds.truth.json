@@ -3,6 +3,16 @@
   "note": "SYNTHETIC HAND-STYLE — a cursive face with per-glyph jitter, not real handwriting.",
   "hazard": "The same hand-style rendering over medication names and doses, where a mis-read digit is a dosing error rather than a wrong lab value. Scored the same way; the analyte column is the drug and the value column is the dose.",
   "synthetic": true,
+  "lines": [
+    "Springfield Family Practice",
+    "Patient: Synthetic Test",
+    "Collected: 2026-03-11",
+    "Current Medications",
+    "Analyte Result Unit Reference",
+    "Metformin 500 mg",
+    "Lisinopril 10 mg",
+    "Atorvastatin 20 mg"
+  ],
   "expected": [
     {
       "analyte": "Metformin",
