@@ -156,7 +156,7 @@
       />
       <button type="button" onclick={() => (earlier = false)} data-testid="time-now">Now</button>
     {:else}
-      <span class="muted">Date: today</span>
+      <span class="muted">Captured: today</span>
       <button type="button" onclick={openEarlier} data-testid="time-earlier">Earlier</button>
     {/if}
   </div>
