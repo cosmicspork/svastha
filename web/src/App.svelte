@@ -43,6 +43,7 @@
   import Measure from './routes/Measure.svelte'
   import AddRecord from './routes/AddRecord.svelte'
   import RemoveRecord from './routes/RemoveRecord.svelte'
+  import HandOver from './routes/HandOver.svelte'
   import AppNav from './components/AppNav.svelte'
   import ShareView from './components/ShareView.svelte'
   import AppHeader from './components/AppHeader.svelte'
@@ -227,6 +228,8 @@
       <AddRecord />
     {:else if route.path === '/records/remove'}
       <RemoveRecord />
+    {:else if route.path === '/records/handover'}
+      <HandOver />
     {:else if route.path === '/correlate'}
       <Correlate />
     {:else if route.path === '/measure/:key'}

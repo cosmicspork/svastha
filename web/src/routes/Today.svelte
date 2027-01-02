@@ -393,6 +393,7 @@
     {#if share}<ShareScope {share} />{/if}
     {#if !ed && heldName()}
       <section class="held" data-testid="today-held">
+        <a href="#/records/handover"><Icon name="key" /><span>Hand this record over<small>When {heldName()} is ready to hold it</small></span></a>
         <a href="#/records/remove"><Icon name="trash" /><span>Remove from this device</span></a>
       </section>
     {/if}
@@ -435,6 +436,19 @@
     min-height: 52px;
     color: var(--text);
     text-decoration: none;
+  }
+
+  .held a + a {
+    border-top: 1px solid var(--border);
+  }
+
+  .held span {
+    display: grid;
+  }
+
+  .held small {
+    color: var(--muted);
+    font-size: var(--text-sm);
   }
 
   .late {

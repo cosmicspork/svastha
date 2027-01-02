@@ -44,10 +44,17 @@ export async function personName(ed: string, me?: string): Promise<string> {
 
 /** For this device's record, or for the one `vault` names. */
 export async function namesIn(vault: string = OWN, me?: string): Promise<Names> {
-  const entries = await coEvents(vault, vault === OWN ? await getAll<StoredEvent>('events') : await ownerEventsFor(vault))
+  const own = vault === OWN ? await getAll<StoredEvent>('events') : await ownerEventsFor(vault)
+  const entries = [
+    ...(await coEvents(vault, own)).map((e) => [e.event.id, e.author] as const),
+    // From before this record was handed over (see handover.ts).
+    ...own.flatMap(({ event }) =>
+      event.proposed?.method === LOGGED_BY ? [[event.id, event.proposed.by] as const] : [],
+    ),
+  ]
   const people = new Map<string, string>()
-  for (const ed of new Set(entries.map((e) => e.author))) people.set(ed, await personName(ed, me))
-  return new Map(entries.map((e) => [e.event.id, people.get(e.author)!]))
+  for (const ed of new Set(entries.map(([, by]) => by))) people.set(ed, await personName(ed, me))
+  return new Map(entries.map(([id, by]) => [id, people.get(by)!]))
 }
 
 /** In a doctor share the owner has signed every entry, and says there who logged

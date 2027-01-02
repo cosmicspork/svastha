@@ -1946,6 +1946,43 @@ export const STATES: SweepState[] = [
   },
   { id: 'records-held', area: 'records', route: '/', title: "Ira's Today, a record you hold", context: 'held' },
   {
+    id: 'records-handover',
+    area: 'records',
+    route: '/records/handover',
+    title: "Hand over Ira's record",
+    context: 'held',
+  },
+  {
+    id: 'records-handover-code',
+    area: 'records',
+    route: '/records/handover',
+    title: "Hand over Ira's record: their code",
+    context: 'held',
+    act: async (page) => {
+      await byId(page, 'handover-start').click()
+      await byId(page, 'handover-code').fill(`svastha1:${'ab12'.repeat(16)}:${'cd34'.repeat(16)}:Ira`)
+      await shown(page, 'handover-to')
+    },
+  },
+  {
+    id: 'records-handover-made',
+    area: 'records',
+    route: '/records/handover',
+    title: "Hand over Ira's record: the file is made",
+    context: 'held',
+    act: async (page) => {
+      await byId(page, 'handover-start').click()
+      // A real key: sealing to one that is not on the curve fails.
+      const code = await page.evaluate(async (module) => {
+        const who = (await import(module)).WasmIdentity.generate()
+        return `svastha1:${who.ed25519_public_hex}:${who.x25519_public_hex}:Ira`
+      }, '/src/lib/svastha.ts')
+      await byId(page, 'handover-code').fill(code)
+      await byId(page, 'handover-make').click()
+      await shown(page, 'handover-made')
+    },
+  },
+  {
     id: 'records-remove',
     area: 'records',
     route: '/records/remove',
@@ -1954,6 +1991,38 @@ export const STATES: SweepState[] = [
     act: (page) => byId(page, 'remove-confirm').fill('REMOVE'),
   },
   { id: 'records-remove-only', area: 'records', route: '/records/remove', title: 'Remove: the only record', context: 'empty' },
+  {
+    id: 'records-takeover',
+    area: 'records',
+    route: '/settings/data',
+    title: 'Take over a record: your code',
+    context: 'held',
+    act: async (page) => {
+      await byId(page, 'takeover-show-code').click()
+      await byId(page, 'takeover-code').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    id: 'records-takeover-offer',
+    area: 'records',
+    route: '/settings/data',
+    title: 'Take over a record: confirm who it is from',
+    context: 'held',
+    full: false,
+    act: async (page) => {
+      // Made for the record that is open, so that it opens.
+      await page.evaluate(async ([sessions, handovers]) => {
+        const { identity } = (await import(sessions!)).session
+        const { file } = await (await import(handovers!)).buildHandover(identity, identity.x25519_public_hex)
+        const picked = new DataTransfer()
+        picked.items.add(new File([file], 'handover.json', { type: 'application/json' }))
+        const input = document.querySelector<HTMLInputElement>('[data-testid="takeover-input"]')!
+        input.files = picked.files
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+      }, ['/src/lib/session.svelte.ts', '/src/lib/handover.ts'])
+      await shown(page, 'takeover-from')
+    },
+  },
   {
     id: 'records-held-switch',
     area: 'records',

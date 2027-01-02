@@ -86,15 +86,42 @@ test('a record held for someone else stays apart, and restores from its own seed
   })
 })
 
-test('a record held for someone else can be removed, and leaves the other alone', async ({ page }) => {
+test('a record handed over moves to a seed only its person has, and leaves the device', async ({ page, browser }) => {
   await onboardViaUI(page)
   await logFood(page, 'my own toast')
   await holdNewRecord(page, 'Ira')
   await unlock(page, 'Ira')
   await logFood(page, 'mango for Ira')
 
+  const ira = await (await browser.newContext()).newPage()
+  await onboardViaUI(ira)
+  await go(ira, '#/settings/data')
+  await ira.getByTestId('takeover-show-code').click()
+  const code = await ira.getByTestId('takeover-code').innerText()
+
   await go(page, '#/')
-  await page.getByTestId('today-held').getByText('Remove from this device').click()
+  await page.getByTestId('today-held').getByText('Hand this record over').click()
+  await expect(page.getByTestId('handover-fresh').getByRole('radio')).toBeChecked()
+  await page.getByTestId('handover-start').click()
+  await page.getByTestId('handover-code').fill(code)
+  await expect(page.getByTestId('handover-to')).toBeVisible()
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('handover-make').click()])
+  const file = await download.path()
+  const from = await page.getByTestId('handover-from').innerText()
+
+  await ira.getByTestId('takeover-input').setInputFiles(file)
+  await expect(ira.getByTestId('takeover-from')).toContainText(from)
+  await ira.getByTestId('takeover-accept').click()
+  await expect(ira.getByTestId('takeover-result')).toContainText('1 entry is now in your record')
+  await go(ira, '#/timeline')
+  await expect(entry(ira, 'mango for Ira')).toBeVisible()
+
+  // Someone else's file opens nothing.
+  await go(page, '#/settings/data')
+  await page.getByTestId('takeover-input').setInputFiles(file)
+  await expect(page.getByTestId('takeover-error')).toContainText('made for someone else')
+
+  await go(page, '#/records/remove')
   await expect(page.getByTestId('remove-warning')).toContainText('only copy')
   await expect(page.getByTestId('remove-record')).toBeDisabled()
   await page.getByTestId('remove-confirm').fill('REMOVE')
