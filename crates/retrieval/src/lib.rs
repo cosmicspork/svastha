@@ -16,9 +16,12 @@
 //!
 //! ## Honest, personal-scale retrieval
 //!
-//! No embeddings, no vector store — the vaults are personal-scale, so keyword
-//! overlap plus light recency and kind/intent signals is enough and keeps the
-//! whole thing auditable.
+//! Keyword overlap plus light recency and kind/intent signals, which keeps the
+//! whole thing auditable. A caller that can compare meanings may add a score per
+//! candidate ([`Candidate::meaning`]), and [`rank`] fuses the two. This crate
+//! holds no model and no vector store: it says what text to embed
+//! ([`passages`]), the caller embeds it, and a vault is small enough to scan in
+//! full.
 //!
 //! ## Curation-aware, but resolution is the caller's
 //!
@@ -37,12 +40,14 @@
 //! dropped item has already been shaped into a prompt, and an excluded entry
 //! must never influence what an endpoint is told. See [`scope`].
 
+mod passages;
 mod prompt;
 mod rank;
 mod scope;
 
+pub use passages::passages;
 pub use prompt::{build_prompt, ground, CANT_ANSWER, SYSTEM_PROMPT};
-pub use rank::rank;
+pub use rank::{rank, MEANING_FLOOR};
 pub use scope::{sensitive_category, AnswerScope, SensitiveCategory};
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +75,9 @@ pub struct Candidate<'a> {
     pub event: &'a Event,
     pub name: String,
     pub status: ConceptStatus,
+    /// Cosine similarity between the question and this entry's closest passage,
+    /// where the caller has an index. `None` ranks it on keywords alone.
+    pub meaning: Option<f32>,
 }
 
 /// One retrieved, rendered context item. `event_id` is the citation the answer
