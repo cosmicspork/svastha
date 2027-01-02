@@ -13,6 +13,8 @@
     "./fonts.css": "./fonts.css",
     "./tokens.css": "./tokens.css",
     "./base.css": "./base.css",
+    "./layout.css": "./layout.css",
+    "./breakpoints": "./breakpoints.ts",
     "./mark": "./mark.ts",
     "./icons": "./icons.ts",
     "./bloom": "./bloom.ts",

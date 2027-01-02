@@ -221,7 +221,7 @@
   }
 </script>
 
-<div class="share">
+<div class="share" class:columns={result?.status === 'ok' && !isMedicationOnlyBundle(result.bundle.events)}>
   {#if result === null && !linkMode}
     <!-- Relay-less file path: no fragment in the URL, so offer to open a share
          file the recipient was handed out of band. -->
@@ -348,6 +348,7 @@
       />
     {:else}
       <ClinicianSummary
+        beside
         events={bundle.events}
         readonly
         medicationsFirst={bundle.live !== undefined}
@@ -430,6 +431,13 @@
   .share {
     max-width: 40rem;
     margin: 0 auto;
+  }
+
+  /* A record is laid out in columns; the states around it are read as prose. */
+  @media screen and (min-width: 720px) {
+    .share.columns {
+      max-width: none;
+    }
   }
 
   .share-head {

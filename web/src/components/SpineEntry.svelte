@@ -21,6 +21,10 @@
     onOpenViewer,
     onOpenSourceDoc,
     measures = [],
+    expanded,
+    beside,
+    onPress,
+    onShow,
   }: {
     entry: TimelineEntry
     /** Entrance animation runs only on the spine's first render. */
@@ -51,6 +55,13 @@
     /** The measures this entry's readings belong to, each linking to its page.
      * Empty on a shared spine: a measure page reads the owner's own record. */
     measures?: { key: string; name: string }[]
+    expanded: boolean
+    /** Details show beside the list, where there is no closing them. */
+    beside: boolean
+    onPress: () => void
+    /** The row opened something else (the page viewer): show it in the pane too,
+     * where there is one. */
+    onShow: () => void
   } = $props()
 
   const meta = $derived(CATEGORY_META[entry.category])
@@ -75,10 +86,6 @@
     else editingTags = !editingTags
   }
 
-  // The inline provenance panel is available in both modes (a share recipient
-  // wants exactly this), unlike tags/hide which stay owner-only.
-  let expanded = $state(false)
-
   // Which of this entry's notes (an encounter's folded visit notes, or a
   // standalone note's own prose) are expanded past the clamped preview.
   let expandedNotes = $state<Set<number>>(new Set())
@@ -101,7 +108,7 @@
   // point to the same detail/tag toggles the row and `#` button own, with the
   // destructive hide demoted behind an explicit label.
   const actions = $derived<MenuItem[]>([
-    { label: expanded ? 'Hide details' : 'View details', onSelect: () => (expanded = !expanded) },
+    { label: expanded && !beside ? 'Hide details' : 'View details', onSelect: onPress },
     ...(grouped
       ? [{ label: 'Change one item', onSelect: () => onChangeItems?.() }]
       : [
@@ -135,7 +142,8 @@
 {:else}
   <div
     bind:this={rowEl}
-    class="entry"
+    class="entry md-row"
+    class:picked={expanded}
     class:enter={animate}
     class:flare={entry.flare}
     class:highlight={highlighted}
@@ -160,7 +168,11 @@
       aria-expanded={isPaper ? undefined : expanded}
       aria-controls={isPaper ? undefined : stubId}
       aria-haspopup={isPaper ? 'dialog' : undefined}
-      onclick={() => (isPaper ? onOpenViewer?.(entry) : (expanded = !expanded))}
+      onclick={() => {
+        if (!isPaper) return onPress()
+        onShow()
+        onOpenViewer?.(entry)
+      }}
       data-testid="spine-entry-trigger"
     >
       <span class="row-main">
@@ -208,8 +220,9 @@
   </div>
   <!-- Always in the DOM (so aria-controls resolves and the grid-rows expand
        animates); collapsed to 0fr until open. -->
-  <div class="stub-wrap" class:open={expanded}>
-    <div class="stub-inner">
+  <div class="stub-wrap md-pane" class:open={expanded}>
+    <div class="stub-inner md-card">
+      <p class="md-title">{entry.label}</p>
       <EventDetail
         id={stubId}
         testid="spine-entry-stub"
@@ -223,6 +236,13 @@
         {onOpenSourceDoc}
       >
         {#snippet children()}
+          {#if isPaper && beside}
+            <div>
+              <button type="button" class="tonal" onclick={() => onOpenViewer?.(entry)} data-testid="spine-entry-open-pages">
+                Open
+              </button>
+            </div>
+          {/if}
           {#each entry.notes as note, i (note.eventIds[0])}
             <div class="note" data-testid="spine-entry-note">
               <p class="note-title">{note.label}</p>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { get, put } from '../lib/db'
   import { allEvents, type StoredEvent } from '../lib/events'
   import { buildTimeline, categoriesPresent, entryEventIds } from '../lib/timeline'
@@ -29,6 +29,7 @@
   import { navigate } from '../lib/router.svelte'
   import TagChips from './TagChips.svelte'
   import { focusedEventId } from '../lib/spine-focus'
+  import { DetailPane } from '../lib/detail-pane.svelte'
 
   // `readonly` (the person screen, over a share's cached events) supplies its
   // own already-loaded `events` and skips the own-vault fetch, the shared
@@ -119,6 +120,14 @@
       .filter((day) => day.entries.length > 0)
   })
   const shown = $derived(filteredDays.slice(0, visibleDays))
+  const detail = new DetailPane(() =>
+    shown.flatMap((day) =>
+      day.entries
+        .flatMap((e) => [e, ...e.items])
+        .filter((e) => !e.hidden)
+        .map((e) => e.eventIds[0]),
+    ),
+  )
   const present = $derived(new Set(categoriesPresent(events)))
   const filterChips = $derived(CATEGORIES.filter((c) => present.has(c)))
 
@@ -143,6 +152,8 @@
     // `visibleDays` never mounts, so nothing scrolls and you land at the top.
     const idx = filteredDays.findIndex((d) => d.entries.some((e) => entryEventIds(e).includes(id)))
     if (idx >= 0 && idx >= visibleDays) visibleDays = idx + 1
+    const entry = filteredDays[idx]?.entries.flatMap((e) => [e, ...e.items]).find((e) => e.eventIds.includes(id))
+    if (entry) untrack(() => detail.show(entry.eventIds[0]))
     const timer = setTimeout(() => focusedEventId.set(null), 4000)
     return () => clearTimeout(timer)
   })
@@ -480,11 +491,16 @@
     onChangeItems={() => (itemsFor = entry.eventIds[0])}
     onOpenViewer={(e) => (viewerEntry = e)}
     onOpenSourceDoc={() => openSourceDoc(entry)}
+    expanded={detail.isOpen(entry.eventIds[0])}
+    beside={detail.beside}
+    onPress={() => detail.press(entry.eventIds[0])}
+    onShow={() => detail.show(entry.eventIds[0])}
     measures={readonly ? [] : measuresOf(entry)}
   />
 {/snippet}
 
 {#if loaded}
+  <div class:md={detail.beside}>
   {#if events.length > 0 && filterChips.length > 1}
     <div class="filters" data-testid="spine-filters">
       <button
@@ -517,14 +533,13 @@
     <TagChips tags={allTagsList} selected={selectedTags} onToggle={toggleTagFilter} testIdPrefix="spine-tag-filter" />
   {/if}
 
-  <div class="spine" style:--spine-color={`var(--person-${hue})`}>
-    <div class="rule"></div>
+  <div class="spine" class:empty={events.length === 0} style:--spine-color={`var(--person-${hue})`}>
     {#if events.length === 0}
       <div class="tick" data-testid="day-tick"></div>
       <p class="empty-copy" data-testid="empty-state">
         {readonly
           ? "They haven't logged anything yet."
-          : 'Nothing logged yet. Start with today — tap Log below.'}
+          : 'Nothing logged yet. Start with today — tap Log.'}
       </p>
     {:else}
       {#each shown as day, dayIndex (day.day)}
@@ -566,6 +581,8 @@
         </button>
       {/if}
     {/if}
+  </div>
+
   </div>
 
   {#if viewerEntry?.attachments}
@@ -646,19 +663,16 @@
     background: var(--action-muted);
   }
 
+  /* The rule is a border, not a positioned box: the open entry's pane is placed
+     against `.md` and a positioned spine would take it instead. */
   .spine {
-    position: relative;
-    padding-left: var(--space-5);
+    padding-left: calc(var(--space-5) - 2px);
+    border-left: 2px solid var(--spine-color);
     min-height: 12rem;
   }
 
-  .rule {
-    position: absolute;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 2px;
-    background: var(--spine-color);
+  .spine.empty {
+    position: relative;
   }
 
   .day {
@@ -701,11 +715,11 @@
   }
 
   /* The empty state keeps the original static tick (no .day-head wrapper), so
-     its containing block is .spine's padding box (left edge at 0), not the
-     content-indented .day-head. The default -space-5 offset would push it off
-     the left of the viewport; -3px centers it on the rule instead. */
+     its containing block is .spine's padding box, which starts right of the
+     2px rule, not the content-indented .day-head. The default -space-5 offset
+     would push it off the left of the viewport; -5px centers it on the rule. */
   .spine > .tick {
-    left: -3px;
+    left: -5px;
     top: var(--space-2);
     transform: none;
   }
