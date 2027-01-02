@@ -76,12 +76,8 @@ export interface TimelineEntry {
   /** Symptom severity >= 7 — the amber correlation marker. */
   flare: boolean
   /** Every raw event id folded into this entry (a BP pair, a multi-item meal,
-   * or — the common case — just one). The curation overlay (tags, hide) is
-   * keyed per event id, not per presentational group; the spine simplifies by
-   * reading/writing curation against `eventIds[0]` only (see SpineEntry) —
-   * correct for the single-event groups curation is actually used on today
-   * (a symptom, a note) and a documented simplification for the multi-event
-   * ones. */
+   * or, the common case, just one), hidden ones included. Curation is keyed
+   * per event, so `parts` says which ids make up each item. */
   eventIds: string[]
   /** Notes this entry carries: an office-visit encounter's folded visit notes
    * (decision C2), or a standalone note's own single ref. Empty for every
@@ -92,6 +88,36 @@ export interface TimelineEntry {
    * keeps its own detail, tags and hide. Empty for every row that is not a
    * visit card. `eventIds` never includes these; see {@link entryEventIds}. */
   items: TimelineEntry[]
+  /** The items folded into this row, hidden ones included: what the owner can
+   * hide, tag or rename one at a time. A row that is one fact has one. */
+  parts: EntryPart[]
+  /** Every part is hidden, so the row collapses. */
+  hidden: boolean
+}
+
+/** One item of a row: a dish of a meal, one reading among several vitals. */
+export interface EntryPart {
+  /** A blood pressure pair has two. Curation reads and writes the first,
+   * except a hide, which covers them all. */
+  eventIds: string[]
+  label: string
+  value: string
+  hidden: boolean
+  /** The name alone. Usually the label, but an uncoded clinical entry is
+   * labelled by its kind ("condition") and named by its value. */
+  named: string
+  /** What the entry says under the owner's own name for it. */
+  recordedAs?: string
+  /** False where there is no single name to replace (a mood, a note). */
+  renamable: boolean
+}
+
+/** The owner's per-event curation, as the timeline applies it. */
+export interface TimelineCuration {
+  /** From `hide:` records. */
+  hidden: Set<string>
+  /** From `label:` records: event id to the owner's name for it. */
+  labels: Map<string, string>
 }
 
 /** Every event an entry shows as a row, its visit items included. */
@@ -147,6 +173,7 @@ function formatVitals(
   events: Ev[],
   nameIndex: Map<string, string>,
   dictionary: Map<string, string>,
+  labels: Map<string, string>,
 ): { label: string; value: string } {
   const systolic = events.find((e) => e.code?.code === BP_SYSTOLIC.code)
   const diastolic = events.find((e) => e.code?.code === BP_DIASTOLIC.code)
@@ -155,7 +182,7 @@ function formatVitals(
   if (systolic && diastolic) {
     const s = quantityOf(systolic)
     const d = quantityOf(diastolic)
-    if (s && d) parts.push({ label: 'Blood pressure', value: `${s.value}/${d.value} ${s.unit}`.trim() })
+    if (s && d) parts.push({ label: labels.get(systolic.id) ?? 'Blood pressure', value: `${s.value}/${d.value} ${s.unit}`.trim() })
   }
   for (const e of events) {
     if (e === systolic || e === diastolic) continue
@@ -163,6 +190,7 @@ function formatVitals(
     if (!q) continue
     parts.push({
       label:
+        labels.get(e.id) ??
         vitalName(e.code) ??
         e.code?.display ??
         resolveDisplay(nameIndex, e.code, dictionary) ??
@@ -317,15 +345,27 @@ function formatResults(
   return { label: `${parts.length} results`, value: rest > 0 ? `${named} · and ${rest} more` : named, flare: false }
 }
 
+/** The event as the owner named it: its label goes wherever the formatters
+ * below look first for a name. Only ever formatted, never stored. */
+function withLabel(e: Ev, label: string | undefined): Ev {
+  if (!label) return e
+  if (e.code) return { ...e, code: { ...e.code, display: label } }
+  if (e.value && 'text' in e.value) return { ...e, value: { text: label } }
+  if (e.value && 'coded' in e.value) return { ...e, value: { coded: { ...e.value.coded, display: label } } }
+  return e
+}
+
 function formatGroup(
   category: Category,
-  events: Ev[],
+  recorded: Ev[],
   nameIndex: Map<string, string>,
   dictionary: Map<string, string>,
-): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items'> {
+  labels: Map<string, string> = new Map(),
+): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items' | 'parts' | 'hidden'> {
+  const events = recorded.map((e) => withLabel(e, labels.get(e.id)))
   switch (category) {
     case 'vital':
-      return { ...formatVitals(events, nameIndex, dictionary), flare: false }
+      return { ...formatVitals(events, nameIndex, dictionary, labels), flare: false }
     case 'symptom':
       return formatSymptoms(events, nameIndex, dictionary)
     case 'exercise':
@@ -406,7 +446,7 @@ function noteRefsOf(events: Ev[]): NoteRef[] {
 function formatNote(
   events: Ev[],
   notes: NoteRef[],
-): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items'> {
+): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items' | 'parts' | 'hidden'> {
   const preview = notes.length > 0 ? firstLinePreview(notes[0].text) : events[0].kind.replace(/_/g, ' ')
   return { label: preview, value: '', hint: undefined, flare: false }
 }
@@ -418,7 +458,7 @@ function formatNote(
 function formatPaperRecord(
   events: Ev[],
   attachments: AttachmentRef[],
-): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items'> {
+): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes' | 'items' | 'parts' | 'hidden'> {
   const caption = events
     .map(textOf)
     .filter((t): t is string => t !== null)
@@ -466,6 +506,20 @@ function splitItems(events: Ev[]): Ev[][] {
   const singles = events.filter((e) => !pair.includes(e)).map((e) => [e])
   return pair.length > 0 ? [pair, ...singles] : singles
 }
+
+/** A row's events as the items a person would name. A mood with its note, an
+ * activity with its duration and a period marker with its flow are each one
+ * fact; so is a note, and the pages of a paper record. */
+function unitsOf(category: Category, events: Ev[]): Ev[][] {
+  const whole =
+    category === 'note' ||
+    category === 'cycle' ||
+    category === 'exercise' ||
+    (category === 'mind' && events.some((e) => e.code?.code === MOOD.code))
+  return whole ? [events] : splitItems(events)
+}
+
+const RENAMABLE: Category[] = ['vital', 'symptom', 'med', 'food', 'work', 'clinical', 'other']
 
 /** An entry plus the scratch a nesting pass needs; the `entry` is what ships. */
 interface Built {
@@ -530,6 +584,7 @@ export function buildTimeline(
   // and passed in — never rebuilt here. Empty by default (feature off), which
   // reduces resolveDisplay's dictionary layer to a no-op.
   dictionary: Map<string, string> = new Map(),
+  curation: TimelineCuration = { hidden: new Set(), labels: new Map() },
 ): TimelineDay[] {
   // Built once from the full event set passed in, before filtering — a code's
   // display can live on an event of a different category or date than the row
@@ -561,17 +616,24 @@ export function buildTimeline(
   }
 
   const entryFor = (group: { effective_at: string; category: Category; events: Ev[] }): TimelineEntry => {
-    const first = group.events[0]
-    const attachments = group.category === 'note' ? attachmentRefs(group.events) : []
+    const units = unitsOf(group.category, group.events)
+    // One hidden half hides a blood pressure pair: a lone diastolic is not a
+    // reading. Older hides were written against a row's first event only.
+    const isHidden = (unit: Ev[]) => unit.some((e) => curation.hidden.has(e.id))
+    const allHidden = units.every(isHidden)
+    const shown = new Set((allHidden ? units : units.filter((u) => !isHidden(u))).flat())
+    const events = group.events.filter((e) => shown.has(e))
+    const first = events[0]
+    const attachments = group.category === 'note' ? attachmentRefs(events) : []
     // A paper record's caption text event is its label, not detail-panel
     // prose, so an attachment group carries no NoteRefs.
-    const notes = group.category === 'note' && attachments.length === 0 ? noteRefsOf(group.events) : []
+    const notes = group.category === 'note' && attachments.length === 0 ? noteRefsOf(events) : []
     const formatted =
       group.category === 'note'
         ? attachments.length > 0
-          ? formatPaperRecord(group.events, attachments)
-          : formatNote(group.events, notes)
-        : formatGroup(group.category, group.events, nameIndex, dictionary)
+          ? formatPaperRecord(events, attachments)
+          : formatNote(events, notes)
+        : formatGroup(group.category, events, nameIndex, dictionary, curation.labels)
     return {
       effective_at: group.effective_at,
       category: group.category,
@@ -584,9 +646,37 @@ export function buildTimeline(
       },
       notes,
       items: group.events.flatMap((e) => itemsOf(e)),
+      parts: units.length === 1 ? [partOf(group.category, units[0], allHidden, formatted)] : sortedParts(group.category, units, isHidden),
+      hidden: allHidden,
       ...formatted,
     }
   }
+  const partOf = (
+    category: Category,
+    unit: Ev[],
+    hidden: boolean,
+    { label, value }: { label: string; value: string },
+  ): EntryPart => {
+    const e = unit[0]
+    const renamable = RENAMABLE.includes(category) && (e.code !== null || (!!e.value && !('quantity' in e.value)))
+    const recorded =
+      (e.code ? null : textOf(e)) ?? formatGroup(category, unit, nameIndex, dictionary).label.replace(/^Took /, '')
+    const own = renamable ? curation.labels.get(e.id) : undefined
+    const part: EntryPart = {
+      eventIds: unit.map((u) => u.id),
+      label,
+      value,
+      hidden,
+      renamable,
+      named: own ?? recorded,
+    }
+    return own ? { ...part, recordedAs: recorded } : part
+  }
+  // The store returns hash order, so sort for a list that stays put.
+  const sortedParts = (category: Category, units: Ev[][], isHidden: (unit: Ev[]) => boolean): EntryPart[] =>
+    units
+      .map((u) => partOf(category, u, isHidden(u), formatGroup(category, u, nameIndex, dictionary, curation.labels)))
+      .sort((a, b) => `${a.label} ${a.value}`.localeCompare(`${b.label} ${b.value}`))
   const itemsOf = (visit: Ev): TimelineEntry[] =>
     splitItems(visitItems.get(visit.id) ?? [])
       .map((item) => entryFor({ effective_at: visit.effective_at!, category: categorize(item[0]), events: item }))

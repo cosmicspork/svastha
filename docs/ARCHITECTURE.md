@@ -244,6 +244,9 @@ author }` — plus a `signature`:
 
 - `key` namespaces what's being curated: `tag:{event_id}` (`{ tags: string[]
   }`), `note:{event_id}` (`{ text }`), `hide:{event_id}` (`{ hidden: true }`),
+  `label:{event_id}` (`{ text }`, the owner's own name for that one entry,
+  cleared with an empty text; it stays on the timeline and, like a tag or a
+  hide, never leaves the vault in a share),
   and `fav:{category}:{hash}` (a favorited draft template, keyed on a hash of
   its label — see below). The web client also curates folded *clinical
   concepts* (every event sharing a `{kind}|{system}|{code}`, the summary's
