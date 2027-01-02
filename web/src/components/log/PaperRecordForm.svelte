@@ -1,10 +1,15 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { navigate } from '../../lib/router.svelte'
   import { toLocalIso } from '../../lib/time'
-  import { logEvent } from '../../lib/events'
+  import { allEvents, logEvent } from '../../lib/events'
   import { enqueue, drain } from '../../lib/sync'
   import { storeAttachment, type PendingAttachment } from '../../lib/attachments'
   import { paperRecordDrafts } from '../../lib/drafts'
+  import { loadDocuments, saveDescriptionForm } from '../../lib/document-store'
+  import { captureTime, descriptionForm, isPage, readDescriptionForm } from '../../lib/documents'
+  import type { ProviderInUse, ProviderNames } from '../../lib/providers'
+  import DescribeFields from '../DescribeFields.svelte'
   import AttachmentPicks from './AttachmentPicks.svelte'
   import BulkReadSheet from '../BulkReadSheet.svelte'
   import Sheet from '../Sheet.svelte'
@@ -16,6 +21,16 @@
 
   let photos = $state<PendingAttachment[]>([])
   let caption = $state('')
+  let description = $state(descriptionForm(undefined, new Map()))
+  let providers = $state.raw<ProviderInUse[]>([])
+  let names = $state.raw<ProviderNames>(new Map())
+  onMount(async () => {
+    // Only asked on this device's own record, where Documents can edit it.
+    if (!target) ({ providers, names } = await loadDocuments())
+  })
+  // Kept so that trying again after a failed description does not log the
+  // capture a second time.
+  let loggedPages: string[] | null = null
   let processing = $state(false)
   let saving = $state(false)
   let error = $state('')
@@ -54,25 +69,49 @@
     photos.length <= 1 ? 'Save' : hasPdf ? `Save ${photos.length} items` : `Save ${photos.length} pages`,
   )
 
+  // The same on a second try, which then logs the same pages again rather than
+  // a second document beside a half-logged one.
+  let timed: { asked: string; at: string } | null = null
+
+  async function captureAt(events = allEvents): Promise<string> {
+    const asked = effectiveAt()
+    if (timed?.asked !== asked) timed = { asked, at: captureTime(asked, await events()) }
+    return timed.at
+  }
+
+  async function storePicks() {
+    const captured = []
+    for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
+    return captured
+  }
+
+  async function logCapture(): Promise<string[]> {
+    // Store the bytes first so a device that pulls the events can already
+    // fetch their att- blobs; then enqueue those blobs (logEvent only handles
+    // the ev- ones), then create the events.
+    const captured = await storePicks()
+    await enqueue(captured.map((c) => `att-${c.sha256}`))
+    void drain()
+    const logged = await logEvent(paperRecordDrafts(captured, caption, await captureAt()))
+    return logged.filter(({ event }) => isPage(event)).map(({ event }) => event.id)
+  }
+
   async function save() {
     if (!canSave || saving) return
     saving = true
     error = ''
     try {
-      // Store the bytes first so a device that pulls the events can already
-      // fetch their att- blobs; then enqueue those blobs (logEvent only handles
-      // the ev- ones), then create the events.
-      const captured = []
-      for (const p of photos) captured.push(await storeAttachment(p.bytes, p.mime))
       if (target) {
-        await target.save(paperRecordDrafts(captured, caption, effectiveAt()), captured.map((c) => c.sha256))
+        const captured = await storePicks()
+        await target.save(
+          paperRecordDrafts(captured, caption, await captureAt(() => target.events())),
+          captured.map((c) => c.sha256),
+        )
         // Reading pages suggests entries for this device's own record.
         return navigate(`#/person/${target.ed}/timeline`)
       }
-      await enqueue(captured.map((c) => `att-${c.sha256}`))
-      void drain()
-
-      await logEvent(paperRecordDrafts(captured, caption, effectiveAt()))
+      loggedPages ??= await logCapture()
+      if (readDescriptionForm(description, names)) await saveDescriptionForm(loggedPages, description)
       unreadPages = await unreadAttachmentPages()
       if (unreadPages.length > 0) showReadOffer = true
       else navigate('#/timeline')
@@ -112,6 +151,11 @@
 <div class="stack">
   <AttachmentPicks bind:items={photos} bind:processing bind:error testid="paper" />
 
+  {#if photos.length > 0 && !target}
+    <DescribeFields bind:form={description} {providers} {names} />
+    <p class="muted hint">You can skip this and describe it later from Documents.</p>
+  {/if}
+
   <label class="field">
     Caption
     <input
@@ -133,7 +177,7 @@
       />
       <button type="button" onclick={() => (earlier = false)} data-testid="time-now">Now</button>
     {:else}
-      <span class="muted">Date: today</span>
+      <span class="muted">Captured: today</span>
       <button type="button" onclick={openEarlier} data-testid="time-earlier">Earlier</button>
     {/if}
   </div>
@@ -197,6 +241,10 @@
     gap: var(--space-2);
   }
 
+
+  .hint {
+    font-size: var(--text-sm);
+  }
 
   .head h1 {
     font-size: var(--text-xl);

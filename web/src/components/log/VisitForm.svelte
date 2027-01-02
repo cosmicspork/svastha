@@ -19,6 +19,10 @@
     type Draft,
     type DraftTemplate,
   } from '../../lib/drafts'
+  import { loadDocuments } from '../../lib/document-store'
+  import { getLogTarget } from '../../lib/log-target'
+  import { storedVisitText, type ProviderInUse, type ProviderNames } from '../../lib/providers'
+  import ProviderField from '../ProviderField.svelte'
   import VitalContextPicker from './VitalContextPicker.svelte'
   import { loadDictionaryIndex } from '../../lib/dictionary'
   import CodedNameField from './CodedNameField.svelte'
@@ -34,6 +38,14 @@
   const DOSE_UNITS = ['mg', 'mcg', 'g', 'mL', 'IU']
 
   let provider = $state('')
+  let providers = $state.raw<ProviderInUse[]>([])
+  let names = $state.raw<ProviderNames>(new Map())
+  const target = getLogTarget()
+  onMount(async () => {
+    // These are from this device's own record, and a rename there says nothing
+    // about someone else's.
+    if (!target) ({ providers, names } = await loadDocuments())
+  })
   let reason = $state('')
   let note = $state('')
 
@@ -145,7 +157,7 @@
 
   function buildDrafts(effectiveAt: string): Draft[] | null {
     if (!provider.trim()) return null
-    const drafts = [encounterDraft(provider, reason, effectiveAt)]
+    const drafts = [encounterDraft(storedVisitText(names, provider), reason, effectiveAt)]
     const body = note.trim()
     if (body) drafts.push(noteDraft(body, effectiveAt))
 
@@ -208,15 +220,7 @@
 </script>
 
 <LogShell title="Visit" category="clinical" {buildDrafts} {favoriteLabel} {onPrefill} {onReset}>
-  <label class="field">
-    Provider
-    <input
-      bind:value={provider}
-      autocomplete="off"
-      placeholder="Dr. Sharma"
-      data-testid="visit-provider"
-    />
-  </label>
+  <ProviderField bind:value={provider} {providers} placeholder="Dr. Sharma" testid="visit-provider" />
 
   <label class="field">
     Reason <span class="optional">(optional)</span>

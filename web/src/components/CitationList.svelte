@@ -1,6 +1,7 @@
 <script lang="ts">
   import { navigate } from '../lib/router.svelte'
   import { focusedEventId } from '../lib/spine-focus'
+  import { allProviderNames, withShownProviders } from '../lib/providers'
   import { describeEvent } from '../lib/timeline'
   import LoggedBy from './LoggedBy.svelte'
   import { formatDay, dayKey } from '../lib/time'
@@ -27,8 +28,9 @@
     const ids = citations
     void Promise.all(
       ids.map(async (id): Promise<Cited> => {
-        const stored = await eventById(id)
-        if (!stored) return { id, label: 'Not in your record', value: '', day: null, found: false }
+        const found = await eventById(id)
+        if (!found) return { id, label: 'Not in your record', value: '', day: null, found: false }
+        const [stored] = withShownProviders([found], await allProviderNames())
         const { label, value } = describeEvent(stored.event)
         return {
           id,
