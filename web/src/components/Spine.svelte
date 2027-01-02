@@ -7,10 +7,11 @@
   import { measureName, measuresIn } from '../lib/measure'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { CATEGORIES, CATEGORY_META, categorize, type Category } from '../lib/category'
-  import { allCurationByPrefix, allTags, setHidden } from '../lib/curation'
+  import { allCurationByPrefix, allTags, hiddenIdsFrom, labelMapFrom, setHidden, setLabel } from '../lib/curation'
   import { attachmentBytes } from '../lib/attachments'
   import { friendlyDocName, getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
   import type { AttachmentRef, TimelineEntry } from '../lib/timeline'
+  import EntryItemsSheet from './EntryItemsSheet.svelte'
   import SpineEntry from './SpineEntry.svelte'
   import AttachmentViewer from './AttachmentViewer.svelte'
   import {
@@ -77,6 +78,7 @@
 
   let tagsByEvent = $state<Map<string, string[]>>(new Map())
   let hiddenEvents = $state<Set<string>>(new Set())
+  let labels = $state<Map<string, string>>(new Map())
   let allTagsList = $state<string[]>([])
   let selectedTags = $state<Set<string>>(new Set())
 
@@ -90,7 +92,7 @@
     void loadDictionaryIndex().then((d) => (dictionary = d))
   })
 
-  const days = $derived(buildTimeline(events, filter, dictionary))
+  const days = $derived(buildTimeline(events, filter, dictionary, readonly ? undefined : { hidden: hiddenEvents, labels }))
 
   const eventById = $derived(new Map(events.map(({ event }) => [event.id, event])))
   const nameIndex = $derived(buildCodeNameIndex(events))
@@ -154,9 +156,10 @@
   })
 
   async function loadCuration() {
-    const [tagRecords, hideRecords, tags] = await Promise.all([
+    const [tagRecords, hideRecords, labelRecords, tags] = await Promise.all([
       allCurationByPrefix('tag:'),
       allCurationByPrefix('hide:'),
+      allCurationByPrefix('label:'),
       allTags(),
     ])
     tagsByEvent = new Map(
@@ -165,11 +168,8 @@
         (r.value as { tags?: string[] } | undefined)?.tags ?? [],
       ]),
     )
-    hiddenEvents = new Set(
-      hideRecords
-        .filter((r) => (r.value as { hidden?: boolean } | undefined)?.hidden === true)
-        .map((r) => r.key.slice('hide:'.length)),
-    )
+    hiddenEvents = hiddenIdsFrom(hideRecords)
+    labels = labelMapFrom(labelRecords)
     allTagsList = tags
   }
 
@@ -196,6 +196,12 @@
     if (!readonly) await put('prefs', next, 'spine-filter')
   }
 
+  /** A hidden item's tags stay off the row, like the item. */
+  function tagsOfEntry(entry: TimelineEntry): string[] {
+    const ids = entry.parts.filter((p) => !p.hidden).flatMap((p) => p.eventIds)
+    return [...new Set(ids.flatMap((id) => tagsByEvent.get(id) ?? []))]
+  }
+
   function toggleTagFilter(tag: string) {
     const next = new Set(selectedTags)
     if (next.has(tag)) next.delete(tag)
@@ -208,13 +214,37 @@
     allTagsList = await allTags()
   }
 
-  async function handleToggleHidden(eventId: string, hidden: boolean) {
-    await setHidden(eventId, hidden)
+  async function handleToggleHidden(eventIds: string[], hidden: boolean) {
     const next = new Set(hiddenEvents)
-    if (hidden) next.add(eventId)
-    else next.delete(eventId)
+    for (const id of eventIds) {
+      // Every write syncs, so an event already in that state is left alone.
+      if (next.has(id) === hidden) continue
+      await setHidden(id, hidden)
+      if (hidden) next.add(id)
+      else next.delete(id)
+    }
     hiddenEvents = next
   }
+
+  async function handleRename(eventId: string, name: string) {
+    if ((labels.get(eventId) ?? '') === name.trim()) return
+    await setLabel(eventId, name)
+    const next = new Map(labels)
+    if (name.trim()) next.set(eventId, name.trim())
+    else next.delete(eventId)
+    labels = next
+  }
+
+  // The entry whose items sheet is open, by its first event: the entry itself
+  // is rebuilt by every change the sheet makes.
+  let itemsFor = $state<string | null>(null)
+  const itemsEntry = $derived(
+    itemsFor === null
+      ? undefined
+      : days
+          .flatMap((d) => d.entries.flatMap((e) => [e, ...e.items]))
+          .find((e) => e.eventIds[0] === itemsFor),
+  )
 
 
   // Reading a page files drafts into the same review queue mailed
@@ -383,12 +413,12 @@
     {animate}
     {delay}
     {nested}
-    tags={readonly ? [] : (tagsByEvent.get(entry.eventIds[0]) ?? [])}
-    hidden={!readonly && hiddenEvents.has(entry.eventIds[0])}
+    tags={readonly ? [] : tagsOfEntry(entry)}
     editable={!readonly}
     highlightEventId={highlightId}
     onTagsChanged={handleTagsChanged}
     onToggleHidden={handleToggleHidden}
+    onChangeItems={() => (itemsFor = entry.eventIds[0])}
     onOpenViewer={(e) => (viewerEntry = e)}
     onOpenSourceDoc={() => openSourceDoc(entry)}
     measures={readonly ? [] : measuresOf(entry)}
@@ -490,6 +520,17 @@
       notice={readNotice}
       {readPages}
       onclose={() => (viewerEntry = null)}
+    />
+  {/if}
+
+  {#if itemsEntry}
+    <EntryItemsSheet
+      entry={itemsEntry}
+      {tagsByEvent}
+      onclose={() => (itemsFor = null)}
+      onTagsChanged={handleTagsChanged}
+      onToggleHidden={handleToggleHidden}
+      onRename={handleRename}
     />
   {/if}
 

@@ -13,11 +13,11 @@
     delay,
     nested = false,
     tags = [],
-    hidden = false,
     editable = true,
     highlightEventId = null,
     onTagsChanged,
     onToggleHidden,
+    onChangeItems,
     onOpenViewer,
     onOpenSourceDoc,
     measures = [],
@@ -32,15 +32,15 @@
     /** When this id is one of the entry's events, the row scrolls into view and
      * pulses — the deep-link target a citation on the ask screen jumps to. */
     highlightEventId?: string | null
-    /** Curation tags for this entry's primary event (see TimelineEntry's
-     * `eventIds` doc comment on why only the first id is used). Empty and
+    /** Curation tags across this entry's events. Empty and
      * non-editable on a read-only (shared) spine — curation is owner-only in
      * v1 (see docs/ARCHITECTURE.md). */
     tags?: string[]
-    hidden?: boolean
     editable?: boolean
     onTagsChanged?: (eventId: string, tags: string[]) => void
-    onToggleHidden?: (eventId: string, hidden: boolean) => void
+    onToggleHidden?: (eventIds: string[], hidden: boolean) => void
+    /** Open the sheet that tags, renames or hides one item of this entry. */
+    onChangeItems?: () => void
     /** Open the full-screen viewer for a captured paper record. Supplied by
      * both the owner spine and the read-only share view. */
     onOpenViewer?: (entry: TimelineEntry) => void
@@ -67,6 +67,13 @@
   // detail stub (there's a photo to look at, not a coding to read).
   const isPaper = $derived((entry.attachments?.length ?? 0) > 0)
   let editingTags = $state(false)
+  // A tag belongs to one event, so a grouped row asks which item it is for.
+  const grouped = $derived(entry.parts.length > 1)
+  const hiddenItems = $derived(entry.parts.filter((p) => p.hidden).length)
+  function editTags(): void {
+    if (grouped) onChangeItems?.()
+    else editingTags = !editingTags
+  }
 
   // The inline provenance panel is available in both modes (a share recipient
   // wants exactly this), unlike tags/hide which stay owner-only.
@@ -95,17 +102,22 @@
   // destructive hide demoted behind an explicit label.
   const actions = $derived<MenuItem[]>([
     { label: expanded ? 'Hide details' : 'View details', onSelect: () => (expanded = !expanded) },
-    { label: 'Edit tags', onSelect: () => (editingTags = !editingTags) },
+    ...(grouped
+      ? [{ label: 'Change one item', onSelect: () => onChangeItems?.() }]
+      : [
+          { label: 'Edit tags', onSelect: editTags },
+          ...(entry.parts[0].renamable ? [{ label: 'Rename', onSelect: () => onChangeItems?.() }] : []),
+        ]),
     {
       label: 'Hide entry',
       danger: true,
       separatorBefore: true,
-      onSelect: () => onToggleHidden?.(primaryEventId, true),
+      onSelect: () => onToggleHidden?.(entry.eventIds, true),
     },
   ])
 </script>
 
-{#if hidden}
+{#if entry.hidden}
   <!-- Collapsed, not vanished: a silently-dropped entry would look like data
        loss (or worse, hide a real symptom from the very correlation view
        this curation overlay exists for) without an obvious way back. -->
@@ -114,7 +126,7 @@
     <button
       type="button"
       class="undo"
-      onclick={() => onToggleHidden?.(primaryEventId, false)}
+      onclick={() => onToggleHidden?.(entry.eventIds, false)}
       data-testid="spine-entry-unhide"
     >
       Undo
@@ -163,6 +175,9 @@
         {#if entry.value}
           <span class="value data">{entry.value}</span>
         {/if}
+        {#if hiddenItems > 0}
+          <span class="hint muted" data-testid="spine-entry-hidden-items">{hiddenItems} hidden</span>
+        {/if}
         {#if entry.frequency}
           <span class="frequency muted" data-testid="spine-entry-frequency">{entry.frequency}</span>
         {/if}
@@ -179,8 +194,9 @@
         type="button"
         class="tag-toggle"
         aria-label="Edit tags"
-        aria-expanded={editingTags}
-        onclick={() => (editingTags = !editingTags)}
+        aria-expanded={grouped ? undefined : editingTags}
+        aria-haspopup={grouped ? 'dialog' : undefined}
+        onclick={editTags}
         data-testid="spine-entry-tag-toggle"
       >
         #

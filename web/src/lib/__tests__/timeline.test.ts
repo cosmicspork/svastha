@@ -675,3 +675,158 @@ describe('buildTimeline: visit cards', () => {
     expect(entries.map((e) => e.label)).toEqual(['Blood pressure'])
   })
 })
+
+describe('buildTimeline: curating one item of a grouped entry', () => {
+  const at = '2026-05-04T10:30:00+05:30'
+  const q = (value: string, code: string) => ({ quantity: { value, unit: { system: UCUM, code } } })
+  const food = (text: string) => ev({ kind: 'nutrition_intake', effective_at: at, value: { text } })
+  const systolic = () => ev({ effective_at: at, code: BP_SYSTOLIC, value: q('134', 'mm[Hg]') })
+  const diastolic = () => ev({ effective_at: at, code: BP_DIASTOLIC, value: q('84', 'mm[Hg]') })
+  const pulse = () => ev({ effective_at: at, code: { system: LOINC, code: '8867-4' }, value: q('72', '/min') })
+  const one = (events: StoredEvent[], hidden: StoredEvent[] = [], labels: [StoredEvent, string][] = []) => {
+    const entries = buildTimeline(events, 'all', new Map(), {
+      hidden: new Set(hidden.map((e) => e.event.id)),
+      labels: new Map(labels.map(([e, l]) => [e.event.id, l])),
+    }).flatMap((d) => d.entries)
+    expect(entries).toHaveLength(1)
+    return entries[0]
+  }
+
+  it('lists each item of a meal', () => {
+    const entry = one([food('toast'), food('coffee')])
+    expect(entry.parts.map((p) => p.label)).toEqual(['coffee', 'toast'])
+    expect(entry.parts.every((p) => p.eventIds.length === 1 && !p.hidden)).toBe(true)
+  })
+
+  it('leaves the others visible when one item is hidden, whichever comes first', () => {
+    const [a, b, c] = [food('toast'), food('coffee'), food('egg')]
+    for (const hidden of [a, b, c]) {
+      const entry = one([a, b, c], [hidden])
+      const rest = [a, b, c].filter((e) => e !== hidden).map((e) => (e.event.value as { text: string }).text)
+      expect(entry.label).toBe(rest.sort().join(', '))
+      expect(entry.hidden).toBe(false)
+      expect(entry.parts.filter((p) => p.hidden).map((p) => p.eventIds)).toEqual([[hidden.event.id]])
+      expect(entry.detail.kind).toBe('nutrition_intake')
+      // The hidden item still belongs to the entry: it can be found and undone.
+      expect(entry.eventIds).toContain(hidden.event.id)
+    }
+  })
+
+  it('collapses the entry once every item is hidden', () => {
+    const events = [food('toast'), food('coffee')]
+    expect(one(events, events).hidden).toBe(true)
+  })
+
+  it('treats a blood pressure pair as one item, hidden by either half', () => {
+    const [s, d, p] = [systolic(), diastolic(), pulse()]
+    for (const half of [s, d]) {
+      const entry = one([d, p, s], [half])
+      expect(entry.label).toBe('Heart rate')
+      expect(entry.parts).toHaveLength(2)
+    }
+    expect(one([s, d], [s]).hidden).toBe(true)
+  })
+
+  it('never splits a mood from its note', () => {
+    const mood = ev({ effective_at: at, code: MOOD, value: q('4', '{score}') })
+    const note = ev({ effective_at: at, code: MOOD_NOTE, value: { text: 'calm' } })
+    expect(one([note, mood]).parts).toHaveLength(1)
+  })
+
+  it('renames one item and keeps what was recorded', () => {
+    const [a, b] = [food('toast'), food('coffee')]
+    const entry = one([a, b], [], [[b, 'decaf']])
+    expect(entry.label).toBe('decaf, toast')
+    expect(entry.parts.find((p) => p.eventIds[0] === b.event.id)).toMatchObject({ label: 'decaf', recordedAs: 'coffee' })
+    expect(entry.parts.find((p) => p.eventIds[0] === a.event.id)?.recordedAs).toBeUndefined()
+  })
+
+  it('renames a coded reading without touching its code or value', () => {
+    const [s, d, p] = [systolic(), diastolic(), pulse()]
+    const entry = one([s, d, p], [], [[p, 'Resting pulse'], [s, 'Morning BP']])
+    expect(entry.value).toContain('Resting pulse 72 /min')
+    expect(entry.value).toMatch(/Morning BP 134\/84/)
+    const alone = one([p], [], [[p, 'Resting pulse']])
+    expect(alone).toMatchObject({ label: 'Resting pulse', value: '72 /min' })
+    expect(alone.detail.code).toEqual(p.event.code)
+  })
+
+  it('does not lend a renamed item to others that share its code', () => {
+    const code = { system: LOINC, code: '4548-4' }
+    const a = ev({ effective_at: at, code, value: q('7', '%') })
+    const b = ev({ effective_at: '2026-05-05T10:30:00+05:30', code, value: q('7', '%') })
+    const labels = new Map([[a.event.id, 'My sugar']])
+    const entries = buildTimeline([a, b], 'all', new Map(), { hidden: new Set(), labels }).flatMap((d) => d.entries)
+    expect(entries.map((e) => e.label)).toEqual(['observation', 'My sugar'])
+  })
+
+  it('applies to the items of a visit card', () => {
+    const visit = ev({ kind: 'encounter', effective_at: at, value: { text: 'Dr. A' } })
+    const p = pulse()
+    const med = ev({ kind: 'medication_statement', effective_at: at, value: { text: 'Telmisartan' } })
+    const card = one([visit, p, med], [visit, p], [[med, 'BP tablet']])
+    expect(card.hidden).toBe(true)
+    expect(card.items.map((i) => [i.label, i.hidden])).toEqual([
+      ['Heart rate', true],
+      ['BP tablet', false],
+    ])
+  })
+})
+
+describe('buildTimeline: several coded entries sharing a time', () => {
+  const at = '2026-05-04T00:00:00+00:00'
+  const coded = (kind: 'medication_statement' | 'condition' | 'nutrition_intake', code: string, display: string) =>
+    ev({ kind, effective_at: at, code: { system: 'urn:test', code, display } })
+  const only = (events: StoredEvent[]) => {
+    const entries = buildTimeline(events, 'all').flatMap((d) => d.entries)
+    expect(entries).toHaveLength(1)
+    return entries[0]
+  }
+
+  it.each(['medication_statement', 'condition', 'nutrition_intake'] as const)('names every %s', (kind) => {
+    const entry = only([coded(kind, '2', 'Metformin'), coded(kind, '1', 'Lisinopril')])
+    expect(entry.label).toBe('Lisinopril, Metformin')
+    // One item's code would read as if it covered them all.
+    expect(entry.hint).toBeUndefined()
+  })
+
+  it('names a typed medication beside a coded one', () => {
+    const typed = ev({ kind: 'medication_statement', effective_at: at, value: { text: 'Vitamin D' } })
+    expect(only([coded('medication_statement', '1', 'Lisinopril'), typed]).label).toBe('Lisinopril, Vitamin D')
+  })
+
+  it('keeps each dose beside its own medication', () => {
+    const dose = (name: string, value: string) =>
+      ev({
+        kind: 'medication_dose',
+        effective_at: at,
+        code: { system: 'urn:test', code: name, display: name },
+        value: { quantity: { value, unit: { system: UCUM, code: 'mg' } } },
+      })
+    const entry = only([dose('Metformin', '500'), dose('Lisinopril', '10')])
+    expect(entry.label).toBe('Took Lisinopril 10 mg, Metformin 500 mg')
+    expect(entry.value).toBe('')
+  })
+
+  it('says which medication each prescribed frequency belongs to', () => {
+    const withSig = (code: string, name: string, text: string) => {
+      const e = coded('medication_statement', code, name)
+      e.event.value = { dosage: { text } }
+      return e
+    }
+    const entry = only([
+      withSig('2', 'Metformin', 'twice daily with food'),
+      withSig('1', 'Lisinopril', 'once daily'),
+      coded('medication_statement', '3', 'Aspirin'),
+    ])
+    expect(entry.label).toBe('Aspirin, Lisinopril, Metformin')
+    expect(entry.frequency).toBe('As prescribed: Lisinopril once daily · Metformin twice daily with food')
+  })
+
+  it('names an uncoded diagnosis by its words, and counts a long list', () => {
+    const typed = ev({ kind: 'condition', effective_at: at, value: { text: 'Sinus infection' } })
+    const many = ['A', 'B', 'C', 'D', 'E'].map((n) => coded('condition', n, n))
+    expect(only([typed, coded('condition', '1', 'Asthma')]).label).toBe('Asthma, Sinus infection')
+    expect(only(many).label).toBe('A, B, C, D and 1 more')
+  })
+})
