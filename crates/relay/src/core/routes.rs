@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use svastha_core::CONTRACT_VERSION;
 
 use super::auth::Owner;
-use super::grants::Grant;
+use super::grants::{writer_prefix, Grant};
 use super::pokes::Poke;
 use super::push::{subscription_key, Push, Subscription};
 use super::share::{ShareState, TombstoneReason};
@@ -149,12 +149,19 @@ pub(super) fn health() -> Response {
 #[derive(Serialize)]
 struct Info {
     contract_version: u32,
+    /// What this relay does beyond the contract version, for a client to offer
+    /// only where it is there. A client that knows nothing of these ignores them.
+    capabilities: &'static [&'static str],
 }
+
+/// Write-scoped grants: `PUT /v0/shared/{owner}/blobs/{id}`.
+const CO_WRITES: &str = "co-writes";
 
 /// Contract-version negotiation (unauthenticated).
 pub(super) fn info() -> Reply {
     json(&Info {
         contract_version: CONTRACT_VERSION,
+        capabilities: &[CO_WRITES],
     })
 }
 
@@ -661,6 +668,16 @@ fn if_none_match_hits(headers: &HeaderMap, etag: &str) -> bool {
         .any(|candidate| candidate == etag || candidate == "*")
 }
 
+/// Whether `id` names a record that is replaced in place: curation, in the
+/// owner's part of the vault or a co-manager's.
+fn is_mutable(id: &str) -> bool {
+    let own = id
+        .strip_prefix("co-")
+        .and_then(|rest| rest.split_once('-'))
+        .map_or(id, |(_, own)| own);
+    own.starts_with("cur-")
+}
+
 /// Build the response for a fetched blob: a plain octet-stream body for every
 /// namespace except the mutable `cur-` one, which additionally carries a
 /// strong `ETag` and honors `If-None-Match` with a bodyless `304`. See
@@ -668,7 +685,7 @@ fn if_none_match_hits(headers: &HeaderMap, etag: &str) -> bool {
 /// `cur-` alone, and `spec/README.md`'s "Curation etags" for why the listing
 /// response does not also carry these validators.
 fn etag_response(id: &str, blob: Vec<u8>, headers: &HeaderMap) -> Response {
-    if !id.starts_with("cur-") {
+    if !is_mutable(id) {
         return octets(blob);
     }
     let etag = strong_etag(&blob);
@@ -902,6 +919,42 @@ pub(super) async fn get_shared_blob(
         .map_err(internal)?
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok(etag_response(id, blob, headers))
+}
+
+/// Store (or replace) a blob in `owner`'s vault, for a grantee whose live grant
+/// carries the write flag.
+///
+/// The id must start with the caller's own [`writer_prefix`]: the relay cannot
+/// read a blob to see who signed it, so where it sits is the one thing it can
+/// hold a writer to. Nothing the owner stored is under such an id, and neither is
+/// anything another writer did. Which categories an entry may be in is for the
+/// reading apps to check, since only they can open it.
+///
+/// Without a live grant this is the usual `404`. With one that does not allow
+/// this write it is `403`, which tells the caller nothing new: they can already
+/// list this vault.
+pub(super) async fn put_shared_blob(
+    relay: &Relay,
+    caller: &Owner,
+    owner_hex: &str,
+    id: &str,
+    body: Bytes,
+) -> Reply {
+    let owner = valid_pubkey_hex(owner_hex).ok_or(StatusCode::BAD_REQUEST)?;
+    if !valid_id(id) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let grant = live_grant(relay, &owner, caller.key()).await?;
+    if !grant.write || !id.starts_with(&writer_prefix(caller.key())) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    relay
+        .store
+        .put(&owner, id, body.to_vec())
+        .await
+        .map_err(internal)?;
+    poke_vault_readers(relay, &owner, id).await;
+    done()
 }
 
 // --- mailbox: a store-and-forward drop box for wrapped vault keys ---
