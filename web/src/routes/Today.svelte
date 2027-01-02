@@ -34,6 +34,7 @@
     type PendingInvite,
     type Share,
   } from '../lib/shared'
+  import { heldName } from '../lib/held.svelte'
   import { addsTo } from '../lib/log-target'
   import { notArrived } from '../lib/co-write'
   import { buildTimeline } from '../lib/timeline'
@@ -390,6 +391,11 @@
       {/if}
     {/if}
     {#if share}<ShareScope {share} />{/if}
+    {#if !ed && heldName()}
+      <section class="held" data-testid="today-held">
+        <a href="#/records/remove"><Icon name="trash" /><span>Remove from this device</span></a>
+      </section>
+    {/if}
   </div>
 {/if}
 
@@ -414,6 +420,21 @@
     align-items: center;
     gap: var(--space-2);
     --icon-size: 20px;
+  }
+
+  .held {
+    margin-top: var(--space-5);
+    border-top: 1px solid var(--border);
+    --icon-size: 20px;
+  }
+
+  .held a {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 52px;
+    color: var(--text);
+    text-decoration: none;
   }
 
   .late {

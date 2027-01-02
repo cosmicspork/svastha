@@ -884,6 +884,10 @@ and a push endpoint if both have push on, so that relay can tell they are togeth
 The names of the records are readable on the device while it is locked, as a
 record's own name already was.
 
+Removing a record deletes its database, and with it the seed sealed there. The row
+in the device database is marked first, so that a removal cut short is finished at
+the next start and is never listed again. What the relay holds stays.
+
 ## Sync and backup (web)
 
 Every signed event is sealed under the vault data key and pushed to the relay,

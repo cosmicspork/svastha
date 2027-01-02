@@ -3,6 +3,7 @@
   import { initSvastha } from './lib/svastha'
   import { hasVault, unlockWithKey } from './lib/keyvault'
   import { collectKey } from './lib/handoff'
+  import { finishRemovals } from './lib/records'
   import { loadHeld } from './lib/held.svelte'
   import { locked, session, setSession } from './lib/session.svelte'
   import { get } from './lib/db'
@@ -41,6 +42,7 @@
   import Correlate from './routes/Correlate.svelte'
   import Measure from './routes/Measure.svelte'
   import AddRecord from './routes/AddRecord.svelte'
+  import RemoveRecord from './routes/RemoveRecord.svelte'
   import AppNav from './components/AppNav.svelte'
   import ShareView from './components/ShareView.svelte'
   import AppHeader from './components/AppHeader.svelte'
@@ -80,6 +82,7 @@
       vaultExists = await hasVault()
       await resume()
       void loadHeld()
+      void finishRemovals()
     }
     ready = true
     // Hydrate the dictionary status store from disk once per session. It backs
@@ -222,6 +225,8 @@
       <Import />
     {:else if route.path === '/records/add'}
       <AddRecord />
+    {:else if route.path === '/records/remove'}
+      <RemoveRecord />
     {:else if route.path === '/correlate'}
       <Correlate />
     {:else if route.path === '/measure/:key'}
