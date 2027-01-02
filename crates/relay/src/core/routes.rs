@@ -149,12 +149,18 @@ pub(super) fn health() -> Response {
 #[derive(Serialize)]
 struct Info {
     contract_version: u32,
+    features: &'static [&'static str],
 }
+
+/// Additive behavior a client must not assume of an older relay.
+/// `share-final`: a `PUT` never reopens a share that has ended.
+const FEATURES: &[&str] = &["share-final"];
 
 /// Contract-version negotiation (unauthenticated).
 pub(super) fn info() -> Reply {
     json(&Info {
         contract_version: CONTRACT_VERSION,
+        features: FEATURES,
     })
 }
 
@@ -1008,11 +1014,12 @@ fn valid_share_token(token: &str) -> bool {
 /// reaches the relay (it rides the link's URL fragment). The owner's desired
 /// expiry arrives in the [`SHARE_EXPIRES_HEADER`] and is clamped to
 /// [`SHARE_MAX_TTL_SECS`]. Create-or-replace, but only for the token's creating
-/// owner: a second PUT by the same identity overwrites the bundle (and revives
-/// a tombstoned token), while any other authenticated identity — say, a share
-/// recipient who also holds a relay account — gets the same `404` as
-/// [`delete_share`]'s wrong-owner branch, so it can neither hijack a live token
-/// nor squat on a tombstoned one.
+/// owner: a second PUT by the same identity overwrites the bundle and its expiry,
+/// while any other authenticated identity — say, a share recipient who also
+/// holds a relay account — gets the same `404` as [`delete_share`]'s wrong-owner
+/// branch, so it can neither hijack a live token nor squat on a tombstoned one.
+/// Once a share has expired or been revoked, its owner's PUT is `410 Gone`: a
+/// device that has not heard of the revocation cannot reopen the link.
 pub(super) async fn put_share(
     relay: &Relay,
     owner: &Owner,
@@ -1040,11 +1047,14 @@ pub(super) async fn put_share(
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(ceiling);
     let expires_at = requested.min(ceiling);
-    relay
+    let stored = relay
         .shares
         .put(token, *owner.key(), body.to_vec(), now, expires_at)
         .await
         .map_err(internal)?;
+    if !stored {
+        return Err(StatusCode::GONE);
+    }
     done()
 }
 

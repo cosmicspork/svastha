@@ -16,6 +16,7 @@ import type { WasmIdentity } from './svastha'
 import { KeyringBlobKey, mergeWrappedKeyrings, keyringUnwrapsTo } from './keyring'
 import { fromHex } from './hex'
 import { base64ToBytes } from './base64'
+import { dropIndex } from './meaning-store'
 import { writable } from 'svelte/store'
 import type { StoredEvent } from './events'
 import { BATCH_PULL_THRESHOLD, type BlobBodyPage } from './blob-batch'
@@ -117,6 +118,7 @@ export function putShare(share: Share): Promise<void> {
  * device from showing or pulling it. */
 export async function removeShare(ownerEd: string): Promise<void> {
   await del('shares', ownerEd)
+  await dropIndex(ownerEd)
   openKeys.delete(ownerEd)
 }
 

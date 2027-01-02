@@ -526,6 +526,9 @@ struct CandidateInput {
     event: Event,
     name: String,
     status: svastha_retrieval::ConceptStatus,
+    /// Absent when this device has no index, which is the keyword ranker alone.
+    #[serde(default)]
+    meaning: Option<f32>,
 }
 
 /// What one ranking pass produced: the context items to send, and how many
@@ -541,10 +544,11 @@ struct RankResult {
     unreadable: usize,
 }
 
-/// Rank `candidates_json` (a JSON array of `{event, name, status}`) against
+/// Rank `candidates_json` (a JSON array of `{event, name, status, meaning?}`) against
 /// `question`, returning `{items, unreadable}` as JSON: up to `max_items`
 /// `ContextItem`s, highest score first, plus the count of candidates that failed
-/// to decode. An item with no keyword overlap is not returned at all, so an
+/// to decode. An item with no keyword overlap and no close meaning is not
+/// returned at all, so an
 /// unanswerable question yields no items — which the caller must turn into an
 /// honest "couldn't answer" rather than an uncited summary.
 #[wasm_bindgen]
@@ -570,10 +574,35 @@ pub fn rank_context(
             event: &c.event,
             name: c.name.clone(),
             status: c.status,
+            meaning: c.meaning,
         })
         .collect();
     let items = svastha_retrieval::rank(&candidates, question, max_items);
     serde_json::to_string(&RankResult { items, unreadable }).map_err(to_js)
+}
+
+/// The passages to embed for each of `candidates_json` (the shape
+/// [`rank_context`] takes), as a JSON array of string arrays in the same order.
+/// A candidate this build cannot decode gets an empty list: it cannot be ranked
+/// either.
+#[wasm_bindgen]
+pub fn index_passages(candidates_json: &str) -> Result<String, JsError> {
+    let raw: Vec<serde_json::Value> = serde_json::from_str(candidates_json).map_err(to_js)?;
+    let out: Vec<Vec<String>> = raw
+        .into_iter()
+        .map(|item| {
+            serde_json::from_value::<CandidateInput>(item)
+                .map(|c| svastha_retrieval::passages(&c.event, &c.name, c.status))
+                .unwrap_or_default()
+        })
+        .collect();
+    serde_json::to_string(&out).map_err(to_js)
+}
+
+/// The similarity a passage needs before it counts as close in meaning.
+#[wasm_bindgen]
+pub fn meaning_floor() -> f32 {
+    svastha_retrieval::MEANING_FLOOR
 }
 
 /// The user prompt for `question` over `context_json` (the `rank_context`

@@ -33,10 +33,11 @@ slice. Svastha is where you keep that picture up to date and own it outright.
 - **See your latest results.** Vitals show your recent average and which way it
   is moving; the summary puts the last year's lab results on one page
   with your problems and allergies.
-- **Find an answer.** Search the whole record, or ask it a question: every
+- **Find an answer.** Search the whole record, by word or (with a small model
+  kept on the device) by meaning, or ask it a question: every
   answer links to the entries it came from, and one it cannot ground comes back
-  as "couldn't answer". This runs in the app, against an inference endpoint you
-  choose. It is retrieval, not medical advice.
+  as "couldn't answer". Answers run in the app, against an inference endpoint
+  you choose. It is retrieval, not medical advice.
 - **Share with the people who help you.** Give someone you trust ongoing read
   access to the categories they need; taking it back rotates your keys. Give a
   doctor a link and QR they open in any browser, or an encrypted file that needs

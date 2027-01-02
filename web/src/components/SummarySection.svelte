@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte'
   import { medicationFrequency, allergySubline, type AllergyGroup, type SummaryRow } from '../lib/summary'
   import { REGIMEN_ROUTE_LABELS, ALLERGY_CATEGORY_LABELS } from '../lib/curation'
   import {
@@ -32,6 +33,7 @@
     onmeasure,
     hasMeasure = () => true,
     targetOf = () => '',
+    rowAction,
   }: {
     title: string
     rows: SummaryRow[]
@@ -93,6 +95,9 @@
     hasMeasure?: (row: SummaryRow) => boolean
     /** The owner's target for what a row measures, in words, or ''. */
     targetOf?: (row: SummaryRow) => string
+    /** A control beside the row, for the one thing a section's rows are there to
+     * have done. Beside and not inside: the row is itself a button. */
+    rowAction?: Snippet<[SummaryRow]>
   } = $props()
 
   // Curation is owner-only in v1 (see ClinicianSummary), so a recipient's rows
@@ -236,140 +241,143 @@
             data-status={row.status}
             data-pinned={row.pinned ? 'true' : undefined}
           >
-            <div class="swipe-frame">
-              <!-- Swipe affordances, revealed as the face slides off them. -->
-              {#if canCurate}
-                <span class="action curate" aria-hidden="true" style:opacity={dx > 8 ? 1 : 0}>
-                  {curateLabel}
-                </span>
-              {/if}
-              {#if canViewTimeline}
-                <span class="action timeline" aria-hidden="true" style:opacity={dx < -8 ? 1 : 0}>
-                  Timeline
-                </span>
-              {/if}
-              <button
-                type="button"
-                class="row"
-                class:sliding={activeKey === row.key && isSwiping(swipe)}
-                class:armed={Math.abs(dx) >= SWIPE_THRESHOLD_PX}
-                style:transform={dx === 0 ? undefined : `translateX(${dx}px)`}
-                aria-expanded={open}
-                aria-controls={panelId(row.key)}
-                onpointerdown={(e) => onDown(e, row)}
-                onpointermove={onMove}
-                onpointerup={() => onUp(row)}
-                onpointercancel={() => onUp(row)}
-                onclick={() => onClick(row.key)}
-                data-testid="summary-row-trigger"
-              >
-                <span class="row-main">
-                  {#if row.pinned}
-                    <span class="pin" data-testid="summary-pinned">
-                      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M12 17v5" /><path d="M9 10.76V6h6v4.76l2 3.24H7z" /><path d="M8 3h8" />
-                      </svg>
-                      <span class="visually-hidden">Pinned:</span>
-                    </span>
-                  {/if}
-                  <span class="label-stack">
-                    {#if row.nameResolved}
-                      <span class="label" data-testid="summary-label">{row.label}</span>
-                    {:else}
-                      <!-- Nothing named this concept, so the coding IS the row's
-                           identity — without it every unnamed entry would read
-                           "Unnamed entry" and be indistinguishable. Named rows
-                           keep their code in the panel, out of the way. -->
-                      <span class="label" data-testid="summary-label"
-                        >{row.label} ·
-                        <span class="code data">{row.coding?.system} {row.coding?.code}</span></span
-                      >
-                      {@const hint = unresolvedHint(row)}
-                      {#if hint}
-                        <span class="hint" data-testid="summary-unnamed-hint">{hint}</span>
-                      {/if}
-                    {/if}
-                    {#if frequency}
-                      {@const f = medicationFrequency(row)}
-                      <span class="freq-line" data-testid="summary-frequency-line">
-                        {#if f.kind !== 'missing'}
-                          <span class="freq" data-testid="summary-frequency">{f.text}</span>
-                        {:else if canCurate}
-                          <!-- Not a nested <button>: the whole row is one. Swallow the
-                               pointer and click so the row neither expands nor starts a
-                               swipe, and open the same editor "Edit details" opens. -->
-                          <span
-                            class="freq gap"
-                            role="button"
-                            tabindex="0"
-                            data-testid="summary-frequency-missing"
-                            onpointerdown={(e) => e.stopPropagation()}
-                            onclick={(e) => openRegimen(e, row)}
-                            onkeydown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                openRegimen(e, row)
-                              }
-                            }}>Frequency not recorded</span
-                          >
-                        {:else}
-                          <span class="freq muted" data-testid="summary-frequency-missing"
-                            >Frequency not recorded</span
-                          >
-                        {/if}
-                        {#if row.origin}
-                          <span class="origin" data-testid="summary-origin">{ORIGIN_LABELS[row.origin]}</span>
-                        {/if}
+            <div class="face">
+              <div class="swipe-frame">
+                <!-- Swipe affordances, revealed as the face slides off them. -->
+                {#if canCurate}
+                  <span class="action curate" aria-hidden="true" style:opacity={dx > 8 ? 1 : 0}>
+                    {curateLabel}
+                  </span>
+                {/if}
+                {#if canViewTimeline}
+                  <span class="action timeline" aria-hidden="true" style:opacity={dx < -8 ? 1 : 0}>
+                    Timeline
+                  </span>
+                {/if}
+                <button
+                  type="button"
+                  class="row"
+                  class:sliding={activeKey === row.key && isSwiping(swipe)}
+                  class:armed={Math.abs(dx) >= SWIPE_THRESHOLD_PX}
+                  style:transform={dx === 0 ? undefined : `translateX(${dx}px)`}
+                  aria-expanded={open}
+                  aria-controls={panelId(row.key)}
+                  onpointerdown={(e) => onDown(e, row)}
+                  onpointermove={onMove}
+                  onpointerup={() => onUp(row)}
+                  onpointercancel={() => onUp(row)}
+                  onclick={() => onClick(row.key)}
+                  data-testid="summary-row-trigger"
+                >
+                  <span class="row-main">
+                    {#if row.pinned}
+                      <span class="pin" data-testid="summary-pinned">
+                        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 17v5" /><path d="M9 10.76V6h6v4.76l2 3.24H7z" /><path d="M8 3h8" />
+                        </svg>
+                        <span class="visually-hidden">Pinned:</span>
                       </span>
                     {/if}
-                    {#if row.usage}
-                      <span class="subline muted" data-testid="summary-usage">{row.usage}</span>
-                    {/if}
-                    {#if row.subline}
-                      <span class="subline muted" data-testid="summary-subline">{row.subline}</span>
-                    {/if}
-                    {#if allergy}
-                      {@const line = allergySubline(row, grouped)}
-                      {#if line}
-                        <span class="subline muted" data-testid="summary-allergy-line">{line}</span>
+                    <span class="label-stack">
+                      {#if row.nameResolved}
+                        <span class="label" data-testid="summary-label">{row.label}</span>
+                      {:else}
+                        <!-- Nothing named this concept, so the coding IS the row's
+                             identity — without it every unnamed entry would read
+                             "Unnamed entry" and be indistinguishable. Named rows
+                             keep their code in the panel, out of the way. -->
+                        <span class="label" data-testid="summary-label"
+                          >{row.label} ·
+                          <span class="code data">{row.coding?.system} {row.coding?.code}</span></span
+                        >
+                        {@const hint = unresolvedHint(row)}
+                        {#if hint}
+                          <span class="hint" data-testid="summary-unnamed-hint">{hint}</span>
+                        {/if}
                       {/if}
+                      {#if frequency}
+                        {@const f = medicationFrequency(row)}
+                        <span class="freq-line" data-testid="summary-frequency-line">
+                          {#if f.kind !== 'missing'}
+                            <span class="freq" data-testid="summary-frequency">{f.text}</span>
+                          {:else if canCurate}
+                            <!-- Not a nested <button>: the whole row is one. Swallow the
+                                 pointer and click so the row neither expands nor starts a
+                                 swipe, and open the same editor "Edit details" opens. -->
+                            <span
+                              class="freq gap"
+                              role="button"
+                              tabindex="0"
+                              data-testid="summary-frequency-missing"
+                              onpointerdown={(e) => e.stopPropagation()}
+                              onclick={(e) => openRegimen(e, row)}
+                              onkeydown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault()
+                                  openRegimen(e, row)
+                                }
+                              }}>Frequency not recorded</span
+                            >
+                          {:else}
+                            <span class="freq muted" data-testid="summary-frequency-missing"
+                              >Frequency not recorded</span
+                            >
+                          {/if}
+                          {#if row.origin}
+                            <span class="origin" data-testid="summary-origin">{ORIGIN_LABELS[row.origin]}</span>
+                          {/if}
+                        </span>
+                      {/if}
+                      {#if row.usage}
+                        <span class="subline muted" data-testid="summary-usage">{row.usage}</span>
+                      {/if}
+                      {#if row.subline}
+                        <span class="subline muted" data-testid="summary-subline">{row.subline}</span>
+                      {/if}
+                      {#if allergy}
+                        {@const line = allergySubline(row, grouped)}
+                        {#if line}
+                          <span class="subline muted" data-testid="summary-allergy-line">{line}</span>
+                        {/if}
+                      {/if}
+                    </span>
+                    {#if row.chip}
+                      <span class="prn" data-testid="summary-status-chip">{row.chip}</span>
+                    {/if}
+                    {#if allergy && row.allergy?.severity === 'severe'}
+                      <span class="severe" data-testid="summary-severe-chip">Severe</span>
+                    {/if}
+                    {#if row.regimen?.as_needed}
+                      <span class="prn" data-testid="summary-prn-chip">As needed</span>
+                    {/if}
+                    {#if inactiveChip && row.status === 'inactive'}
+                      <span class="prn" data-testid="summary-inactive-chip">{inactiveChip}</span>
+                    {/if}
+                    {#if row.coding && row.nameResolved}
+                      <!-- Print only (see ClinicianSummary's @media print): paper
+                           has no panel to open, and a one-line row with the code
+                           demoted beside it is a far shorter handoff than a page
+                           of forced-open panels. -->
+                      <span class="code data muted paper" data-testid="summary-coding-print"
+                        >{row.coding.system} {row.coding.code}</span
+                      >
+                    {/if}
+                    {#if row.detail}
+                      <span class="detail data">{row.detail}</span>
+                    {/if}
+                    {#if row.count > 1 && !row.hideCount}
+                      <span class="count muted" title="{row.count} records">×{row.count}</span>
                     {/if}
                   </span>
-                  {#if row.chip}
-                    <span class="prn" data-testid="summary-status-chip">{row.chip}</span>
-                  {/if}
-                  {#if allergy && row.allergy?.severity === 'severe'}
-                    <span class="severe" data-testid="summary-severe-chip">Severe</span>
-                  {/if}
-                  {#if row.regimen?.as_needed}
-                    <span class="prn" data-testid="summary-prn-chip">As needed</span>
-                  {/if}
-                  {#if inactiveChip && row.status === 'inactive'}
-                    <span class="prn" data-testid="summary-inactive-chip">{inactiveChip}</span>
-                  {/if}
-                  {#if row.coding && row.nameResolved}
-                    <!-- Print only (see ClinicianSummary's @media print): paper
-                         has no panel to open, and a one-line row with the code
-                         demoted beside it is a far shorter handoff than a page
-                         of forced-open panels. -->
-                    <span class="code data muted paper" data-testid="summary-coding-print"
-                      >{row.coding.system} {row.coding.code}</span
-                    >
-                  {/if}
-                  {#if row.detail}
-                    <span class="detail data">{row.detail}</span>
-                  {/if}
-                  {#if row.count > 1 && !row.hideCount}
-                    <span class="count muted" title="{row.count} records">×{row.count}</span>
-                  {/if}
-                </span>
-                <span class="trail">
-                  {#if row.date && !row.hideDate}
-                    <span class="date data muted">{fmtDate(row.date)}</span>
-                  {/if}
-                  <span class="chevron" class:open aria-hidden="true">›</span>
-                </span>
-              </button>
+                  <span class="trail">
+                    {#if row.date && !row.hideDate}
+                      <span class="date data muted">{fmtDate(row.date)}</span>
+                    {/if}
+                    <span class="chevron" class:open aria-hidden="true">›</span>
+                  </span>
+                </button>
+              </div>
+              {@render rowAction?.(row)}
             </div>
             <!-- Always in the DOM (so aria-controls resolves and the grid-rows
                  expand animates); collapsed to 0fr until open. Same idiom as
@@ -573,7 +581,15 @@
   /* The face's positioning context: the swipe actions sit under it, clipped so
      they can't bleed past the row's edges. The expand panel is a sibling of
      this frame, so it never slides or clips with the face. */
+  .face {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
   .swipe-frame {
+    flex: 1;
+    min-width: 0;
     position: relative;
     overflow: hidden;
     border-radius: var(--radius-sm);

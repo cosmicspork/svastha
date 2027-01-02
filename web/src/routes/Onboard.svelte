@@ -8,6 +8,9 @@
   import { pullAll, syncStatus } from '../lib/sync'
   import { put } from '../lib/db'
   import { copySensitive } from '../lib/clipboard'
+  import type { Handoff } from '../lib/deviceHandoff'
+  import { Icon } from '@svastha/ui/svelte'
+  import ScanDevice from '../components/ScanDevice.svelte'
 
   let { onCreated }: { onCreated: () => void } = $props()
 
@@ -41,6 +44,23 @@
   const initialTab: Tab =
     linkRelayHostname || hashParams.get('tab') === 'restore' ? 'restore' : 'create'
   let tab = $state<Tab>(initialTab)
+
+  // --- add this device by scanning a code from another one ---
+  let scanning = $state(false)
+
+  /** Store what the scan opened. Throws with a message to show; a relay that
+   * cannot be reached is found out before anything is stored. */
+  async function addThisDevice(handoff: Handoff, pass: string): Promise<void> {
+    const relayUrl = normalizeRelayUrl(handoff.relayUrl)
+    await checkRelayInfo(relayUrl)
+    await initVault(handoff.mnemonic, pass)
+    await finishOnboarding(pass, relayUrl)
+  }
+
+  function typeSeedInstead() {
+    scanning = false
+    tab = 'restore'
+  }
 
   // --- create flow ---
   type CreateStep = 'intro' | 'words' | 'confirm' | 'passphrase'
@@ -216,7 +236,11 @@
 
 <h1>Svastha</h1>
 
-<div class="tabs" role="tablist">
+{#if scanning}
+  <ScanDevice progress={restoreProgress} onopened={addThisDevice} ontype={typeSeedInstead} />
+{/if}
+
+<div class="tabs" role="tablist" hidden={scanning}>
   <button
     role="tab"
     aria-selected={tab === 'create'}
@@ -235,7 +259,9 @@
   </button>
 </div>
 
-{#if tab === 'create'}
+{#if scanning}
+  <!-- ScanDevice, above, is the whole screen. -->
+{:else if tab === 'create'}
   {#if createStep === 'intro'}
     <div class="stack">
       <p>
@@ -245,6 +271,13 @@
       <button class="primary" onclick={generate} data-testid="generate-mnemonic">
         Generate
       </button>
+      <button class="scan" onclick={() => (scanning = true)} data-testid="onboard-scan">
+        <Icon name="qr" /> Add this device by scanning a code
+      </button>
+      <p class="muted">
+        Already use Svastha on another device? Scanning its code is the quick way. Typing the seed
+        phrase still works under Restore.
+      </p>
     </div>
   {:else if createStep === 'words'}
     <div class="stack">
@@ -366,6 +399,15 @@
     <button type="submit" class="primary" disabled={restoreBusy} data-testid="restore-submit">
       Restore
     </button>
+    <button
+      type="button"
+      class="scan"
+      disabled={restoreBusy}
+      onclick={() => (scanning = true)}
+      data-testid="restore-scan"
+    >
+      <Icon name="qr" /> Scan a code from another device instead
+    </button>
   </form>
 {/if}
 
@@ -383,6 +425,18 @@
     display: flex;
     gap: var(--space-2);
     margin-bottom: var(--space-5);
+  }
+
+  .tabs[hidden] {
+    display: none;
+  }
+
+  .scan {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    width: 100%;
   }
 
   .tabs button[aria-selected='true'] {

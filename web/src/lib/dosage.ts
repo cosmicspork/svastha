@@ -66,3 +66,9 @@ export function renderDosage(d: Dosage): string {
   if (d.as_needed === true) parts.push('as needed')
   return parts.filter(Boolean).join(', ')
 }
+
+/** A record's own sig, marked as the record's words rather than the owner's.
+ * The summary and the timeline both print it, so the wording lives here. */
+export function asPrescribed(rendered: string): string {
+  return `As prescribed: ${rendered}`
+}
