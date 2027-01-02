@@ -72,7 +72,7 @@
       </button>
     {:else}
       <button
-        class="icon-btn"
+        class="icon-btn settings"
         onclick={() => navigate('#/settings')}
         aria-label="Settings"
         data-testid="nav-settings"
@@ -109,8 +109,16 @@
     margin-bottom: var(--space-4);
   }
 
+  /* Beside the rail, which carries Settings. */
+  @media (min-width: 720px) {
+    .icon-btn.settings {
+      display: none;
+    }
+  }
+
   .actions {
     flex: none;
+    margin-left: auto;
     display: flex;
     align-items: center;
     gap: var(--space-1);

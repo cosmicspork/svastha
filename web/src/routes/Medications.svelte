@@ -10,7 +10,7 @@
     type ConceptStatus,
     type Regimen,
   } from '../lib/curation'
-  import { buildSummary, shelveMedications, type SummaryRow } from '../lib/summary'
+  import { buildSummary, rowMatches, shelveMedications, type SummaryRow } from '../lib/summary'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { shortenSystem } from '../lib/codes'
   import { focusedEventId } from '../lib/spine-focus'
@@ -20,7 +20,7 @@
   import AddMedicationSheet from '../components/AddMedicationSheet.svelte'
 
   // The whole med list on one screen, filed the way a person takes them: one
-  // shelf per route, alphabetical within, past meds folded away. Owner-only in
+  // shelf per route, alphabetical within, stopped ones folded away. Owner-only in
   // v1 — it reads this device's curation, which a shared record has none of.
 
   let events = $state<StoredEvent[]>([])
@@ -52,7 +52,16 @@
       regimen: regimenMap,
     }),
   )
-  const shelves = $derived(shelveMedications(summary.medications))
+  let filter = $state('')
+  const searching = $derived(filter.trim() !== '')
+  const keep = (rows: SummaryRow[]) => rows.filter((row) => rowMatches(row, filter))
+  const shelves = $derived(shelveMedications(keep(summary.medications)))
+  const takenRecently = $derived(keep(summary.takenRecently))
+  const hasAny = $derived(summary.medications.length > 0 || summary.takenRecently.length > 0)
+  const noMatch = $derived(
+    searching &&
+      takenRecently.length + shelves.unrouted.length + shelves.shelves.length + shelves.past.length === 0,
+  )
 
   /** See ClinicianSummary: the systems the installed dictionary covers, so an
    * unnamed row's hint can be honest about whether an update could ever name it. */
@@ -64,7 +73,10 @@
     ),
   )
 
-  let pastOpen = $state(false)
+  let stoppedOpen = $state(false)
+  // A filter searches the stopped ones too, so it opens them: otherwise the one
+  // row it found reads as "not here".
+  const showStopped = $derived(stoppedOpen || searching)
 
   let action = $state<SummaryRow | null>(null)
   let adding = $state(false)
@@ -144,7 +156,22 @@
         page.
       </p>
     {/if}
-    {#if summary.medications.length > 0 || summary.takenRecently.length > 0}
+    {#if hasAny}
+      <div class="filter-row">
+        <input
+          type="search"
+          class="filter"
+          placeholder="Find a medication"
+          aria-label="Find a medication"
+          bind:value={filter}
+          data-testid="medications-filter"
+        />
+        {#if noMatch}
+          <p class="no-match muted" data-testid="medications-no-match">
+            Nothing here matches “{filter.trim()}”.
+          </p>
+        {/if}
+      </div>
       <div class="split-group">
         <!-- The catch-all leads. A route is only ever set by hand — nothing
              parses one out of a drug name — so these are the meds still asking
@@ -188,10 +215,10 @@
 
         <!-- One-off doses with no standing medication: after the shelves, never
              on one — nothing here is something the person is on. -->
-        {#if summary.takenRecently.length > 0}
+        {#if takenRecently.length > 0}
           <SummarySection
             title="Taken recently"
-            rows={summary.takenRecently}
+            rows={takenRecently}
             hueClass="cat-med"
             heading="h3"
             dictionaryEnabled={$dictionaryStatus.enabled}
@@ -205,18 +232,18 @@
           <button
             type="button"
             class="ghost collapse-toggle"
-            aria-expanded={pastOpen}
-            onclick={() => (pastOpen = !pastOpen)}
-            data-testid="page-past-toggle"
+            aria-expanded={showStopped}
+            onclick={() => (stoppedOpen = !stoppedOpen)}
+            data-testid="page-stopped-toggle"
           >
-            {pastOpen ? 'Hide' : 'Show'}
-            {shelves.past.length} past
+            {showStopped ? 'Hide' : 'Show'}
+            {shelves.past.length} stopped
           </button>
           <!-- Always rendered, hidden on screen until the toggle opens it: paper
-               has no toggle, so a printed med list must carry the past meds. -->
-          <div class="older" class:open={pastOpen}>
+               has no toggle, so a printed med list must carry the stopped ones. -->
+          <div class="older" class:open={showStopped}>
             <SummarySection
-              title="Past"
+              title="Stopped"
               rows={shelves.past}
               hueClass="cat-med"
               heading="h3"
@@ -279,7 +306,7 @@
   }
 
   /* The shelves are sub-groups of one list, not independent sections: the same
-     margin override ClinicianSummary applies to its Current/Past pairing, or
+     margin override ClinicianSummary applies to its Current/Stopped pairing, or
      each shelf floats a full section-gap away from its neighbours. */
   .split-group {
     margin-bottom: var(--space-5);
@@ -287,6 +314,19 @@
 
   .split-group :global(.section) {
     margin-bottom: var(--space-2);
+  }
+
+  .filter-row {
+    margin-bottom: var(--space-4);
+  }
+
+  .filter {
+    width: 100%;
+  }
+
+  .no-match {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-sm);
   }
 
   .caption {
@@ -301,7 +341,7 @@
     margin-bottom: var(--space-2);
   }
 
-  /* A collapsed past group stays in the DOM so the print stylesheet can reveal
+  /* A collapsed stopped group stays in the DOM so the print stylesheet can reveal
      it; on screen it is simply not there. */
   @media screen {
     .older:not(.open) {
@@ -322,12 +362,11 @@
       color: #000;
     }
     :global(.app-header),
-    :global(.fab),
-    :global(.layer),
     :global(.tag-chip) {
       display: none !important;
     }
     .print-btn,
+    .filter-row,
     .collapse-toggle {
       display: none;
     }
@@ -360,7 +399,20 @@
     .meds :global(.detail),
     .meds :global(.date),
     .meds :global(.count),
-    .caption {
+    .filter-row {
+    margin-bottom: var(--space-4);
+  }
+
+  .filter {
+    width: 100%;
+  }
+
+  .no-match {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-sm);
+  }
+
+  .caption {
       color: #000;
     }
   }

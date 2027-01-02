@@ -30,7 +30,8 @@
     side?: Side
     /** Something is waiting for the person: the mark carries the amber dot too. */
     dot?: boolean
-    /** Called with the item chosen, in place of following its link. */
+    /** Called with the item chosen, in place of following its link. Required for
+     * an item with no `href`, which does nothing otherwise. */
     onselect?: (item: T) => void
     open?: boolean
   } = $props()
@@ -54,8 +55,11 @@
 
   function choose(item: T) {
     close()
+    // The petal pressed is inert once the fan closes, which would drop focus to
+    // the page's start. A sheet the choice opens also hands focus back to here.
+    mark?.focus({ preventScroll: true })
     if (onselect) onselect(item)
-    else location.assign(item.href)
+    else if (item.href) location.assign(item.href)
   }
 
   function select(i: number) {
@@ -166,7 +170,11 @@
         style="--lx: {p.label.x}px; --ly: {p.label.y}px; --d: {i * 22 + 40}ms"
         aria-hidden="true">{p.item.label}</span
       >
-      <a
+      <svelte:element
+        this={p.item.href ? 'a' : 'button'}
+        type={p.item.href ? undefined : 'button'}
+        role={p.item.href ? 'link' : 'button'}
+        aria-haspopup={p.item.href ? undefined : 'dialog'}
         class={[
           'petal',
           { sel: selected === i, here: p.item.current, more: p.item.more, primary: p.item.primary },
@@ -176,8 +184,8 @@
         aria-current={p.item.current ? 'page' : undefined}
         inert={!open}
         style="--tx: {p.petal.x}px; --ty: {p.petal.y}px; --d: {i * 22}ms"
-        onclick={(e) => follow(e, p.item)}
-        ><Icon name={p.item.icon} />{#if p.item.dot}<i class="dot"></i>{/if}</a
+        onclick={(e: MouseEvent) => follow(e, p.item)}
+        ><Icon name={p.item.icon} />{#if p.item.dot}<i class="dot"></i>{/if}</svelte:element
       >
     {/each}
   </div>
@@ -191,6 +199,11 @@
     pointer-events: none;
   }
   @media (min-width: 720px) {
+    .bloom {
+      display: none;
+    }
+  }
+  @media print {
     .bloom {
       display: none;
     }
@@ -326,6 +339,9 @@
     top: -24px;
     width: 48px;
     height: 48px;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
     border-radius: 50%;
     border: 1px solid var(--border-strong);
     background: var(--surface);

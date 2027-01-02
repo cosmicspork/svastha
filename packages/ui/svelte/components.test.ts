@@ -66,6 +66,17 @@ describe('Bloom', () => {
   })
 })
 
+test('an item that opens something in place is a button that says so, not a link', () => {
+  const log: NavItem = { key: 'log', label: 'Log', icon: 'log', primary: true }
+  const button = /<button [^>]*aria-haspopup="dialog"[^>]*>/
+  const open = html(Bloom, { items: [today, log], open: true })
+  expect(open.match(button)?.[0]).toContain('aria-label="Log"')
+  const rail = html(Rail, { items: [today, log], home: { href: '#/', label: 'Home' } })
+  expect(rail).toMatch(button)
+  expect(rail).not.toContain('href="undefined"')
+  expect(link(rail, 'Log')).toBe('')
+})
+
 describe('Rail', () => {
   const home = { href: '#/', label: 'Svastha, go to Today' }
 

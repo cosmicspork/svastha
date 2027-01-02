@@ -8,7 +8,7 @@
   import { connectRelay } from './lib/vault'
   import { syncTeardown, noteSyncFailure } from './lib/sync'
   import { ensureCurationSigned } from './lib/curation'
-  import { route } from './lib/router.svelte'
+  import { again, route } from './lib/router.svelte'
   import { loadTheme, applyTheme } from './lib/theme'
   import { refreshDictionaryStatus } from './lib/dictionary'
   import Onboard from './routes/Onboard.svelte'
@@ -35,7 +35,7 @@
   import Import from './routes/Import.svelte'
   import Correlate from './routes/Correlate.svelte'
   import Measure from './routes/Measure.svelte'
-  import Bloom from './components/Bloom.svelte'
+  import AppNav from './components/AppNav.svelte'
   import ShareView from './components/ShareView.svelte'
   import AppHeader from './components/AppHeader.svelte'
   import { loadNotifications } from './lib/notifications'
@@ -124,8 +124,12 @@
     proposalUnsub ??= startProposalNotifications()
     scanForNotifications()
   })
+
+  const inApp = $derived(!isShare && ready && vaultExists && !locked())
 </script>
 
+<div class="app" class:railed={inApp}>
+{#if inApp}<AppNav />{/if}
 <main>
   {#if isShare}
     {#if ready}
@@ -145,7 +149,7 @@
     {/if}
 
     {#if route.path === '/log/:kind'}
-      <Log kind={route.params.kind} />
+      {#key again.count}<Log kind={route.params.kind} />{/key}
     {:else if route.path === '/timeline'}
       <RecordView view="timeline" />
     {:else if route.path === '/summary'}
@@ -198,14 +202,27 @@
       <Today />
     {/if}
   {/if}
-
-  {#if ready && vaultExists && !locked() && !route.path.startsWith('/person/') && route.path !== '/log/:kind' && route.path !== '/search'}
-    <Bloom />
-  {/if}
 </main>
+</div>
 
 <style>
+  /* The rail (and its breakpoints) is the shared package's; this is the room
+     the rest of the page leaves for it. */
+  @media screen and (min-width: 720px) {
+    .railed {
+      --rail-inset: var(--rail-compact);
+      display: flex;
+    }
+  }
+  @media screen and (min-width: 1100px) {
+    .railed {
+      --rail-inset: var(--rail-wide);
+    }
+  }
+
   main {
+    width: 100%;
+    min-width: 0;
     max-width: 40rem;
     margin: 0 auto;
     /* Offset the top for the status bar/notch (viewport-fit=cover extends
@@ -222,6 +239,14 @@
        fallback for browsers without dvh. */
     min-height: 100vh;
     min-height: 100dvh;
+  }
+
+  /* The mark floats over the corner of every screen; without this the last
+     control on a page would end up under it, with nothing left to scroll. */
+  @media screen and (max-width: 719.98px) {
+    .railed main {
+      padding-bottom: calc(96px + env(safe-area-inset-bottom));
+    }
   }
 
 </style>

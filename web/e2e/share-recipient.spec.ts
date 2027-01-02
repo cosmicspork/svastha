@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { RELAY } from './helpers'
+import { RELAY, mainNav } from './helpers'
 
 // The recipient (doctor) side: a cold-load share link opened in a browser that
 // has never run Svastha. These two cases need no created share — they exercise
@@ -20,7 +20,7 @@ test('a malformed share link shows the invalid-link state, booting no vault', as
 
   // Cold load: none of the normal app chrome (onboarding, settings nav) boots.
   await expect(page.getByTestId('generate-mnemonic')).toHaveCount(0)
-  await expect(page.getByTestId('nav-settings')).toHaveCount(0)
+  await expect(mainNav(page)).toHaveCount(0)
 })
 
 test('a well-formed link for an unknown token 404s to the invalid-link state', async ({ page }) => {

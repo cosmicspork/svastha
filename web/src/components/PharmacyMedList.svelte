@@ -123,7 +123,7 @@
           data-testid="pharmacy-past-toggle"
         >
           {pastOpen ? 'Hide' : 'Show'}
-          {pastCount} past
+          {pastCount} stopped
         </button>
       {/if}
       <!-- Past stays in the DOM while collapsed: paper has no toggle, so a
@@ -491,9 +491,7 @@
       color: #000;
     }
 
-    :global(.app-header),
-    :global(.fab),
-    :global(.layer) {
+    :global(.app-header) {
       display: none !important;
     }
 

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { onboardViaUI, connectRelayViaUI, syncNowAndWait, syncUntil, PASSPHRASE, RELAY } from './helpers'
+import { onboardViaUI, connectRelayViaUI, syncNowAndWait, syncUntil, PASSPHRASE, RELAY, mainNav, openLog } from './helpers'
 
 const PNG = fileURLToPath(new URL('./fixtures/tiny.png', import.meta.url))
 
@@ -250,10 +250,7 @@ test('reviews proposed drafts with provenance, approves/edits/rejects, and echoe
   await connectRelayViaUI(page)
 
   // Capture a page so a real att- source blob exists for the provenance viewer.
-  await page.getByTestId('fab').click()
-  const paper = page.getByTestId('log-paper')
-  if ((await paper.count()) === 0) await page.getByTestId('bloom-more').click()
-  await paper.click()
+  await openLog(page, 'paper')
   await page.getByTestId('paper-file').setInputFiles(PNG)
   await expect(page.getByTestId('paper-thumbs').locator('img')).toHaveCount(1)
   await page.getByTestId('save').click()
@@ -344,7 +341,7 @@ test('proposals persist across reload and are not re-processed on re-pull', asyn
   await page.reload()
   await page.getByTestId('unlock-passphrase').fill(PASSPHRASE)
   await page.getByTestId('unlock-submit').click()
-  await expect(page.getByTestId('nav-settings')).toBeVisible()
+  await expect(mainNav(page)).toBeVisible()
   await page.evaluate(() => (window.location.hash = '#/proposals'))
   await expect(page.getByTestId('proposal-draft')).toHaveCount(1)
 })

@@ -72,9 +72,8 @@ async function stillAnimations(locator: Locator): Promise<void> {
 }
 
 async function openBloom(page: Page): Promise<void> {
-  const fab = byId(page, 'fab')
-  await fab.click()
-  await page.locator('[data-testid="fab"][aria-expanded="true"]').waitFor()
+  await page.getByRole('button', { name: /^Navigate/ }).click()
+  await page.locator('nav button[aria-expanded="true"]').waitFor()
   await stillAnimations(page.locator('body'))
 }
 
@@ -264,6 +263,23 @@ async function storeWatched(page: Page, measures: string[]): Promise<Cleanup> {
     }, keys)
 }
 
+/** Set this device's navigation, through the app's own store so it shows at
+ * once; anything left out goes back to its default. */
+async function navChoices(
+  page: Page,
+  { side = 'right', hidden = [] }: { side?: 'left' | 'right'; hidden?: string[] },
+): Promise<void> {
+  await page.evaluate(
+    async ({ side, hidden }) => {
+      const from = (path: string) => import(path)
+      const { saveNavPrefs, saveNavSide } = await from('/src/lib/navPrefs.ts')
+      await saveNavSide(side)
+      await saveNavPrefs({ order: [], hidden })
+    },
+    { side, hidden },
+  )
+}
+
 const both =
   (a: Cleanup, b: Cleanup): Cleanup =>
   async () => {
@@ -451,24 +467,61 @@ export const STATES: SweepState[] = [
     },
   },
   {
-    id: 'bloom-fan',
-    area: 'home',
+    id: 'nav-petals',
+    area: 'nav',
     route: '/',
-    title: 'Log bloom: the fan',
+    title: 'Navigation: the petals',
+    sizes: ['phone'],
     full: false,
     act: openBloom,
   },
   {
-    id: 'bloom-more',
-    area: 'home',
+    id: 'nav-left',
+    area: 'nav',
     route: '/',
-    title: 'Log bloom: the More sheet',
+    title: 'Navigation: the petals, mark on the left',
+    sizes: ['phone'],
+    full: false,
+    arrange: async (page) => {
+      await navChoices(page, { side: 'left' })
+      return () => navChoices(page, {})
+    },
+    act: openBloom,
+  },
+  {
+    id: 'nav-more',
+    area: 'nav',
+    route: '/',
+    title: 'Navigation: the More sheet',
+    sizes: ['phone'],
     full: false,
     act: async (page) => {
       await openBloom(page)
-      await byId(page, 'bloom-more').click()
-      await page.getByRole('group', { name: 'All log actions' }).waitFor()
+      await page.getByRole('button', { name: /^More/ }).click()
+      await shown(page, 'nav-more')
     },
+  },
+  {
+    id: 'nav-log',
+    area: 'nav',
+    route: '/',
+    title: 'Navigation: the Log sheet',
+    full: false,
+    act: async (page) => {
+      const mark = page.getByRole('button', { name: /^Navigate/ })
+      if (await mark.isVisible()) await openBloom(page)
+      await page.getByRole('button', { name: 'Log', exact: true }).click()
+      await shown(page, 'log-vitals')
+    },
+  },
+  {
+    id: 'nav-person',
+    area: 'nav',
+    route: '/person/{ed}/timeline',
+    title: "Navigation on someone else's record",
+    sizes: ['phone'],
+    full: false,
+    act: openBloom,
   },
   {
     id: 'notifications',
@@ -515,13 +568,13 @@ export const STATES: SweepState[] = [
     act: (page) => shown(page, 'summary-empty'),
   },
   {
-    id: 'summary-past',
+    id: 'summary-stopped',
     area: 'record',
     route: '/summary',
-    title: 'Summary with past medications open',
+    title: 'Summary with stopped medications open',
     act: async (page) => {
-      await byId(page, 'meds-past-toggle').click()
-      await shown(page, 'summary-section-past')
+      await byId(page, 'meds-stopped-toggle').click()
+      await shown(page, 'summary-section-stopped')
     },
   },
   {
@@ -555,13 +608,23 @@ export const STATES: SweepState[] = [
     act: (page) => shown(page, 'medications-empty'),
   },
   {
-    id: 'medications-past',
+    id: 'medications-stopped',
     area: 'medications',
     route: '/medications',
-    title: 'Medications with past meds open',
+    title: 'Medications with stopped medications open',
     act: async (page) => {
-      await byId(page, 'page-past-toggle').click()
-      await shown(page, 'summary-section-past')
+      await byId(page, 'page-stopped-toggle').click()
+      await shown(page, 'summary-section-stopped')
+    },
+  },
+  {
+    id: 'medications-search',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, search finds a stopped one',
+    act: async (page) => {
+      await byId(page, 'medications-filter').fill('amox')
+      await shown(page, 'summary-section-stopped')
     },
   },
   {
@@ -890,6 +953,17 @@ export const STATES: SweepState[] = [
   // --- settings ---
   { id: 'settings', area: 'settings', route: '/settings', title: 'Settings' },
   { id: 'settings-appearance', area: 'settings', route: '/settings/appearance', title: 'Appearance' },
+  {
+    id: 'settings-appearance-hidden',
+    area: 'settings',
+    route: '/settings/appearance',
+    title: 'Appearance, a destination hidden',
+    arrange: async (page) => {
+      await navChoices(page, { hidden: ['patterns'] })
+      return () => navChoices(page, {})
+    },
+    act: (page) => shown(page, 'nav-hidden-patterns'),
+  },
   { id: 'settings-security', area: 'settings', route: '/settings/security', title: 'Security' },
   { id: 'settings-sync', area: 'settings', route: '/settings/sync', title: 'Sync & devices' },
   {

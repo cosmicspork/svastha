@@ -13,6 +13,11 @@ const history = new NavStack()
 
 export const route: RouteMatch = $state(matchRoute(currentHash()))
 
+/** Counts the times the screen already open was asked for again. The rail stays
+ * beside a log form, so its kind can be chosen twice running; keying on this
+ * gives the second one a fresh form instead of the last one's answers. */
+export const again = $state({ count: 0 })
+
 function sync() {
   const next = matchRoute(currentHash())
   route.path = next.path
@@ -28,6 +33,7 @@ export function navigate(hash: string): void {
   const from = currentHash()
   if (from === hash) {
     sync() // same hash won't fire hashchange; sync so params still update
+    again.count += 1
     return
   }
   history.push(from)

@@ -11,38 +11,47 @@
     fixed = [],
     home,
     onselect,
+    onhome,
   }: {
     items: T[]
     /** Kept at the foot, apart from the rest: Settings. */
     fixed?: T[]
     /** Where the mark at the top goes. */
     home: { href: string; label: string }
-    /** Called with the item chosen, in place of following its link. */
+    /** Called with the item chosen, in place of following its link. Required for
+     * an item with no `href`, which does nothing otherwise. */
     onselect?: (item: T) => void
+    /** Called for the mark at the top, in place of following `home.href`. */
+    onhome?: () => void
   } = $props()
 
-  function follow(e: MouseEvent, item: T) {
-    if (!onselect || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  function follow(e: MouseEvent, go: (() => void) | undefined) {
+    // Left to the browser: a new tab or window.
+    if (!go || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
-    onselect(item)
+    go()
   }
 </script>
 
 {#snippet entry(item: T)}
-  <a
+  <svelte:element
+    this={item.href ? 'a' : 'button'}
+    type={item.href ? undefined : 'button'}
+    role={item.href ? 'link' : 'button'}
+    aria-haspopup={item.href ? undefined : 'dialog'}
     class={['item', { primary: item.primary }]}
     href={item.href}
     aria-label={item.dot ? `${item.label}, something is waiting for you` : undefined}
     aria-current={item.current ? 'page' : undefined}
-    onclick={(e) => follow(e, item)}
+    onclick={(e: MouseEvent) => follow(e, onselect && (() => onselect(item)))}
   >
     <span class="icon"><Icon name={item.icon} />{#if item.dot}<i class="dot"></i>{/if}</span>
     <span>{item.label}</span>
-  </a>
+  </svelte:element>
 {/snippet}
 
 <nav class="rail" aria-label="Main">
-  <a class="brand" href={home.href} aria-label={home.label}>
+  <a class="brand" href={home.href} aria-label={home.label} onclick={(e) => follow(e, onhome)}>
     <span class="mark"><Mark small /></span>
     <span class="name">Svastha</span>
   </a>
@@ -58,7 +67,7 @@
   .rail {
     display: none;
   }
-  @media (min-width: 720px) {
+  @media screen and (min-width: 720px) {
     .rail {
       position: sticky;
       top: 0;
@@ -104,7 +113,11 @@
     justify-content: center;
     gap: 2px;
     min-height: 56px;
+    min-width: 0;
     padding: 6px 2px;
+    border: 0;
+    background: none;
+    font-family: inherit;
     border-radius: var(--radius-lg);
     color: var(--muted);
     text-decoration: none;

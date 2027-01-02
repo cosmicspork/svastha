@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, PASSPHRASE, RELAY } from './helpers'
+import { onboardViaUI, connectRelayViaUI, logBP, logFood, PASSPHRASE, RELAY, mainNav } from './helpers'
 
 const RXNORM = 'http://www.nlm.nih.gov/research/umls/rxnorm'
 
@@ -200,7 +200,7 @@ test('doctor share: create in one browser, read decrypted data in a fresh one, t
 
   // Cold load: nothing vault-like ever booted in the doctor's tab.
   await expect(doctorPage.getByTestId('generate-mnemonic')).toHaveCount(0)
-  await expect(doctorPage.getByTestId('nav-settings')).toHaveCount(0)
+  await expect(mainNav(doctorPage)).toHaveCount(0)
 
   // Owner revokes from the manage list on the Doctor screen (close the result
   // sheet with Done first, same as the create-only test above).
@@ -348,7 +348,7 @@ test('doctor share carries verified curation: current-only by default, past on o
   const pastDoc = await openAsRecipient(browser, pastLink)
   await expect(pastDoc.getByTestId('pharmacy-list')).toContainText('BP + sugar combo')
   const pastToggle = pastDoc.getByTestId('pharmacy-past-toggle')
-  await expect(pastToggle).toContainText('1 past')
+  await expect(pastToggle).toContainText('1 stopped')
   await pastToggle.click()
   const pastRow = pastDoc.getByTestId('pharmacy-row').filter({ hasText: 'Lisinopril' })
   await expect(pastRow).toHaveCount(1)

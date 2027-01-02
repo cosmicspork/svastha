@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test'
-import { onboardViaUI, PASSPHRASE } from './helpers'
+import { onboardViaUI, PASSPHRASE, openDestination } from './helpers'
 
 test('onboard, reload, and unlock with the same passphrase restores the same identity', async ({
   page,
 }) => {
   await onboardViaUI(page, PASSPHRASE)
 
-  await page.getByTestId('nav-settings').click()
+  await openDestination(page, 'Settings')
   await page.getByTestId('settings-row-security').click()
   const fingerprintBefore = await page.getByTestId('ed25519-fingerprint').innerText()
   expect(fingerprintBefore).not.toBe('')

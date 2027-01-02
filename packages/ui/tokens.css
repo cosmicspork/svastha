@@ -104,6 +104,7 @@
   /* --- layout --- */
   --rail-compact: 96px;
   --rail-wide: 236px;
+  --rail-inset: 0px; /* the rail's width where one is shown; fixed bars start after it */
   --read: 36rem; /* comfortable form and reading width */
 
   /* --- motion --- */

@@ -133,8 +133,8 @@ function templateKey(t: DraftTemplate): string {
   return `${t.kind}|${t.value && 'text' in t.value ? t.value.text.toLowerCase() : JSON.stringify(t.value)}`
 }
 
-/** Per-category event counts over the last `days` days — the bloom's
- * frequency ordering reads this so petals reflect recent habits, not
+/** Per-category event counts over the last `days` days: the Log
+ * sheet's frequency ordering reads this so it reflects recent habits, not
  * once-off history from months ago. */
 export async function categoryLogCounts(days = 90): Promise<Partial<Record<Category, number>>> {
   const events = await allEvents()

@@ -8,11 +8,20 @@
     applyStoredOrder,
     BLOOM_ORDER_ON_PREF,
     BLOOM_ORDER_PREF,
-    MAX_ACTION_PETALS,
-    orderByFrequency,
-    selectPetals,
   } from '../../lib/bloom-order'
-  import { categoryLogCounts } from '../../lib/events'
+  import { byUse } from '../../lib/log-order'
+  import { BLOOM_PETALS } from '@svastha/ui/bloom'
+  import { Icon } from '@svastha/ui/svelte'
+  import {
+    ALWAYS_SHOWN,
+    arrange,
+    DEFAULT_NAV,
+    moveDestination,
+    setDestinationHidden,
+    SETTINGS,
+    type Destination,
+  } from '../../lib/nav'
+  import { loadNavPrefs, navPrefs, navSide, saveNavPrefs, saveNavSide } from '../../lib/navPrefs'
 
   let theme = $state<ThemePref>('system')
   onMount(async () => {
@@ -33,14 +42,37 @@
     await put('prefs', value, 'hue')
   }
 
-  let fabHand = $state<'right' | 'left'>('right')
-  onMount(async () => {
-    const stored = await get<'right' | 'left'>('prefs', 'fab-hand')
-    if (stored) fabHand = stored
-  })
-  async function setFabHand(value: 'right' | 'left') {
-    fabHand = value
-    await put('prefs', value, 'fab-hand')
+  onMount(loadNavPrefs)
+  const nav = $derived(arrange($navPrefs))
+  const isDefaultNav = $derived($navPrefs.order.length === 0 && $navPrefs.hidden.length === 0)
+
+  /** Keep focus beside the row that changed: the button just pressed may have
+   * been disabled by the move, or have left with its row. */
+  async function focusFirst(...testids: string[]) {
+    await tick()
+    for (const id of testids) {
+      const button = document.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
+      if (button && !button.disabled) return button.focus()
+    }
+  }
+
+  async function moveDest(d: Destination, delta: -1 | 1) {
+    await saveNavPrefs(moveDestination($navPrefs, d.key, delta))
+    const at = nav.shown.findIndex((x) => x.key === d.key)
+    orderAnnouncement = `${d.label}, position ${at + 1} of ${nav.shown.length}, ${at < BLOOM_PETALS ? 'a petal' : 'under More'}`
+    const [up, down] = [`nav-up-${d.key}`, `nav-down-${d.key}`]
+    await (delta === -1 ? focusFirst(up, down) : focusFirst(down, up))
+  }
+
+  async function toggleDest(d: Destination, hide: boolean) {
+    await saveNavPrefs(setDestinationHidden($navPrefs, d.key, hide))
+    orderAnnouncement = `${d.label} ${hide ? 'hidden' : 'shown'}`
+    await focusFirst(`nav-toggle-${d.key}`)
+  }
+
+  async function resetDests() {
+    await saveNavPrefs(DEFAULT_NAV)
+    orderAnnouncement = 'Default order restored'
   }
 
   // Two prefs (see bloom-order.ts): the saved manual order, and whether it's
@@ -69,9 +101,8 @@
     if (customOrderOn) return
     if (!savedOrder) {
       // First time: seed from today's automatic order, so Custom starts from
-      // the fan the user already sees rather than the factory default.
-      const counts = await categoryLogCounts()
-      const seeded = orderByFrequency(LOG_KINDS, (k) => counts[k.category] ?? 0).map((k) => k.kind)
+      // the order the owner already sees rather than the factory default.
+      const seeded = (await byUse()).map((k) => k.kind)
       savedOrder = seeded
       await put('prefs', seeded, BLOOM_ORDER_PREF)
     }
@@ -154,26 +185,98 @@
     </div>
   </div>
   <div class="setrow">
-    <span class="l">Add button<small>Which thumb opens the bloom</small></span>
+    <span class="l">Navigation mark<small>Which thumb opens navigation on a phone</small></span>
     <div class="seg" style:width="10rem">
       <button
-        aria-pressed={fabHand === 'right'}
-        onclick={() => setFabHand('right')}
-        data-testid="fab-hand-right"
+        aria-pressed={$navSide === 'right'}
+        onclick={() => saveNavSide('right')}
+        data-testid="nav-side-right"
       >
         Right
       </button>
       <button
-        aria-pressed={fabHand === 'left'}
-        onclick={() => setFabHand('left')}
-        data-testid="fab-hand-left"
+        aria-pressed={$navSide === 'left'}
+        onclick={() => saveNavSide('left')}
+        data-testid="nav-side-left"
       >
         Left
       </button>
     </div>
   </div>
+</section>
+
+<section data-testid="nav-destinations">
+  <h2>Destinations</h2>
+  <p class="muted order-hint">
+    For this device only. On a phone the first {BLOOM_PETALS} are petals and the rest sit under More; on a
+    wide screen they are all in the side rail.
+  </p>
+  <ul class="order-list">
+    {#each nav.shown as d, i (d.key)}
+      {#if i === 0}
+        <li class="zone">Petals</li>
+      {:else if i === BLOOM_PETALS}
+        <li class="zone">Under More</li>
+      {/if}
+      <li class="order-row" data-testid="nav-shown-{d.key}">
+        <span class="order-glyph"><Icon name={d.icon} /></span>
+        <span class="order-label">{d.label}</span>
+        <button
+          class="order-move"
+          onclick={() => moveDest(d, -1)}
+          disabled={i === 0}
+          aria-label="Move {d.label} up"
+          data-testid="nav-up-{d.key}"><Icon name="up" /></button
+        >
+        <button
+          class="order-move"
+          onclick={() => moveDest(d, 1)}
+          disabled={i === nav.shown.length - 1}
+          aria-label="Move {d.label} down"
+          data-testid="nav-down-{d.key}"><Icon name="dn" /></button
+        >
+        {#if d.key === ALWAYS_SHOWN}
+          <span class="order-move fixed"><Icon name="lock" /><span class="visually-hidden">Always shown</span></span>
+        {:else}
+          <button
+            class="order-move"
+            onclick={() => toggleDest(d, true)}
+            aria-label="Hide {d.label}"
+            data-testid="nav-toggle-{d.key}"><Icon name="check" /></button
+          >
+        {/if}
+      </li>
+    {/each}
+    <li class="order-row">
+      <span class="order-glyph"><Icon name={SETTINGS.icon} /></span>
+      <span class="order-label">{SETTINGS.label}<small>Always last</small></span>
+      <span class="order-move fixed"><Icon name="lock" /></span>
+    </li>
+    {#if nav.hidden.length > 0}
+      <li class="zone">Hidden</li>
+      {#each nav.hidden as d (d.key)}
+        <li class="order-row" data-testid="nav-hidden-{d.key}">
+          <span class="order-glyph"><Icon name={d.icon} /></span>
+          <span class="order-label muted">{d.label}</span>
+          <button
+            class="order-move"
+            onclick={() => toggleDest(d, false)}
+            aria-label="Show {d.label}"
+            data-testid="nav-toggle-{d.key}"><Icon name="eyeoff" /></button
+          >
+        </li>
+      {/each}
+    {/if}
+  </ul>
+  {#if !isDefaultNav}
+    <button class="ghost" onclick={resetDests} data-testid="nav-reset">Reset to the default order</button>
+  {/if}
+  <p class="visually-hidden" aria-live="polite">{orderAnnouncement}</p>
+</section>
+
+<section class="stack">
   <div class="setrow">
-    <span class="l">Petal order<small>Automatic puts what you log most first</small></span>
+    <span class="l">Log sheet order<small>Automatic puts what you log most first</small></span>
     <div class="seg" style:width="12rem">
       <button
         aria-pressed={!customOrderOn}
@@ -220,12 +323,6 @@
         </li>
       {/each}
     </ul>
-    <p class="visually-hidden" aria-live="polite">{orderAnnouncement}</p>
-    {#if selectPetals(LOG_KINDS).hasMore}
-      <p class="muted order-hint">
-        The first {MAX_ACTION_PETALS} open as petals; the rest fold behind “More”.
-      </p>
-    {/if}
   {/if}
 </section>
 
@@ -289,16 +386,34 @@
   }
 
   .order-glyph {
+    display: grid;
+    place-items: center;
     width: 1.6em;
     text-align: center;
   }
 
   .order-label {
     flex: 1;
+    min-width: 0;
     font-size: var(--text-sm);
   }
 
+  .order-label small {
+    display: block;
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
+  .zone {
+    padding: var(--space-3) var(--space-2) var(--space-1);
+    color: var(--muted);
+    font-size: var(--text-xs);
+  }
+
   .order-move {
+    flex: none;
+    display: grid;
+    place-items: center;
     min-width: 44px;
     min-height: 44px;
     padding: 0;
@@ -317,7 +432,7 @@
   }
 
   .order-hint {
-    margin-top: var(--space-2);
+    margin: var(--space-2) 0;
     font-size: var(--text-xs);
   }
 

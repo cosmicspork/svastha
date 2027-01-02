@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE } from './helpers'
+import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE, mainNav, openDestination } from './helpers'
 
 /** Visit the "Your people" screen, set a display name, and return this
  * identity's exchange code. Leaves the page on that screen. */
@@ -98,13 +98,13 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
   await pageB.getByTestId('person-chip').click()
   await pageB.locator('[data-testid^="open-person-"]').filter({ hasText: 'Alex' }).click()
   await expect(pageB.getByTestId('person-chip')).toHaveAccessibleName(/Alex, read-only/)
-  await pageB.getByTestId('open-timeline').click()
+  await openDestination(pageB, 'Timeline')
 
   // A's two entries render read-only on B's device, with no log bar. Both
   // arrive via the same background shared pull, so wait for a single mounted
   // view to show both rather than sampling a mid-pull snapshot.
   await personEntriesVisible(pageB, ownerEdA, ['118/76', 'oatmeal'])
-  await expect(pageB.getByTestId('log-vitals')).toHaveCount(0)
+  await expect(mainNav(pageB).getByRole('button', { name: 'Log' })).toHaveCount(0)
 
   // A revokes from the "Your people" screen (where active grants live); B's
   // next shared pull 404s and the person screen goes stale gracefully — it
@@ -174,14 +174,13 @@ test('a scanned share link prefills the confirm box, surviving a locked-vault re
   await contextB.close()
 })
 
-test('the sharing home reaches both audiences: cards with counts, plus the Home chip', async ({
+test('the sharing home reaches both audiences: cards with counts, from the navigation', async ({
   page,
 }) => {
   await onboardViaUI(page)
   await connectRelayViaUI(page)
 
-  await expect(page.getByTestId('nav-share')).toBeVisible()
-  await page.getByTestId('nav-share').click()
+  await openDestination(page, 'Sharing')
   await expect(page).toHaveURL(/#\/share$/)
 
   await expect(page.getByTestId('card-people')).toBeVisible()

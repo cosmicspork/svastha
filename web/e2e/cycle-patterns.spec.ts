@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { onboardViaUI } from './helpers'
+import { onboardViaUI, openDestination } from './helpers'
 
 // The cycle overview in Patterns, end to end: seed real signed cycle events
 // through the same logEvent append path the log form will use (the form lands
@@ -25,7 +25,7 @@ test('Patterns shows the cycle Day-N headline and a band over seeded cycles', as
     ])
   })
 
-  await page.getByTestId('nav-correlate').click()
+  await openDestination(page, 'Patterns')
 
   await expect(page.getByTestId('cycle-stats')).toBeVisible()
   await expect(page.getByTestId('cycle-day')).toHaveText(/Day \d+/)

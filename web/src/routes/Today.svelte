@@ -272,17 +272,6 @@
         </section>
       {/if}
     {/if}
-
-    <!-- Until the navigation (#250) carries these on every screen, this is the
-         way to them. -->
-    <nav class="btns links" aria-label={ed ? 'This record' : 'Your record'}>
-      <button onclick={() => navigate(ed ? `#/person/${ed}/timeline` : '#/timeline')} data-testid="open-timeline">Timeline</button>
-      <button onclick={() => navigate(ed ? `#/person/${ed}/summary` : '#/summary')} data-testid="open-summary">Summary</button>
-      {#if !ed}
-        <button onclick={() => navigate('#/correlate')} data-testid="nav-correlate">Patterns</button>
-        <button onclick={() => navigate('#/share')} data-testid="nav-share">Sharing</button>
-      {/if}
-    </nav>
   </div>
 {/if}
 
@@ -317,10 +306,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-  }
-
-  .links {
-    margin-top: var(--space-6);
   }
 
   .invite {

@@ -92,7 +92,7 @@
   // The owner's concept status/name curation, loaded once. `status:` records
   // decide which meds are past (excluded by default), and both namespaces are
   // narrowed to the in-scope concepts and carried in the bundle so the recipient
-  // sees the same Current/Past + Active/Resolved grouping and name overrides.
+  // sees the same Current/Stopped + Active/Resolved grouping and name overrides.
   let curationRecords = $state<SignedCurationRecord[]>([])
   // Event ids the owner has hidden; see `visible` below.
   let hiddenIds = $state<Set<string>>(new Set())
@@ -120,7 +120,7 @@
   )
   // Past (inactive) medications are excluded by default — the default share is
   // a current-only med list. Turning this on includes their events and rides
-  // their status records along so the recipient groups them as Past.
+  // their status records along so the recipient groups them as Stopped.
   const initialIncludePastMeds = presetIncludePastMeds === true
   let includePastMeds = $state(initialIncludePastMeds)
   let expiryDays = $state<number>(DEFAULT_EXPIRY_DAYS)
@@ -569,11 +569,11 @@
             <span class="optin-text">
               <span class="optin-name">
                 <span class="glyph">{CATEGORY_META.med.glyph}</span>
-                Include past medications
+                Include stopped medications
               </span>
               <span class="optin-sub muted"
                 >{includePastMeds
-                  ? 'Past meds are grouped separately for the reader.'
+                  ? 'Stopped medications are grouped separately for the reader.'
                   : 'Only current medications are shared.'}</span
               >
             </span>

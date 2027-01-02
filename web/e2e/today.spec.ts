@@ -3,6 +3,7 @@ import {
   RELAY,
   connectRelayViaUI,
   logBP,
+  mainNav,
   onboardViaUI,
   openLog,
   restoreViaUI,
@@ -92,8 +93,8 @@ test("someone else's Today is theirs, with nothing to write with", async ({ page
   await expect(page.getByTestId('today')).toContainText('Read-only')
   await expect(page.getByTestId('today-tile-hr')).toContainText('61')
   await expect(page.getByTestId('today-tile-bp')).toHaveCount(0)
-  await expect(page.getByTestId('fab')).toHaveCount(0)
-  await expect(page.getByTestId('nav-share')).toHaveCount(0)
+  await expect(mainNav(page).getByRole('link', { name: 'Today', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(mainNav(page).getByRole('button', { name: 'Log' })).toHaveCount(0)
 
   await page.getByTestId('person-chip').click()
   await page.getByTestId('open-own').click()
