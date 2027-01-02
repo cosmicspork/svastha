@@ -10,12 +10,14 @@
   import { inspectFileShare, openWithPassphrase } from '../lib/fileShare'
   import { statusMapFrom, nameMapFrom, regimenMapFrom, allergyMapFrom, priorityMapFrom, targetMapFrom } from '../lib/curation'
   import { buildSummary } from '../lib/summary'
+  import { Icon } from '@svastha/ui/svelte'
   import { fingerprint } from '../lib/exchange'
   import { base64ToBytes } from '../lib/base64'
   import { buildTimeline, type TimelineEntry, type AttachmentRef } from '../lib/timeline'
   import { mimeForDocName } from '../lib/provenance'
   import ClinicianSummary from './ClinicianSummary.svelte'
   import PharmacyMedList from './PharmacyMedList.svelte'
+  import WatchedMeasures from './WatchedMeasures.svelte'
   import AttachmentViewer from './AttachmentViewer.svelte'
 
   // null = still loading; the pipeline is wasm-gated, so nothing is shown until
@@ -209,6 +211,9 @@
     network: "Can't reach the record right now. Check your connection and try again.",
   }
 
+  const updatedAt = (iso: string): string =>
+    new Date(iso).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' })
+
   function sharedOn(iso: string): string {
     const d = new Date(iso)
     if (Number.isNaN(d.getTime())) return iso
@@ -291,7 +296,17 @@
     {@const bundle = result.bundle}
     <header class="share-head">
       <h1>Shared medical record</h1>
-      <p class="muted meta" data-testid="share-meta">Shared on {sharedOn(bundle.createdAt)}</p>
+      {#if bundle.live}
+        <div class="live" data-testid="share-live">
+          <Icon name="clock" />
+          <p>
+            <b>Live link.</b> Last updated {updatedAt(bundle.createdAt)}. It is not real-time: it updates when the person
+            who shared it has the app open. Reload the page to check for newer entries. Ends {sharedOn(bundle.live.ends)}.
+          </p>
+        </div>
+      {:else}
+        <p class="muted meta" data-testid="share-meta">Shared on {sharedOn(bundle.createdAt)}</p>
+      {/if}
       <p class="verify" data-testid="share-verify">
         {bundle.verified}
         {bundle.verified === 1 ? 'record' : 'records'} verified · key
@@ -317,6 +332,8 @@
       {/if}
     </header>
 
+    {#if bundle.live}<WatchedMeasures events={bundle.events} priority={priorityMap} targets={targetMap} />{/if}
+
     {#if isMedicationOnlyBundle(bundle.events)}
       <!-- A share scoped to medications is a pharmacy handoff, so it renders as
            one: numbered, dose and directions large, no timeline. Allergies are
@@ -333,6 +350,7 @@
       <ClinicianSummary
         events={bundle.events}
         readonly
+        medicationsFirst={bundle.live !== undefined}
         status={statusMap}
         names={nameMap}
         regimen={regimenMap}
@@ -416,6 +434,22 @@
 
   .share-head {
     margin-bottom: var(--space-5);
+  }
+
+  .live {
+    display: flex;
+    gap: var(--space-3);
+    margin: var(--space-3) 0;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--action-muted);
+  }
+
+  .live p {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
   }
 
   .share-head h1 {

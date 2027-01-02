@@ -11,7 +11,8 @@ import { resealVaultKey } from './keyvault'
 import { fromHex } from './hex'
 import { WasmKeyring, verify_message } from './svastha'
 import { KeyringBlobKey, isKeyringContainer } from './keyring'
-import { syncInit } from './sync'
+import { setOnCaughtUp, syncInit } from './sync'
+import { refreshLiveLinks } from './liveShare'
 import { configureSharing, handleIncomingKeyHandoff } from './shared'
 import { configureMailbox } from './mailbox'
 import { reassertPushOnStart } from './push'
@@ -98,6 +99,7 @@ export async function connectRelay(relay: RelayClient): Promise<void> {
   // `{ seal, open }` key; the keyring adapter makes that epoch-aware without any
   // of them changing interface. `relay` and `identity` satisfy the mailbox/share
   // layers' narrower interfaces structurally.
+  setOnCaughtUp(() => void refreshLiveLinks(relay, identity, relay.origin))
   syncInit(relay, new KeyringBlobKey(keyring, identity))
   configureSharing(relay, identity)
   // The mailbox layer routes an incoming `key_handoff` through this handler so a

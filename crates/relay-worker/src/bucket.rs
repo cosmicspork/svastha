@@ -258,19 +258,21 @@ impl ShareStore for BucketStore {
                 .into_send()
                 .await
                 .map_err(failed)?;
-            let mut put = self
+            let put = self
                 .bucket
                 .put(&key, sealed_bundle.clone())
                 .custom_metadata(meta.clone());
-            if let Some(object) = &head {
-                put = put.only_if(Conditional {
+            let put = match &head {
+                Some(object) => put.only_if(Conditional {
                     etag_matches: Some(object.etag()),
                     etag_does_not_match: None,
                     uploaded_before: None,
                     uploaded_after: None,
-                });
-            }
-            if put.execute().into_send().await.map_err(failed)?.is_some() {
+                }),
+                None => put,
+            };
+            let stored = put.execute().into_send().await.map_err(failed)?;
+            if stored.is_some() {
                 return Ok(true);
             }
         }

@@ -50,6 +50,7 @@ export type NotificationKind =
   | 'dictionary-update'
   | 'app-update'
   | 'scopes-notice'
+  | 'live-link-stuck'
   // No longer minted; a device that had a processing node can still hold rows.
   | 'node-reply'
 
@@ -156,7 +157,7 @@ export function deriveProposalNotifications(records: ProposalRecord[]): Notifica
  * stay clear of to unit-test under node (same duplicate-to-avoid-wasm tradeoff
  * sync.ts/attachments.ts make for sha256). Revocation still wins over expiry. */
 export function deriveExpiringShareNotifications(
-  shares: DoctorShareRecord[],
+  shares: Omit<DoctorShareRecord, 'key'>[],
   now: number,
 ): Notification[] {
   const dayMs = 24 * 60 * 60 * 1000
