@@ -19,7 +19,6 @@
     type Draft,
     type DraftTemplate,
   } from '../../lib/drafts'
-  import { onMount } from 'svelte'
   import { loadDocuments } from '../../lib/document-store'
   import { storedVisitText, type ProviderInUse, type ProviderNames } from '../../lib/providers'
   import ProviderField from '../ProviderField.svelte'
