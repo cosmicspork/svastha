@@ -25,6 +25,7 @@
     type OutgoingGrant,
   } from '../../lib/grants'
   import { revokeAndRotate } from '../../lib/keyring'
+  import { adoptRotatedKeyring } from '../../lib/vault'
   import QrScanner from '../../components/QrScanner.svelte'
 
   let relayUrl = $state('')
@@ -149,7 +150,7 @@
         grantees: granteesToReKey(meta, revoke ? revoke.ed : null),
         revoke: revoke ? revoke.ed : null,
       })
-      session.keyring = rotated as unknown as WasmKeyring
+      adoptRotatedKeyring(rotated as unknown as WasmKeyring)
       if (revoke) await removeGrantMeta(revoke.ed)
       confirming = null
       await refresh()

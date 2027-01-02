@@ -11,7 +11,7 @@ import { resealVaultKey } from './keyvault'
 import { fromHex } from './hex'
 import { WasmKeyring, verify_message } from './svastha'
 import { KeyringBlobKey, isKeyringContainer } from './keyring'
-import { syncInit } from './sync'
+import { syncInit, rekey } from './sync'
 import { configureSharing, handleIncomingKeyHandoff } from './shared'
 import { configureMailbox } from './mailbox'
 import { reassertPushOnStart } from './push'
@@ -109,4 +109,12 @@ export async function connectRelay(relay: RelayClient): Promise<void> {
   // on the one app-start effect — Sync.svelte's manual "Connect" also lands
   // here. A no-op when the user has push off or no subscription exists.
   void reassertPushOnStart(relay)
+}
+
+/** Adopt the keyring a rotation returned. The sync engine holds its own key, so
+ * setting `session.keyring` alone would leave every later write in this session
+ * sealed under the epoch the rotation retired. */
+export function adoptRotatedKeyring(keyring: WasmKeyring): void {
+  session.keyring = keyring
+  if (session.identity) rekey(new KeyringBlobKey(keyring, session.identity))
 }

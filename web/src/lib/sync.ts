@@ -968,6 +968,12 @@ export function syncInit(relay: BlobClient, key: SealKey): void {
   startEventStream(relay)
 }
 
+/** Seal and open through `key` from now on: a rotation has replaced the keyring
+ * the running engine was started with. */
+export function rekey(key: SealKey): void {
+  if (relayClient) vaultKey = key
+}
+
 /** Stop the engine and forget the relay/vault key — called on lock/logout. */
 export function syncTeardown(): void {
   relayClient = null

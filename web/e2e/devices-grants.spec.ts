@@ -105,6 +105,38 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
   await logFood(pageA, 'post-rotation-apple')
   await waitForPushed(pageA)
 
+  // The relay's refusal is not the only thing in B's way: hand B the ciphertext
+  // directly, as a relay that ignored the revocation would, and the keyring B
+  // kept must not open it.
+  const sealed = await pageA.evaluate(async () => {
+    const { getAll } = await import('/src/lib/db.ts')
+    const { session } = await import('/src/lib/session.svelte.ts')
+    const { RelayClient } = await import('/src/lib/relay.ts')
+    const { get } = await import('/src/lib/db.ts')
+    const events = await getAll<{ event: { id: string; kind: string } }>('events')
+    const food = events.find((e) => e.event.kind === 'nutrition_intake')!
+    const relay = new RelayClient((await get<string>('prefs', 'relayUrl'))!, session.identity!)
+    const id = `ev-${food.event.id}`
+    return { id, bytes: Array.from((await relay.getBlob(id))!) }
+  })
+  const opened = await pageB.evaluate(
+    async ({ id, bytes, owner }) => {
+      const { session } = await import('/src/lib/session.svelte.ts')
+      const { getShare } = await import('/src/lib/shared.ts')
+      const { WasmKeyring } = await import('/src/lib/svastha.ts')
+      const { fromHex } = await import('/src/lib/hex.ts')
+      const ring = WasmKeyring.from_bytes(fromHex((await getShare(owner))!.wrappedKeyHex))
+      try {
+        ring.open_blob(session.identity!, id, new Uint8Array(bytes))
+        return true
+      } catch {
+        return false
+      }
+    },
+    { ...sealed, owner: ownerEdA },
+  )
+  expect(opened).toBe(false)
+
   // B's next pull 404s (grant revoked): the share goes stale, keeps what already
   // synced (120/80), and never receives the post-rotation entry. The awaited
   // pull makes the never-receives assertion below sound: the pull has finished.
