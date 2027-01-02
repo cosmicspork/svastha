@@ -100,6 +100,12 @@ interface SharedEventRow {
   event: StoredEvent
 }
 
+/** What the owner still gives us. Nothing once the grant is gone: the statement
+ * that closed the role went with it, so the last one read here still says open. */
+export function standingAccess(share: Share): Access | undefined {
+  return share.stale ? undefined : share.access
+}
+
 export function listShares(): Promise<Share[]> {
   return getAll<Share>('shares')
 }

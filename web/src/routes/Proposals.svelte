@@ -19,6 +19,7 @@
     type ProposalRecord,
     type ProposalDraft,
   } from '../lib/proposals'
+  import { getGrantMeta } from '../lib/grants'
   import { pullMailbox, resolveProposalIfDone } from '../lib/mailbox'
   import ProposalDraftRow from '../components/ProposalDraftRow.svelte'
   import Sheet from '../components/Sheet.svelte'
@@ -100,11 +101,16 @@
     for (const [fromEd] of groupByProposer($pendingProposals)) {
       if (labels[fromEd] !== undefined) continue
       labels[fromEd] = fingerprint(fromEd) // provisional until the directory answers
-      void getProposer(fromEd).then((p) => {
-        if (p?.label) labels = { ...labels, [fromEd]: p.label }
+      void nameFor(fromEd).then((label) => {
+        if (label) labels = { ...labels, [fromEd]: label }
       })
     }
   })
+
+  /** The name the owner gave them when sharing, or an enrolled node's label. */
+  async function nameFor(ed: string): Promise<string | undefined> {
+    return (await getGrantMeta())[ed]?.label || (await getProposer(ed))?.label
+  }
 
   function proposedFor(record: ProposalRecord, draft: ProposalDraft) {
     return {
@@ -189,13 +195,11 @@
 
 {#if groups.length === 0}
   <p class="muted" data-testid="proposals-empty">
-    No proposals waiting. When a device or caregiver you've granted access suggests entries drawn
-    from your records, they'll appear here for you to review and sign.
+    Nothing waiting. Entries read from your photos, and entries your contributors suggest, wait here for you.
   </p>
 {:else}
   <p class="intro muted">
-    Draft entries suggested by a device or person you've granted access. Nothing is added to your
-    record until you approve it — approving signs the entry with your own key.
+    Nothing joins your record until you approve it. Approving signs the entry with your own key.
   </p>
 
   {#each groups as [fromEd, records] (fromEd)}
@@ -204,7 +208,7 @@
       <header class="phead">
         <div class="who">
           <span class="plabel"
-            >{localEds.has(fromEd) ? 'This device' : (labels[fromEd] ?? fingerprint(fromEd))}</span
+            >{localEds.has(fromEd) ? 'This device' : `Suggested by ${labels[fromEd] ?? fingerprint(fromEd)}`}</span
           >
           <span class="fp data muted" data-testid="proposer-fingerprint">{fingerprint(fromEd)}</span>
         </div>

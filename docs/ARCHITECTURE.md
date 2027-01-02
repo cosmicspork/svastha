@@ -659,11 +659,20 @@ What this gives up: nothing is read or answered while the app is closed, each
 device needs its own endpoint credential, and a household has no shared
 answerer.
 
-The proposal path does not depend on who proposes. A granted identity can
-deposit proposals through the mailbox, and the owner reviews them in the same
-inbox; the contributor role
-([#255](https://github.com/cosmicspork/svastha/issues/255)) builds on that. The
-mailbox kinds only the node used still decode and are ignored, so an old message
+The proposal path does not depend on who proposes. A **contributor** logs through
+the ordinary forms on a record shared with them, and the app seals each save to
+the owner as a proposal instead of writing it. The owner's device checks the role
+on arrival, not just the contributor's app on sending: a relay lets any identity
+deposit into any mailbox, so the check that counts is the one the owner's own
+signed statement decides. What passes waits in the same inbox as a page read on
+the device, and the owner stays the only writer of the record.
+
+Two limits follow from the mailbox. An item holds 4 KiB, so a page cannot be
+suggested. And an owner's device needs the contributor's X25519 key to answer,
+which only the device that made the grant holds: approving on another one still
+reaches the contributor, as the entry itself, but a rejection made there does not.
+
+The mailbox kinds only the node used still decode and are ignored, so an old message
 cannot wedge a client.
 
 ## Web (`web`)

@@ -4,27 +4,39 @@
   import { CATEGORY_META } from '../lib/category'
   import { loadLogOrder } from '../lib/log-order'
   import type { LogKind } from '../lib/log-kinds'
+  import { suggestKinds } from '../lib/log-target'
+  import { fingerprint } from '../lib/exchange'
+  import type { Share } from '../lib/shared'
   import Sheet from './Sheet.svelte'
 
-  let { onclose }: { onclose: () => void } = $props()
+  // With `share`, for suggesting entries to the person whose record it is.
+  let { onclose, share }: { onclose: () => void; share?: Share } = $props()
 
   // Nothing is drawn until the order is known: a kind that moved as it loaded
   // would do so under a thumb already on its way down.
   let order = $state<{ kinds: LogKind[]; custom: boolean } | null>(null)
   onMount(async () => {
-    order = await loadLogOrder()
+    const own = await loadLogOrder()
+    const allowed = share && suggestKinds(share)
+    order = allowed ? { ...own, kinds: own.kinds.filter((k) => allowed.includes(k)) } : own
   })
 
   function pick(kind: string) {
     onclose()
-    navigate(`#/log/${kind}`)
+    navigate(share ? `#/person/${share.ownerEd}/log/${kind}` : `#/log/${kind}`)
   }
 </script>
 
 <Sheet {onclose}>
-  <h2>Log</h2>
+  <h2>{share ? `Suggest to ${share.label || fingerprint(share.ownerEd)}` : 'Log'}</h2>
   {#if order}
-    <p class="muted">{order.custom ? 'In your own order.' : 'What you log most comes first.'}</p>
+    <p class="muted">
+      {#if share}
+        They approve each entry before it joins their record.
+      {:else}
+        {order.custom ? 'In your own order.' : 'What you log most comes first.'}
+      {/if}
+    </p>
     <div class="kinds" role="group" aria-label="What to log">
       {#each order.kinds as { kind, label, category, glyph } (kind)}
         <button

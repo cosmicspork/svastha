@@ -30,6 +30,7 @@
   } from '../../lib/grants'
   import { categoriesText, DEFAULT_CATEGORIES, ownRoles, ROLES, withList, type Access, type Role } from '../../lib/roles'
   import { KeyringBlobKey, revokeAndRotate } from '../../lib/keyring'
+  import { dropUncovered } from '../../lib/mailbox'
   import { adoptRotatedKeyring } from '../../lib/vault'
   import Avatar from '../../components/Avatar.svelte'
   import QrScanner from '../../components/QrScanner.svelte'
@@ -172,6 +173,7 @@
     try {
       const key = new KeyringBlobKey(session.keyring, session.identity)
       await changeRole({ relay, identity: session.identity, key }, changing.ed, role, $state.snapshot(categories))
+      await dropUncovered()
       enrollDone = `Saved. ${shown}'s app follows the next time it syncs.`
       leave()
       await refresh()
@@ -237,6 +239,7 @@
       if (revoke) {
         const key = new KeyringBlobKey(session.keyring, session.identity)
         await closeRole({ relay, identity: session.identity, key }, revoke.ed)
+        await dropUncovered()
       }
       const rotated = await revokeAndRotate({
         relay,

@@ -649,9 +649,15 @@ without breaking an older reader. None of it is signed or hashed by the envelope
 - `proposal` — `{ proposals: [ { event, source_blob?, method?, model? } … ] }`,
   each `event` an **unsigned but schema-valid** draft the owner signs on approval
   (stamping `proposed`, with `by` = the envelope `from`). The proposer is the
-  envelope `from`, not repeated per draft.
+  envelope `from`, not repeated per draft. An owner files only what the sender's
+  role statement in force lets them suggest: role `contributor`, open, and the
+  entry's category among its `categories`. It drops every other draft unanswered,
+  including one still waiting when the role changes, and one whose `id` is not its
+  content id. An **empty** `proposals` list deposited under the mailbox item id of
+  an earlier proposal, by the same `from`, withdraws that proposal.
 - `proposal_result` — `{ proposal_id, accepted: [id…], rejected: [id…] }`: the
-  owner's decision echoed to the proposer (event content ids).
+  owner's decision echoed to the proposer (event content ids). The proposer acts
+  on one only when its `from` is the owner the proposal went to.
 - `admin_cmd` — `{ command }`, `admin_reply` — `{ in_reply_to, ok, detail? }`,
   and `chat_msg` — `{ role, text, citations: [event_id…] }`: **retired.** They
   carried administration and questions for the processing node, which no longer exists

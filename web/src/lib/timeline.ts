@@ -143,18 +143,20 @@ function formatVitals(
   const diastolic = events.find((e) => e.code?.code === BP_DIASTOLIC.code)
   const parts: { label: string; value: string }[] = []
 
-  if (systolic && diastolic) {
+  const paired = systolic && diastolic
+  if (paired) {
     const s = quantityOf(systolic)
     const d = quantityOf(diastolic)
     if (s && d) parts.push({ label: 'Blood pressure', value: `${s.value}/${d.value} ${s.unit}`.trim() })
   }
   for (const e of events) {
-    if (e === systolic || e === diastolic) continue
+    if (paired && (e === systolic || e === diastolic)) continue
     const q = quantityOf(e)
     if (!q) continue
     parts.push({
       label:
-        vitalName(e.code) ??
+        // Half a blood pressure by itself has to say which half.
+        (e === systolic ? BP_SYSTOLIC.display : e === diastolic ? BP_DIASTOLIC.display : vitalName(e.code)) ??
         e.code?.display ??
         resolveDisplay(nameIndex, e.code, dictionary) ??
         'Vital',
@@ -573,8 +575,17 @@ export function describeEvent(
   event: Ev,
   dictionary: Map<string, string> = new Map(),
 ): { label: string; value: string; hint?: string } {
-  const nameIndex = buildCodeNameIndex([{ event } as StoredEvent])
-  const { label, value, hint } = formatGroup(categorize(event), [event], nameIndex, dictionary)
+  return describeEvents([event], dictionary)
+}
+
+/** The same for entries of one category and moment: a blood pressure reads as
+ * one reading, not two. */
+export function describeEvents(
+  events: Ev[],
+  dictionary: Map<string, string> = new Map(),
+): { label: string; value: string; hint?: string } {
+  const nameIndex = buildCodeNameIndex(events.map((event) => ({ event }) as StoredEvent))
+  const { label, value, hint } = formatGroup(categorize(events[0]), events, nameIndex, dictionary)
   return { label, value, hint }
 }
 

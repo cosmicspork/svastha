@@ -17,6 +17,8 @@ export interface StoredEvent {
     effective_at: string | null
     value: EventValue | null
     provenance: { source: string; source_doc: string | null }
+    /** Set when the owner approved this from a suggestion or a page read. */
+    proposed?: ProposedProvenance
   }
   author: string
   signature: string

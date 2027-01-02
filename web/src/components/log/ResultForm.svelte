@@ -19,6 +19,9 @@
     type TestChoice,
     type ResultUnit,
   } from '../../lib/results'
+  import { getLogTarget } from '../../lib/log-target'
+  import SentSheet from './SentSheet.svelte'
+  import TargetNote from './TargetNote.svelte'
   import AttachmentPicks from './AttachmentPicks.svelte'
 
   // Usable before the record and dictionary have loaded, and if they fail to.
@@ -41,11 +44,14 @@
   let navTimer: ReturnType<typeof setTimeout> | undefined
   onDestroy(() => clearTimeout(navTimer))
 
+  const target = getLogTarget()
+  let sent = $state(false)
+
   async function load(): Promise<void> {
     const [events, priorities, names, dictionary, enabled] = await Promise.all([
-      allEvents(),
-      allPriorities(),
-      allNames(),
+      target ? target.events() : allEvents(),
+      target ? new Map() : allPriorities(),
+      target ? new Map<string, string>() : allNames(),
       loadDictionaryIndex(),
       isEnabled(),
     ])
@@ -105,6 +111,11 @@
     saving = true
     error = ''
     try {
+      if (target) {
+        await target.save([draft])
+        sent = true
+        return
+      }
       // Bytes before events, so a device that pulls the event can already fetch
       // what it points at.
       const captured = []
@@ -146,8 +157,10 @@
 
 <div class="head">
   <span class="dot" style:background="var(--cat-clinical)"></span>
-  <h1>Add a result</h1>
+  <h1>{target ? `Result for ${target.name}` : 'Add a result'}</h1>
 </div>
+
+{#if target}<TargetNote {target} />{/if}
 
 <div class="stack form">
   {#if test && unit}
@@ -197,11 +210,13 @@
       <p class="error" data-testid="result-date-problem">Choose the day on the report, today or earlier.</p>
     {/if}
 
-    <div class="report">
-      <span class="muted small">Photo or PDF of the report (optional)</span>
-      <AttachmentPicks bind:items bind:processing bind:error testid="result" />
-      <span class="muted small">Saved with this result, under the same date.</span>
-    </div>
+    {#if !target}
+      <div class="report">
+        <span class="muted small">Photo or PDF of the report (optional)</span>
+        <AttachmentPicks bind:items bind:processing bind:error testid="result" />
+        <span class="muted small">Saved with this result, under the same date.</span>
+      </div>
+    {/if}
   {:else}
     <label>
       Search for a test
@@ -238,16 +253,18 @@
 
 <div class="action-bar">
   <div class="action-bar-inner">
-    <button type="button" class="ghost" onclick={() => navigate('#/')} data-testid="log-cancel">Cancel</button>
-    <button
-      type="button"
-      class="tonal"
-      disabled={!draft || saving || processing}
-      onclick={() => save(true)}
-      data-testid="save-another"
-    >
-      Save & another
-    </button>
+    <button type="button" class="ghost" onclick={() => navigate(target ? `#/person/${target.ed}` : '#/')} data-testid="log-cancel">Cancel</button>
+    {#if !target}
+      <button
+        type="button"
+        class="tonal"
+        disabled={!draft || saving || processing}
+        onclick={() => save(true)}
+        data-testid="save-another"
+      >
+        Save & another
+      </button>
+    {/if}
     <button
       type="button"
       class="primary"
@@ -255,10 +272,20 @@
       onclick={() => save(false)}
       data-testid="save"
     >
-      Save result
+      {target ? `Send to ${target.name}` : 'Save result'}
     </button>
   </div>
 </div>
+
+{#if target && sent}
+  <SentSheet
+    {target}
+    onanother={() => {
+      sent = false
+      changeTest()
+    }}
+  />
+{/if}
 
 <style>
   .head {

@@ -1181,6 +1181,18 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'share-role-contributor',
+    area: 'share',
+    route: '/share/people',
+    title: 'Share with someone new as a contributor',
+    act: async (page) => {
+      await byId(page, 'add-someone').click()
+      await byId(page, 'enroll-paste').fill(`svastha1:${'ab12'.repeat(16)}:${'cd34'.repeat(16)}:Devi`)
+      await byId(page, 'role-contributor').click()
+      await shown(page, 'role-effect')
+    },
+  },
+  {
     id: 'share-role-change',
     area: 'share',
     route: '/share/people',
@@ -1252,6 +1264,46 @@ export const STATES: SweepState[] = [
 
   // --- a shared record, read-only ---
   { id: 'person', area: 'person', route: '/person/{ed}', title: "Bailey's Today" },
+  { id: 'person-contributor', area: 'person', route: '/person/{takes}', title: "Devi's Today, who takes suggestions" },
+  {
+    id: 'person-suggestions',
+    area: 'person',
+    route: '/person/{takes}/suggestions',
+    title: 'What you suggested to Devi',
+    act: (page) => shown(page, 'suggestions-decided'),
+  },
+  {
+    id: 'person-suggest-sheet',
+    area: 'person',
+    route: '/person/{takes}',
+    title: 'What you can suggest to Devi',
+    act: async (page) => {
+      await byId(page, 'person-suggest').click()
+      await shown(page, 'log-vitals')
+    },
+  },
+  { id: 'person-suggest', area: 'person', route: '/person/{takes}/log/vitals', title: 'Suggest a reading to Devi' },
+  { id: 'person-suggest-med', area: 'person', route: '/person/{takes}/log/med', title: 'Suggest a dose to Devi' },
+  { id: 'person-suggest-result', area: 'person', route: '/person/{takes}/log/result', title: 'Suggest a result to Devi' },
+  {
+    id: 'person-suggest-sent',
+    area: 'person',
+    route: '/person/{takes}/log/symptom',
+    title: 'Suggestion sent',
+    note: 'Each shot sends a real one, so Your suggestions grows on every run.',
+    act: async (page) => {
+      await byId(page, 'symptom-nausea').click()
+      await byId(page, 'save').click()
+      await shown(page, 'suggestion-sent')
+    },
+  },
+  {
+    id: 'person-suggest-refused',
+    area: 'person',
+    route: '/person/{takes}/log/cycle',
+    title: 'A kind Devi does not take suggestions in',
+    act: (page) => shown(page, 'log-refused'),
+  },
   { id: 'person-timeline', area: 'person', route: '/person/{ed}/timeline', title: "Bailey's timeline" },
   { id: 'person-summary', area: 'person', route: '/person/{ed}/summary', title: "Bailey's summary" },
 

@@ -17,6 +17,8 @@
   import RecordView from './routes/RecordView.svelte'
   import Search from './routes/Search.svelte'
   import Log from './routes/Log.svelte'
+  import PersonLog from './routes/PersonLog.svelte'
+  import PersonSuggestions from './routes/PersonSuggestions.svelte'
   import Settings from './routes/Settings.svelte'
   import SettingsReminders from './routes/settings/Reminders.svelte'
   import SettingsAppearance from './routes/settings/Appearance.svelte'
@@ -145,12 +147,16 @@
   {:else if locked()}
     <Unlock />
   {:else}
-    {#if route.path !== '/log/:kind'}
+    {#if route.path !== '/log/:kind' && route.path !== '/person/:ed/log/:kind'}
       <AppHeader showBack={route.path !== '/'} />
     {/if}
 
     {#if route.path === '/log/:kind'}
       {#key again.count}<Log kind={route.params.kind} />{/key}
+    {:else if route.path === '/person/:ed/log/:kind'}
+      {#key again.count}<PersonLog ed={route.params.ed} kind={route.params.kind} />{/key}
+    {:else if route.path === '/person/:ed/suggestions'}
+      <PersonSuggestions ed={route.params.ed} />
     {:else if route.path === '/timeline'}
       <RecordView view="timeline" />
     {:else if route.path === '/summary'}

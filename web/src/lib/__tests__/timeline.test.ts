@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { buildTimeline } from '../timeline'
+import { buildTimeline, describeEvent, describeEvents } from '../timeline'
 import { dayKey } from '../time'
 import type { StoredEvent } from '../events'
-import { MOOD, MOOD_NOTE, GRATITUDE, CYCLE_START, CYCLE_END, CYCLE_FLOW, CYCLE_CLOTS, LOINC, UCUM } from '../codes'
+import { BP_DIASTOLIC, BP_SYSTOLIC, MMHG, MOOD, MOOD_NOTE, GRATITUDE, CYCLE_START, CYCLE_END, CYCLE_FLOW, CYCLE_CLOTS, LOINC, UCUM } from '../codes'
 
 let nextId = 0
 function ev(partial: Partial<StoredEvent['event']> & { effective_at: string }): StoredEvent {
@@ -545,5 +545,24 @@ describe('buildTimeline: results off one report', () => {
     for (const events of [[diagnosis, result('A', '1')], [result('A', '1'), diagnosis]]) {
       expect(entriesOf(events).map((e) => e.label).sort()).toEqual(['A', 'Asthma'])
     }
+  })
+})
+
+describe('describing half a blood pressure', () => {
+  // What an inbox row holds: each half is approved by itself.
+  const at = '2026-01-01T09:00:00+00:00'
+  const half = (code: typeof BP_SYSTOLIC, value: string) =>
+    ev({ effective_at: at, code, value: { quantity: { value, unit: MMHG } } }).event
+
+  it('says which half it is and the number', () => {
+    expect(describeEvent(half(BP_SYSTOLIC, '150'))).toMatchObject({ label: 'Systolic blood pressure', value: '150 mm[Hg]' })
+    expect(describeEvent(half(BP_DIASTOLIC, '88')).value).toBe('88 mm[Hg]')
+  })
+
+  it('reads as one when both are there', () => {
+    expect(describeEvents([half(BP_SYSTOLIC, '150'), half(BP_DIASTOLIC, '88')])).toMatchObject({
+      label: 'Blood pressure',
+      value: '150/88 mm[Hg]',
+    })
   })
 })

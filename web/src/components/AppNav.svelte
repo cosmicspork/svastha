@@ -5,6 +5,8 @@
   import { navigate, route } from '../lib/router.svelte'
   import { arrange, BACK_TO_OWN, destinationOf, personDestinations, SETTINGS, type Destination } from '../lib/nav'
   import { loadNavPrefs, navPrefs, navSide } from '../lib/navPrefs'
+  import { suggestKinds } from '../lib/log-target'
+  import { getShare, type Share } from '../lib/shared'
   import { pendingProposals } from '../lib/proposals'
   import Sheet from './Sheet.svelte'
   import LogSheet from './LogSheet.svelte'
@@ -22,7 +24,15 @@
     return new URLSearchParams(window.location.hash.split('?')[1]).get('person') ?? undefined
   })
   const here = $derived(destinationOf(route.path))
-  const shown = $derived(person ? personDestinations(person) : arrange($navPrefs).shown)
+  // Read again on each screen, since a pull can change what the owner allows.
+  let share = $state.raw<Share | undefined>()
+  $effect(() => {
+    void route.params
+    if (!person) share = undefined
+    else void getShare(person).then((s) => (share = s))
+  })
+  const suggests = $derived(suggestKinds(share).length > 0)
+  const shown = $derived(person ? personDestinations(person, suggests) : arrange($navPrefs).shown)
   const foot = $derived(person ? [BACK_TO_OWN, SETTINGS] : [SETTINGS])
   const waiting = $derived(!person && $pendingProposals.length > 0)
 
@@ -50,7 +60,7 @@
 
   // A form or a composer fills the bottom of these screens with its own bar,
   // and each has a way out in its header.
-  const showMark = $derived(!['/log/:kind', '/search', '/import'].includes(route.path))
+  const showMark = $derived(!['/log/:kind', '/person/:ed/log/:kind', '/search', '/import'].includes(route.path))
 
   // Hiding Suggestions is the owner's choice, and the mark's dot goes with it:
   // it would point at nothing. The bell still counts what is waiting.
@@ -80,7 +90,7 @@
 {/if}
 
 {#if sheet === 'log'}
-  <LogSheet onclose={() => (sheet = null)} />
+  <LogSheet {share} onclose={() => (sheet = null)} />
 {:else if sheet === 'more'}
   <Sheet onclose={() => (sheet = null)}>
     <h2>More</h2>

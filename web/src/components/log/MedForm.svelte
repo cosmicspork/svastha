@@ -12,6 +12,7 @@
   import { allEvents, templateLabel } from '../../lib/events'
   import { allNames, allRegimens, allStatuses, loadHiddenIds } from '../../lib/curation'
   import { buildSummary, conceptKey, standingKeyForDose } from '../../lib/summary'
+  import { getLogTarget } from '../../lib/log-target'
   import { DOSE_UNITS } from '../../lib/codes'
   import LogShell from './LogShell.svelte'
 
@@ -37,13 +38,17 @@
   let amount = $state('')
   let unitIndex = $state(0)
 
+  const target = getLogTarget()
+
   onMount(async () => {
+    // Someone else's choices come from their record. What they have renamed or
+    // stopped does not travel with a share, and this record's notes are not theirs.
     const [events, status, names, regimen, hiddenIds] = await Promise.all([
-      allEvents(),
-      allStatuses(),
-      allNames(),
-      allRegimens(),
-      loadHiddenIds(),
+      target ? target.events() : allEvents(),
+      target ? undefined : allStatuses(),
+      target ? undefined : allNames(),
+      target ? undefined : allRegimens(),
+      target ? undefined : loadHiddenIds(),
     ])
     const byId = new Map(events.map((se) => [se.event.id, se.event]))
     const { medications } = buildSummary(events, { status, names, regimen, hiddenIds })
@@ -123,7 +128,7 @@
 </script>
 
 <LogShell
-  title="Took a dose"
+  title={target ? 'A dose' : 'Took a dose'}
   category="med"
   {buildDrafts}
   {favoriteLabel}
@@ -132,9 +137,9 @@
   {adaptTemplates}
 >
   <div class="field">
-    Your medications
+    {target ? 'On their record' : 'Your medications'}
     {#if choices.length > 0}
-      <div class="chips" role="group" aria-label="Your medications">
+      <div class="chips" role="group" aria-label={target ? 'Medications on their record' : 'Your medications'}>
         {#each choices as choice (choice.key)}
           <button
             type="button"
@@ -149,7 +154,9 @@
       </div>
     {:else}
       <span class="hint muted" data-testid="dose-no-meds">
-        Medications you take show up here — add them on the Medications page.
+        {target
+          ? 'No medications that you can see.'
+          : 'Medications you take show up here — add them on the Medications page.'}
       </span>
     {/if}
   </div>
