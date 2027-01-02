@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { heldName } from '../../lib/held.svelte'
   import { onDestroy, onMount } from 'svelte'
   import { navigate } from '../../lib/router.svelte'
   import { dayKey, toLocalIso } from '../../lib/time'
@@ -45,6 +46,7 @@
   onDestroy(() => clearTimeout(navTimer))
 
   const target = getLogTarget()
+  const whose = $derived(target?.name ?? heldName())
   let sent = $state(false)
 
   async function load(): Promise<void> {
@@ -159,10 +161,10 @@
 
 <div class="head">
   <span class="dot" style:background="var(--cat-clinical)"></span>
-  <h1>{target ? `Result for ${target.name}` : 'Add a result'}</h1>
+  <h1>{whose ? `Result for ${whose}` : 'Add a result'}</h1>
 </div>
 
-{#if target}<TargetNote {target} />{/if}
+<TargetNote {target} />
 
 <div class="stack form">
   {#if test && unit}

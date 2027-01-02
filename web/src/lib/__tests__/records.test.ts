@@ -173,6 +173,45 @@ describe('keeping records apart', () => {
   })
 })
 
+describe('leaving a page', () => {
+  it('waits for a save of several writes to finish', async () => {
+    const { p } = await device()
+    let done = false
+    const saving = (async () => {
+      for (let i = 0; i < 20; i++) await p.events.logEvent([meal(`bite ${i}`)])
+      done = true
+    })()
+    await p.db.writesSettled()
+    expect(done).toBe(true)
+    await saving
+  })
+})
+
+describe('push, which the browser gives every record as one', () => {
+  const sub = () => {
+    const unsubscribe = vi.fn(async () => true)
+    return { manager: { getSubscription: async () => ({ endpoint: 'https://push.example/1', unsubscribe }) }, unsubscribe }
+  }
+  const relay = { deletePushSubscription: vi.fn(async () => {}) }
+
+  it('stays for another record when one turns it off, and goes with the last', async () => {
+    const { before, next } = await two()
+    await before.db.put('prefs', true, 'pushEnabled')
+    const { disablePush, isPushEnabledPref } = await import('../push')
+    expect(await next.db.currentDb()).not.toBe('svastha')
+    await next.db.put('prefs', true, 'pushEnabled')
+    const theirs = sub()
+    await disablePush(theirs.manager as never, relay as never)
+    expect(await isPushEnabledPref()).toBe(false)
+    expect(theirs.unsubscribe).not.toHaveBeenCalled()
+    expect(relay.deletePushSubscription).toHaveBeenCalled()
+    await before.db.put('prefs', false, 'pushEnabled')
+    const last = sub()
+    await disablePush(last.manager as never, relay as never)
+    expect(last.unsubscribe).toHaveBeenCalled()
+  })
+})
+
 describe('the list of records', () => {
   it('names each, and the one that is open', async () => {
     const { next, db } = await two()

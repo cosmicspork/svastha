@@ -5,6 +5,7 @@
   import { passkeysSupported, authenticate, PasskeyNotSupportedError, PasskeyCeremonyError } from '../lib/passkey'
   import { setSession } from '../lib/session.svelte'
   import { get } from '../lib/db'
+  import { listRecords, openRecord } from '../lib/records'
   import Sheet from '../components/Sheet.svelte'
   import { Mark } from '@svastha/ui/svelte'
 
@@ -15,6 +16,10 @@
   let busy = $state(false)
   let input = $state<HTMLInputElement>()
   let showForgotSheet = $state(false)
+
+  // With several records here: the one this opens, and all a fresh start wipes.
+  let opens = $state('')
+  let wiped = $state<string[]>([])
 
   let pubkeyHex = $state<string>()
   let hue = $state<'a' | 'b'>('a')
@@ -29,6 +34,8 @@
     pubkeyHex = await get<string>('prefs', 'ed25519-pub')
     const storedHue = await get<'a' | 'b'>('prefs', 'hue')
     if (storedHue) hue = storedHue
+    opens = (await openRecord())?.name ?? ''
+    wiped = (await listRecords()).map((r) => r.name || 'My record')
     if (passkeysSupported()) passkeyCredIds = (await listPasskeys()).map((p) => p.credId)
   })
 
@@ -106,6 +113,8 @@
       ed25519 · {fingerprint(pubkeyHex)} · this device
     </div>
   {/if}
+
+  {#if opens}<p class="opens" data-testid="unlock-record">Opens {opens}'s record</p>{/if}
 
   <form class="stack" onsubmit={submit}>
     <label class="field">
@@ -190,6 +199,11 @@
       This wipes all local data on this device and restores your identity from your seed phrase.
       Continue?
     </p>
+    {#if wiped.length > 1}
+      <p data-testid="wipe-all">
+        <b>Every record on this device goes: {wiped.join(', ')}.</b> Each can only come back from its own seed phrase.
+      </p>
+    {/if}
     <div class="row">
       <button type="button" class="ghost" onclick={() => (showForgotSheet = false)}>Cancel</button>
       <button type="button" class="danger-outline" data-testid="confirm-wipe" onclick={confirmWipe}>
@@ -200,6 +214,12 @@
 {/if}
 
 <style>
+  .opens {
+    margin: 0;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+
   .unlock-body {
     display: flex;
     flex-direction: column;

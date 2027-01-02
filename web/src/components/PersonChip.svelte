@@ -4,6 +4,10 @@
   import { navigate, route } from '../lib/router.svelte'
   import { listShares, type Share } from '../lib/shared'
   import { fingerprint } from '../lib/exchange'
+  import { heldName } from '../lib/held.svelte'
+  import { listRecords, switchTo, type RecordRow } from '../lib/records'
+  import { currentDb } from '../lib/db'
+  import { session } from '../lib/session.svelte'
   import { addsTo } from '../lib/log-target'
   import Avatar from './Avatar.svelte'
   import Sheet from './Sheet.svelte'
@@ -14,12 +18,18 @@
   let ownName = $state('')
   let hue = $state<'a' | 'b'>('a')
 
+  // The other records this device holds. Each opens as a page of its own.
+  let others = $state<RecordRow[]>([])
+  let switching = $state(false)
+
   const ed = $derived(route.path.startsWith('/person/') ? route.params.ed : undefined)
   const person = $derived(shares.find((s) => s.ownerEd === ed))
 
   async function load(): Promise<void> {
     shares = await listShares()
     ownName = (await get<string>('prefs', 'displayName'))?.trim() ?? ''
+    const here = await currentDb()
+    others = (await listRecords()).filter((r) => r.db !== here)
     hue = (await get<'a' | 'b'>('prefs', 'hue')) ?? 'a'
   }
 
@@ -41,6 +51,12 @@
   async function openSheet(): Promise<void> {
     await load()
     open = true
+  }
+
+  async function openOther(r: RecordRow): Promise<void> {
+    if (!session.wrapKey) return
+    switching = true
+    await switchTo(r.db, session.wrapKey)
   }
 
   function pick(hash: string): void {
@@ -71,10 +87,21 @@
           <Avatar name={ownName} {hue} />
           <span class="body">
             <b>{ownName || 'My record'}</b>
-            <span class="muted">Your record{ed ? '' : ', open now'}</span>
+            <span class="muted">{heldName() ? 'You hold this record' : 'Your record'}{ed ? '' : ', open now'}</span>
           </span>
         </button>
       </li>
+      {#each others as r (r.db)}
+        <li>
+          <button type="button" disabled={switching} onclick={() => openOther(r)} data-testid="open-record">
+            <Avatar name={r.name} hue={r.held ? 'b' : 'a'} />
+            <span class="body">
+              <b>{r.name || 'My record'}</b>
+              <span class="muted">{r.held ? 'You hold this record' : 'Your record'}</span>
+            </span>
+          </button>
+        </li>
+      {/each}
       {#each shares as share (share.ownerEd)}
         <li>
           <button
@@ -96,6 +123,9 @@
     </ul>
     <button type="button" class="ghost" onclick={() => pick('#/share/people')} data-testid="manage-sharing">
       Manage sharing
+    </button>
+    <button type="button" class="ghost" onclick={() => pick('#/records/add')} data-testid="add-record">
+      Add a record you hold
     </button>
   </Sheet>
 {/if}

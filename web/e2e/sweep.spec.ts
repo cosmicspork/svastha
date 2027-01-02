@@ -13,7 +13,7 @@ import {
 } from './sweep/manifest'
 import { waitUntilSettled } from './sweep/settle'
 import { mergeManifest, variantKey, writeReport, type StateRecord } from './sweep/report'
-import { seedEmpty, seedVault } from './sweep/seed'
+import { seedEmpty, seedHeld, seedVault } from './sweep/seed'
 import { needsVault, staged, unexpected } from './sweep/stage'
 
 // On-demand sweep of every screen, not a CI test: `just sweep` (see
@@ -180,14 +180,15 @@ test('sweep every screen', async ({ browser, baseURL }) => {
   }
 
   // Onboarded once, when the first state that wants it comes up.
-  let empty: Page | null = null
-  const openEmpty = async (): Promise<Page> => {
-    if (empty) return empty
+  const opened: Partial<Record<'empty' | 'held', Page>> = {}
+  const openOther = async (which: 'empty' | 'held'): Promise<Page> => {
+    const already = opened[which]
+    if (already) return already
     const ctx = await browser.newContext({ baseURL, viewport: SIZES.desktop, deviceScaleFactor: 2 })
     const page = await ctx.newPage()
-    await seedEmpty(page)
+    await (which === 'held' ? seedHeld : seedEmpty)(page)
     listen(page, shooting)
-    return (empty = page)
+    return (opened[which] = page)
   }
 
   const records: StateRecord[] = []
@@ -206,7 +207,7 @@ test('sweep every screen', async ({ browser, baseURL }) => {
       failures: [],
       sweptAt: new Date().toISOString(),
     }
-    const open = state.context === 'empty' ? await openEmpty() : vault
+    const open = state.context === 'empty' || state.context === 'held' ? await openOther(state.context) : vault
     shooting.bucket = b
     for (const size of sizes.filter((s) => !state.sizes || state.sizes.includes(s))) {
       for (const scheme of schemes) {

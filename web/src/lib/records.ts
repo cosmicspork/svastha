@@ -2,7 +2,19 @@
 // one unlock over them all. See docs/ARCHITECTURE.md, "Several records on one
 // device".
 import { BLOOM_ORDER_ON_PREF, BLOOM_ORDER_PREF } from './bloom-order'
-import { currentDb, device, dropRecord, get, recordDb, records, sharedApart, type RecordRow } from './db'
+import {
+  currentDb,
+  device,
+  dropRecord,
+  get,
+  recordDb,
+  records,
+  setNextRecord,
+  sharedApart,
+  writesSettled,
+  type RecordRow,
+} from './db'
+import { leaveKey } from './handoff'
 import { sealRecord, shareUnlock, type UnlockedSession } from './keyvault'
 import { toHex } from './hex'
 import { WasmIdentity } from './svastha'
@@ -39,6 +51,28 @@ export async function renameOpenRecord(name: string): Promise<void> {
   await records.mutate<RecordRow>('records', await currentDb(), (row) => row && { ...row, name })
 }
 
+/** Open another record: a new page, still unlocked where that is possible. What
+ * this page is still writing finishes first, in this page's record. */
+export async function switchTo(db: string, wrapKey: Uint8Array): Promise<void> {
+  const { syncTeardown } = await import('./sync')
+  syncTeardown()
+  await writesSettled()
+  await leaveKey(wrapKey)
+  await setNextRecord(db)
+  history.replaceState(null, '', '#/')
+  location.reload()
+}
+
+/** Whether another record here has push on. The browser holds one subscription
+ * for all of them. */
+export async function othersHavePush(pref: string): Promise<boolean> {
+  const here = await currentDb()
+  for (const { db } of await listRecords()) {
+    if (db !== here && (await recordDb(db).get<boolean>('prefs', pref))) return true
+  }
+  return false
+}
+
 /** Hold another record here, from its seed phrase. Returns its database. The
  * session's `wrapKey` must be replaced with the one returned. */
 export async function addRecord(
@@ -71,7 +105,7 @@ export async function addRecord(
     await to.put('prefs', name, 'displayName')
     await to.put('prefs', 'b', 'hue')
     if (relayUrl) await to.put('prefs', relayUrl, 'relayUrl')
-    await records.put('records', { db, ed, name, added: Date.now() } satisfies RecordRow)
+    await records.put('records', { db, ed, name, added: Date.now(), held: true } satisfies RecordRow)
   } catch (err) {
     await dropRecord(db).catch(() => {})
     throw err

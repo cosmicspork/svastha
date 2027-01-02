@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { renameOpenRecord } from '../../lib/records'
   import { onMount } from 'svelte'
   import { get, put } from '../../lib/db'
   import { navigate } from '../../lib/router.svelte'
@@ -90,6 +91,7 @@
 
   async function saveDisplayName(): Promise<void> {
     await put('prefs', displayName, 'displayName')
+    await renameOpenRecord(displayName.trim())
   }
 
   async function copyCode(): Promise<void> {

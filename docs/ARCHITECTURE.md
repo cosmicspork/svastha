@@ -890,6 +890,16 @@ changes nothing.
 | | Search by meaning: the model and its index |
 | | Other settings, the AI endpoint, its key and the consent to use it |
 
+Switching reloads the page. The service worker holds the device key across it, in
+memory, under a random token only that tab has, for ten seconds at most and for one
+taking (`web/src/lib/handoff.ts`). It is the only key material that worker ever
+has. With no worker, as in the native shell, the next page asks for the unlock.
+
+Only the open record syncs. What a closed one has not sent waits until it is opened.
+Push is the browser's one subscription for all of them, so it stays while any record
+has it on, and records on two different relays cannot both have it. The notification
+is the same neutral line for each.
+
 The consent is separate because agreeing to send one person's pages says nothing
 about another's. Two records on the same relay from one device share an address,
 and a push endpoint if both have push on, so that relay can tell they are together.

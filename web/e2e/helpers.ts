@@ -247,3 +247,25 @@ export async function revokePerson(page: Page, ed: string): Promise<void> {
   await expect(page.getByTestId('rotate-confirm')).toHaveCount(0)
   await expect(page.getByTestId(`grant-${ed}`)).toHaveCount(0)
 }
+
+/** Start a new record held for `name`, which then opens. Returns its words. */
+export async function holdNewRecord(page: Page, name: string): Promise<string[]> {
+  await page.getByTestId('person-chip').click()
+  await page.getByTestId('add-record').click()
+  await page.getByTestId('add-record-name').fill(name)
+  await page.getByTestId('add-record-submit').click()
+  const words = await page.locator('[data-testid^="mnemonic-word-"]').allInnerTexts()
+  await page.getByTestId('wrote-it-down').click()
+  for (const input of await page.locator('[data-testid^="confirm-word-"]').all()) {
+    const n = Number((await input.getAttribute('data-testid'))!.split('-').pop())
+    await input.fill(words[n - 1].trim())
+  }
+  await page.getByTestId('confirm-words-submit').click()
+  return words.map((w) => w.trim())
+}
+
+/** Open another record this device holds. */
+export async function switchRecord(page: Page, name: string): Promise<void> {
+  await page.getByTestId('person-chip').click()
+  await page.getByTestId('open-record').filter({ hasText: name }).click()
+}
