@@ -476,7 +476,8 @@
       margin-top: 0;
     }
 
-    .segments {
+    .segments,
+    .target {
       max-width: var(--read);
     }
   }

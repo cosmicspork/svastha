@@ -423,7 +423,7 @@
       <p class="empty-copy" data-testid="empty-state">
         {readonly
           ? "They haven't logged anything yet."
-          : 'Nothing logged yet. Start with today — tap Log below.'}
+          : 'Nothing logged yet. Start with today — tap Log.'}
       </p>
     {:else}
       {#each shown as day, dayIndex (day.day)}
@@ -451,6 +451,7 @@
               onOpenViewer={(e) => (viewerEntry = e)}
               onOpenSourceDoc={() => openSourceDoc(entry)}
               expanded={detail.isOpen(entry.eventIds[0])}
+              beside={detail.beside}
               onPress={() => detail.press(entry.eventIds[0])}
               onShow={() => detail.show(entry.eventIds[0])}
               measures={readonly ? [] : measuresOf(entry)}

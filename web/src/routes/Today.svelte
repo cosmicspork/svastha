@@ -338,9 +338,9 @@
         <section>
           <div class="heading">
             <h2>Recent symptoms</h2>
-            <span class="muted small">{symptoms.length} in 14 days</span>
             <a href={ed ? `#/person/${ed}/timeline` : '#/symptoms'} data-testid="today-symptoms">{ed ? 'Timeline' : 'Symptom log'}</a>
           </div>
+          {#if symptoms.length > 0}<p class="muted small">{symptoms.length} in 14 days</p>{/if}
           <ul class="list" data-testid="today-symptom-list">
             {#each symptoms.slice(0, SYMPTOMS_SHOWN) as s (s.id)}
               <li>
@@ -422,6 +422,7 @@
   }
 
   .heading a {
+    flex: none;
     margin-left: auto;
   }
 
@@ -580,6 +581,10 @@
     border-radius: var(--radius-lg);
     background: var(--surface);
     text-align: left;
+  }
+
+  .side p {
+    margin: 0 0 var(--space-2);
   }
 
   .list {

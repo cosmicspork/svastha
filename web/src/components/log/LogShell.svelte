@@ -173,7 +173,7 @@
 </form>
 
 <div class="action-bar">
-  <div class="action-bar-inner">
+  <div class="action-bar-inner dock">
     <button type="button" class="ghost" onclick={cancel} data-testid="log-cancel">Cancel</button>
     <button
       type="button"
@@ -257,23 +257,6 @@
     display: flex;
     gap: var(--space-2);
     padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom));
-  }
-
-  @media screen and (min-width: 720px) {
-    .action-bar-inner {
-      max-width: calc(var(--read) + 2 * var(--space-5));
-      margin: 0;
-      padding-left: var(--space-5);
-      padding-right: var(--space-5);
-    }
-  }
-
-  @media screen and (min-width: 1100px) {
-    .action-bar-inner {
-      max-width: calc(var(--read) + 2 * var(--space-6));
-      padding-left: var(--space-6);
-      padding-right: var(--space-6);
-    }
   }
 
   .action-bar-inner .primary {

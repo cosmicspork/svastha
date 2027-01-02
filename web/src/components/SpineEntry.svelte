@@ -21,6 +21,7 @@
     onOpenSourceDoc,
     measures = [],
     expanded,
+    beside,
     onPress,
     onShow,
   }: {
@@ -52,6 +53,8 @@
      * Empty on a shared spine: a measure page reads the owner's own record. */
     measures?: { key: string; name: string }[]
     expanded: boolean
+    /** Details show beside the list, where there is no closing them. */
+    beside: boolean
     onPress: () => void
     /** The row opened something else (the page viewer): show it in the pane too,
      * where there is one. */
@@ -95,7 +98,7 @@
   // point to the same detail/tag toggles the row and `#` button own, with the
   // destructive hide demoted behind an explicit label.
   const actions = $derived<MenuItem[]>([
-    { label: expanded ? 'Hide details' : 'View details', onSelect: onPress },
+    { label: expanded && !beside ? 'Hide details' : 'View details', onSelect: onPress },
     { label: 'Edit tags', onSelect: () => (editingTags = !editingTags) },
     {
       label: 'Hide entry',

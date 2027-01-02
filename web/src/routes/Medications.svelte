@@ -312,6 +312,16 @@
     margin: 0;
   }
 
+  @media screen and (min-width: 720px) {
+    .toolbar {
+      justify-content: flex-end;
+    }
+
+    .page-heading {
+      margin-right: auto;
+    }
+  }
+
   .print-btn {
     display: inline-flex;
     align-items: center;

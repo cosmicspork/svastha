@@ -17,7 +17,7 @@ import { Bloom, Rail } from '@svastha/ui/svelte'
   else chooses one. Each colour is a `light-dark()` pair.
 - `base.css`: the reset, element defaults and shared classes.
 - `layout.css`: the tablet and desktop page layouts, `.md` (a list with its open
-  item beside it) and `.split` (two columns). `breakpoints.ts` has the two widths.
+  item beside it), `.split` (two columns) and `.dock` (a bottom bar's contents). `breakpoints.ts` has the two widths.
 - `fonts.css`: the three faces the tokens name, from the files in `fonts/`.
 - `theme`: `applyTheme('light' | 'dark' | 'system')`. The app stores the choice.
 - `mark`: the fiddlehead as geometry, which the app icons are drawn from too.
