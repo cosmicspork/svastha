@@ -34,6 +34,7 @@ import {
 } from './db'
 import { initSvastha, WasmIdentity, WasmDataKey } from './svastha'
 import { toHex, fromHex } from './hex'
+import { abandonIndexing } from './meaning-store'
 import { deriveKdfBytes, DEFAULT_ITERATIONS, SALT_LEN } from './kdf'
 
 export { deriveKdfBytes, DEFAULT_ITERATIONS }
@@ -498,5 +499,8 @@ export async function removePasskey(credId: string): Promise<void> {
 /** Delete the entire local database — used before a restore-from-seed wipes
  * this device's vault. Irreversible; the caller must confirm with the user. */
 export async function wipe(): Promise<void> {
+  // An index still being built would otherwise reopen the database and write
+  // the old record's vectors into the new one.
+  abandonIndexing()
   await deleteDb()
 }

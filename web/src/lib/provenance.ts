@@ -64,23 +64,43 @@ export function prettyTextForDoc(bytes: Uint8Array, mime: string): PrettyText {
   return { text: text.slice(0, boundary), truncated: true }
 }
 
+/** A name a health system's export generated rather than one a person chose:
+ * an IHE_XDM member (`DOC0001.XML`), a UUID, a long hash, or a bare number. */
+const GENERATED_NAME = /^(doc\d+|\d{6,}|[0-9a-f]{16,}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i
+
+/** A zip member is stored under its full path; only the last part is a name. */
+function fileName(path: string): string {
+  return path.slice(path.lastIndexOf('/') + 1).trim()
+}
+
+function withoutExtension(name: string): string {
+  return name.replace(/\.[a-z0-9]+$/i, '').trim()
+}
+
+/** What to call an imported document where its own name is shown. */
+export function friendlyDocName(path: string): string {
+  const name = fileName(path)
+  const base = withoutExtension(name)
+  if (!GENERATED_NAME.test(base)) return name || 'Imported document'
+  const number = /^doc(\d+)$/i.exec(base)
+  return number ? `Hospital export, document ${Number(number[1])}` : 'Hospital export'
+}
+
 /**
  * Turn a raw provenance `source` token into something a person reads. Stored
- * events carry `source` as 'self' (you logged it), '' (unknown), or
- * `import:<document name>` (mapped from an imported file). The detail panels
- * (timeline entry + search hit) render this instead of the raw token.
+ * events carry `source` as 'self' (you logged it), '' (unknown), 'ocr' (read
+ * from a captured page) or `import:<document name>`. Every view renders this
+ * instead of the raw token, and a token this build does not know gets a plain
+ * phrase rather than being shown as-is.
  */
 export function friendlySource(source: string | null | undefined): string {
   if (!source) return 'Unknown source'
   if (source === 'self') return 'Entered by hand'
   if (source === 'ocr') return 'Read from a page'
   if (source.startsWith('import:')) {
-    // Drop the prefix and a trailing file extension so "import:Mercy Health.xml"
-    // reads as "Imported from Mercy Health".
-    const name = source.slice('import:'.length).replace(/\.[a-z0-9]+$/i, '').trim()
-    return name ? `Imported from ${name}` : 'Imported'
+    const name = withoutExtension(fileName(source.slice('import:'.length)))
+    if (!name) return 'Imported'
+    return GENERATED_NAME.test(name) ? 'Imported from a hospital export' : `Imported from ${name}`
   }
-  // An unrecognised source (e.g. a future node/proposal origin) shows as-is
-  // rather than being hidden — honesty over prettiness.
-  return source
+  return 'From another source'
 }

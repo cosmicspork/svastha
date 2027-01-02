@@ -2,8 +2,8 @@
 // its regimen, and the exact-key duplicate rule.
 import { describe, expect, it } from 'vitest'
 import { buildSummary, conceptKey } from '../summary'
-import { standingMedDraft, type EventKind, type EventValue } from '../drafts'
-import { planAddMedication, type AddMedicationFields } from '../addMedication'
+import { doseDraft, standingMedDraft, type Draft, type EventKind, type EventValue } from '../drafts'
+import { planAddMedication, takenMedication, type AddMedicationFields } from '../addMedication'
 import { RXNORM, type Code } from '../codes'
 import { toLocalIso } from '../time'
 import type { StoredEvent } from '../events'
@@ -128,5 +128,113 @@ describe('planAddMedication', () => {
 
   it('accepts a start of today', () => {
     expect(planAddMedication(fields({ started: '2026-07-15' }), [], now).kind).toBe('add')
+  })
+})
+
+describe('adding a medication picked from the dictionary', () => {
+  const now = new Date(NOW)
+  const code: Code = { system: RXNORM, code: '198440', display: 'acetaminophen 500 MG Oral Tablet' }
+  const picked: AddMedicationFields = {
+    name: 'acetaminophen 500 MG Oral Tablet',
+    code,
+    dose: '',
+    schedule: '',
+    route: '',
+    as_needed: false,
+    started: '',
+  }
+  const rowsOf = (events: StoredEvent[], stopped: string[] = []) =>
+    buildSummary(events, { now: NOW, status: new Map(stopped.map((k) => [k, 'inactive' as const])) }).medications
+
+  it('writes the code and its name, and no text value', () => {
+    const plan = planAddMedication(picked, [], now)
+    expect(plan.kind === 'add' && plan.draft).toEqual({
+      kind: 'medication_statement',
+      code,
+      effective_at: toLocalIso(now),
+      value: null,
+    })
+  })
+
+  it.each([
+    ['as it is', RXNORM],
+    ['under its OID', 'urn:oid:2.16.840.1.113883.6.88'],
+  ])('finds the same code already on the list, recorded %s', (_label, system) => {
+    const rows = rowsOf([statement({ code: { system, code: '198440', display: 'Tylenol' } })])
+    const plan = planAddMedication(picked, rows, now)
+    expect(plan.kind === 'existing' && plan.row.label).toBe('Tylenol')
+  })
+
+  it.each([
+    ['the same number in another system', { code: { system: 'http://hl7.org/fhir/sid/ndc', code: '198440' } }],
+    ['the same words as free text', { text: 'acetaminophen 500 MG Oral Tablet' }],
+  ])('does not take %s for the same medication', (_label, identity) => {
+    expect(planAddMedication(picked, rowsOf([statement(identity)]), now).kind).toBe('add')
+  })
+
+  it('makes a stopped one current again only where the new statement joins it', () => {
+    const joins = statement({ code })
+    const beside = statement({ code: { ...code, system: 'urn:oid:2.16.840.1.113883.6.88' } })
+    const plans = [joins, beside].map((e) => planAddMedication(picked, rowsOf([e], [conceptKey(e.event)]), now))
+    expect(plans.map((p) => p.kind === 'add' && p.reactivate)).toEqual([true, false])
+  })
+})
+
+describe('adding a medication from its logged doses', () => {
+  const now = new Date(NOW)
+  const blank: AddMedicationFields = { name: '', dose: '', schedule: '', route: '', as_needed: false, started: '' }
+  const signed = (draft: Draft) =>
+    ev({ kind: draft.kind, code: draft.code, value: draft.value, effective_at: draft.effective_at })
+  const takenFrom = (events: StoredEvent[], options: Parameters<typeof buildSummary>[1] = {}) => {
+    const row = buildSummary(events, { now: NOW, ...options }).takenRecently[0]
+    return takenMedication(row, events)!
+  }
+
+  // Inputs picked to break the link: anything that rewrites what the dose holds
+  // on the way into the statement leaves the doses behind under a second row.
+  it.each([
+    ['free text', { text: 'ibuprofen' }],
+    ['free text with stray spaces', { text: ' Ibuprofen  200 ' }],
+    ['free text holding the key separator', { text: 'D3|K2' }],
+    ['a code with a name', { code: { system: RXNORM, code: '5640', display: 'ibuprofen' } }],
+    ['a code with no name', { code: { system: RXNORM, code: '5640' } }],
+    ['a code under its OID', { code: { system: 'urn:oid:2.16.840.1.113883.6.88', code: '5640' } }],
+  ])('links the doses already logged, with no duplicate, for %s', (_label, identity) => {
+    const doses = [signed(doseDraft(identity, ago(2))), signed(doseDraft(identity, ago(5)))]
+    const plan = planAddMedication(blank, [], now, takenFrom(doses))
+    expect(plan.kind).toBe('add')
+    if (plan.kind !== 'add') return
+
+    const after = buildSummary([...doses, signed(plan.draft)], { now: NOW })
+    expect(after.takenRecently).toEqual([])
+    expect(after.medications).toHaveLength(1)
+    expect(after.medications[0].key).toBe(plan.key)
+    expect(after.medications[0].usage).toContain('Used 2×')
+  })
+
+  it('ignores a typed name, which could only break the link', () => {
+    const taken = takenFrom([signed(doseDraft({ text: 'ibuprofen' }, ago(1)))])
+    const plan = planAddMedication({ ...blank, name: 'Ibuprofen' }, [], now, taken)
+    expect(plan.kind === 'add' && plan.draft.value).toEqual({ text: 'ibuprofen' })
+  })
+
+  it('makes it current again when its name was marked as stopped earlier', () => {
+    const doses = [signed(doseDraft({ text: 'ibuprofen' }, ago(1)))]
+    const status = new Map([['medication_statement||ibuprofen', 'inactive' as const]])
+    const plan = planAddMedication(blank, [], now, takenFrom(doses, { status }))
+    expect(plan.kind === 'add' && plan.reactivate).toBe(true)
+  })
+
+  it('keeps details already saved that the sheet has no field for', () => {
+    const doses = [signed(doseDraft({ text: 'ibuprofen' }, ago(1)))]
+    const regimen = new Map([['medication_statement||ibuprofen', { dose: '200 mg', prescriber: 'Dr. Rivera' }]])
+    const plan = planAddMedication({ ...blank, dose: '400 mg' }, [], now, takenFrom(doses, { regimen }))
+    expect(plan.kind === 'add' && plan.regimen).toEqual({ dose: '400 mg', prescriber: 'Dr. Rivera' })
+  })
+
+  it('offers nothing for a dose that names no medication', () => {
+    const doses = [ev({ kind: 'medication_dose', effective_at: ago(1) })]
+    const row = buildSummary(doses, { now: NOW }).takenRecently[0]
+    expect(takenMedication(row, doses)).toBeNull()
   })
 })

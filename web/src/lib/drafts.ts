@@ -174,6 +174,15 @@ export function standingMedDraft(name: string, effectiveAt: string): Draft {
   return { kind: 'medication_statement', effective_at: effectiveAt, value: text(name.trim()) }
 }
 
+/** A standing medication under an identity that must be copied as it is, not
+ * trimmed or re-typed: a code picked from the dictionary, or what doses already
+ * logged call it, which is how they link (summary.ts's `standingKeyForDose`). */
+export function standingMedOf(identity: DoseIdentity, effectiveAt: string): Draft {
+  return 'code' in identity
+    ? { kind: 'medication_statement', code: identity.code, effective_at: effectiveAt, value: null }
+    : { kind: 'medication_statement', effective_at: effectiveAt, value: text(identity.text) }
+}
+
 /** What a dose copies from the standing medication it is a dose of: the
  * statement's `code` when it is coded, else its free text — exactly, never
  * re-typed, because the copy is what links the two (summary.ts's
@@ -328,8 +337,7 @@ export function encounterDraft(provider: string, reason: string, effectiveAt: st
 // --- clinical history (diagnoses, procedures, immunizations, allergies) ---
 
 /** One `condition` with no code and a text value — e.g. "sinus infection".
- * Coded (ICD-10) diagnoses are a roadmap item; free text is honest until
- * then, same trade-off as encounterDraft and medDraft. */
+ * What a visit row becomes when nothing was picked from the dictionary. */
 export function conditionDraft(name: string, effectiveAt: string): Draft {
   return { kind: 'condition', effective_at: effectiveAt, value: text(name.trim()) }
 }
@@ -339,8 +347,8 @@ export function procedureDraft(name: string, effectiveAt: string): Draft {
   return { kind: 'procedure', effective_at: effectiveAt, value: text(name.trim()) }
 }
 
-/** One `immunization` with no code and a text value — e.g. "flu shot". CVX
- * coding is deferred with the rest of clinical history. */
+/** One `immunization` with no code and a text value — e.g. "flu shot". The
+ * free-text half of the vaccine picker, like conditionDraft. */
 export function immunizationDraft(name: string, effectiveAt: string): Draft {
   return { kind: 'immunization', effective_at: effectiveAt, value: text(name.trim()) }
 }
@@ -369,10 +377,21 @@ export function allergyDraft(substance: string, reaction: string, effectiveAt: s
 
 export interface VisitConditionRow {
   name: string
+  /** Picked from the offline dictionary (see code-picker.ts). */
+  code?: Code
+}
+
+/** A picked code is the whole fact, named as the dictionary names it. It counts
+ * only while the field still says that name: text typed over it is the owner's
+ * own words, and a code under different words would misstate them. */
+function codedOr(row: { name: string; code?: Code }, kind: EventKind, effectiveAt: string, free: () => Draft): Draft {
+  return row.code && row.code.display === row.name.trim()
+    ? { kind, code: row.code, effective_at: effectiveAt, value: null }
+    : free()
 }
 
 export function visitConditionsDrafts(rows: VisitConditionRow[], effectiveAt: string): Draft[] {
-  return rows.filter((r) => r.name.trim()).map((r) => conditionDraft(r.name, effectiveAt))
+  return rows.filter((r) => r.name.trim()).map((r) => codedOr(r, 'condition', effectiveAt, () => conditionDraft(r.name, effectiveAt)))
 }
 
 export interface VisitProcedureRow {
@@ -385,10 +404,11 @@ export function visitProceduresDrafts(rows: VisitProcedureRow[], effectiveAt: st
 
 export interface VisitImmunizationRow {
   name: string
+  code?: Code
 }
 
 export function visitImmunizationsDrafts(rows: VisitImmunizationRow[], effectiveAt: string): Draft[] {
-  return rows.filter((r) => r.name.trim()).map((r) => immunizationDraft(r.name, effectiveAt))
+  return rows.filter((r) => r.name.trim()).map((r) => codedOr(r, 'immunization', effectiveAt, () => immunizationDraft(r.name, effectiveAt)))
 }
 
 export interface VisitAllergyRow {

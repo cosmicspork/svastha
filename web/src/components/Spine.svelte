@@ -2,15 +2,16 @@
   import { onMount } from 'svelte'
   import { get, put } from '../lib/db'
   import { allEvents, type StoredEvent } from '../lib/events'
-  import { buildTimeline, categoriesPresent } from '../lib/timeline'
+  import { buildTimeline, categoriesPresent, entryEventIds } from '../lib/timeline'
   import { buildCodeNameIndex } from '../lib/code-names'
   import { measureName, measuresIn } from '../lib/measure'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import { CATEGORIES, CATEGORY_META, categorize, type Category } from '../lib/category'
-  import { allCurationByPrefix, allTags, setHidden } from '../lib/curation'
+  import { allCurationByPrefix, allTags, hiddenIdsFrom, labelMapFrom, setHidden, setLabel } from '../lib/curation'
   import { attachmentBytes } from '../lib/attachments'
-  import { getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
+  import { friendlyDocName, getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
   import type { AttachmentRef, TimelineEntry } from '../lib/timeline'
+  import EntryItemsSheet from './EntryItemsSheet.svelte'
   import SpineEntry from './SpineEntry.svelte'
   import AttachmentViewer from './AttachmentViewer.svelte'
   import {
@@ -77,13 +78,14 @@
     const record = await getProvenance(sha256)
     sourceDocViewer = {
       page: { sha256, mime: record ? mimeForDocName(record.name) : 'text/plain' },
-      caption: record?.name ?? 'Source document',
+      caption: record ? friendlyDocName(record.name) : 'Source document',
       recordedIso: record?.importedAt ?? entry.effective_at,
     }
   }
 
   let tagsByEvent = $state<Map<string, string[]>>(new Map())
   let hiddenEvents = $state<Set<string>>(new Set())
+  let labels = $state<Map<string, string>>(new Map())
   let allTagsList = $state<string[]>([])
   let selectedTags = $state<Set<string>>(new Set())
 
@@ -97,7 +99,7 @@
     void loadDictionaryIndex().then((d) => (dictionary = d))
   })
 
-  const days = $derived(buildTimeline(events, filter, dictionary))
+  const days = $derived(buildTimeline(events, filter, dictionary, readonly ? undefined : { hidden: hiddenEvents, labels }))
 
   const eventById = $derived(new Map(events.map(({ event }) => [event.id, event])))
   const nameIndex = $derived(buildCodeNameIndex(events))
@@ -114,7 +116,7 @@
       .map((day) => ({
         ...day,
         entries: day.entries.filter((e) =>
-          e.eventIds.some((id) => (tagsByEvent.get(id) ?? []).some((t) => selectedTags.has(t))),
+          entryEventIds(e).some((id) => (tagsByEvent.get(id) ?? []).some((t) => selectedTags.has(t))),
         ),
       }))
       .filter((day) => day.entries.length > 0)
@@ -142,7 +144,7 @@
     // Expand the day-cap so the target day is actually rendered. Search hits and
     // citations point at any event in the record; one older than the newest
     // `visibleDays` never mounts, so nothing scrolls and you land at the top.
-    const idx = filteredDays.findIndex((d) => d.entries.some((e) => e.eventIds.includes(id)))
+    const idx = filteredDays.findIndex((d) => d.entries.some((e) => entryEventIds(e).includes(id)))
     if (idx >= 0 && idx >= visibleDays) visibleDays = idx + 1
     const timer = setTimeout(() => focusedEventId.set(null), 4000)
     return () => clearTimeout(timer)
@@ -161,9 +163,10 @@
   })
 
   async function loadCuration() {
-    const [tagRecords, hideRecords, tags] = await Promise.all([
+    const [tagRecords, hideRecords, labelRecords, tags] = await Promise.all([
       allCurationByPrefix('tag:', vault),
       allCurationByPrefix('hide:', vault),
+      allCurationByPrefix('label:', vault),
       allTags(vault),
     ])
     tagsByEvent = new Map(
@@ -172,11 +175,8 @@
         (r.value as { tags?: string[] } | undefined)?.tags ?? [],
       ]),
     )
-    hiddenEvents = new Set(
-      hideRecords
-        .filter((r) => (r.value as { hidden?: boolean } | undefined)?.hidden === true)
-        .map((r) => r.key.slice('hide:'.length)),
-    )
+    hiddenEvents = hiddenIdsFrom(hideRecords)
+    labels = labelMapFrom(labelRecords)
     allTagsList = tags
   }
 
@@ -204,6 +204,12 @@
     if (!readonly && !vault) await put('prefs', next, 'spine-filter')
   }
 
+  /** A hidden item's tags stay off the row, like the item. */
+  function tagsOfEntry(entry: TimelineEntry): string[] {
+    const ids = entry.parts.filter((p) => !p.hidden).flatMap((p) => p.eventIds)
+    return [...new Set(ids.flatMap((id) => tagsByEvent.get(id) ?? []))]
+  }
+
   function toggleTagFilter(tag: string) {
     const next = new Set(selectedTags)
     if (next.has(tag)) next.delete(tag)
@@ -216,13 +222,37 @@
     allTagsList = await allTags(vault)
   }
 
-  async function handleToggleHidden(eventId: string, hidden: boolean) {
-    await setHidden(eventId, hidden, vault)
+  async function handleToggleHidden(eventIds: string[], hidden: boolean) {
     const next = new Set(hiddenEvents)
-    if (hidden) next.add(eventId)
-    else next.delete(eventId)
+    for (const id of eventIds) {
+      // Every write syncs, so an event already in that state is left alone.
+      if (next.has(id) === hidden) continue
+      await setHidden(id, hidden, vault)
+      if (hidden) next.add(id)
+      else next.delete(id)
+    }
     hiddenEvents = next
   }
+
+  async function handleRename(eventId: string, name: string) {
+    if ((labels.get(eventId) ?? '') === name.trim()) return
+    await setLabel(eventId, name, vault)
+    const next = new Map(labels)
+    if (name.trim()) next.set(eventId, name.trim())
+    else next.delete(eventId)
+    labels = next
+  }
+
+  // The entry whose items sheet is open, by its first event: the entry itself
+  // is rebuilt by every change the sheet makes.
+  let itemsFor = $state<string | null>(null)
+  const itemsEntry = $derived(
+    itemsFor === null
+      ? undefined
+      : days
+          .flatMap((d) => d.entries.flatMap((e) => [e, ...e.items]))
+          .find((e) => e.eventIds[0] === itemsFor),
+  )
 
 
   // Reading a page files drafts into the same review queue mailed
@@ -385,6 +415,24 @@
 
 </script>
 
+{#snippet row(entry: TimelineEntry, delay: number, nested = false)}
+  <SpineEntry
+    {entry}
+    {animate}
+    {delay}
+    {nested}
+    tags={readonly ? [] : tagsOfEntry(entry)}
+    editable={!readonly}
+    highlightEventId={highlightId}
+    onTagsChanged={handleTagsChanged}
+    onToggleHidden={handleToggleHidden}
+    onChangeItems={() => (itemsFor = entry.eventIds[0])}
+    onOpenViewer={(e) => (viewerEntry = e)}
+    onOpenSourceDoc={() => openSourceDoc(entry)}
+    measures={readonly ? [] : measuresOf(entry)}
+  />
+{/snippet}
+
 {#if loaded}
   {#if events.length > 0 && filterChips.length > 1}
     <div class="filters" data-testid="spine-filters">
@@ -442,20 +490,19 @@
                not unique once a same-minute dose and statement get a row each
                (see timeline.ts's grouping). No event is in two entries. -->
           {#each day.entries as entry, i (entry.eventIds[0])}
-            <SpineEntry
-              {entry}
-              {animate}
-              delay={Math.min((dayOffsets[dayIndex] + i) * 20, 250)}
-              tags={readonly ? [] : (tagsByEvent.get(entry.eventIds[0]) ?? [])}
-              hidden={!readonly && hiddenEvents.has(entry.eventIds[0])}
-              editable={!readonly}
-              highlightEventId={highlightId}
-              onTagsChanged={handleTagsChanged}
-              onToggleHidden={handleToggleHidden}
-              onOpenViewer={(e) => (viewerEntry = e)}
-              onOpenSourceDoc={() => openSourceDoc(entry)}
-              measures={readonly ? [] : measuresOf(entry)}
-            />
+            {@const delay = Math.min((dayOffsets[dayIndex] + i) * 20, 250)}
+            {#if entry.items.length > 0}
+              <div class="visit" data-testid="visit-card">
+                {@render row(entry, delay)}
+                <ul class="visit-items">
+                  {#each entry.items as item (item.eventIds[0])}
+                    <li>{@render row(item, delay, true)}</li>
+                  {/each}
+                </ul>
+              </div>
+            {:else}
+              {@render row(entry, delay)}
+            {/if}
           {/each}
         </section>
       {/each}
@@ -483,6 +530,17 @@
       notice={readNotice}
       {readPages}
       onclose={() => (viewerEntry = null)}
+    />
+  {/if}
+
+  {#if itemsEntry}
+    <EntryItemsSheet
+      entry={itemsEntry}
+      {tagsByEvent}
+      onclose={() => (itemsFor = null)}
+      onTagsChanged={handleTagsChanged}
+      onToggleHidden={handleToggleHidden}
+      onRename={handleRename}
     />
   {/if}
 
@@ -541,6 +599,25 @@
   .day-head {
     position: relative;
     padding: var(--space-1) 0;
+  }
+
+  /* A visit and what was recorded at it, as one card. */
+  .visit {
+    /* The heading's dot sits on the rule, so it has to step back out past the
+       card's own padding and border. */
+    --entry-inset: calc(var(--space-3) + 1px);
+    margin: var(--space-2) 0;
+    padding: var(--space-1) var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+  }
+
+  .visit-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--border);
   }
 
   .tick {

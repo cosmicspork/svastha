@@ -44,7 +44,10 @@ async fn health_and_info_need_no_auth() {
     assert_eq!(info.status(), StatusCode::OK);
     let json: serde_json::Value = serde_json::from_slice(&body_bytes(info).await).unwrap();
     assert_eq!(json["contract_version"], svastha_core::CONTRACT_VERSION);
-    assert_eq!(json["capabilities"], serde_json::json!(["co-writes"]));
+    assert_eq!(
+        json["features"],
+        serde_json::json!(["share-final", "co-writes"])
+    );
 }
 
 #[tokio::test]

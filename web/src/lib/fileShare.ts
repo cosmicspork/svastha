@@ -35,6 +35,7 @@ import type { SignedCurationRecord } from './curation'
 import { assembleShareBundle } from './doctorShare'
 import { openBundlePlaintext, type OpenedBundle } from './shareRecipient'
 import { getAll, put } from './db'
+import { uniformIndex } from './random'
 import { isoToMillis } from './time'
 
 /** File magic: ASCII "SVSH". Four bytes so a wrong file type is rejected at
@@ -141,19 +142,6 @@ export function assembleFile(header: Uint8Array, sealed: Uint8Array): Uint8Array
 }
 
 // --- passphrase generation & KDF (pure over WebCrypto) ---
-
-/** A uniform index in [0, n) via rejection sampling over a Uint32 — no modulo
- * bias, which matters when n (1296) is not a power of two. */
-function uniformIndex(n: number): number {
-  const limit = Math.floor(0x1_0000_0000 / n) * n
-  const buf = new Uint32Array(1)
-  let x: number
-  do {
-    crypto.getRandomValues(buf)
-    x = buf[0]
-  } while (x >= limit)
-  return x % n
-}
 
 /** Generate an app-chosen passphrase: {@link FILE_SHARE_PASSPHRASE_WORDS} words
  * drawn uniformly (CSPRNG, unbiased) from the embedded EFF short wordlist,
