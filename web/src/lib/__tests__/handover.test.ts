@@ -12,6 +12,8 @@ import { coBlobId, OWN, sha256Hex } from '../co-entries'
 import { allLiveLinks, curationBlobIdForKey, getCuration, signerFor, tagsOf, writeCuration } from '../curation'
 import { count, deleteDb, get, put } from '../db'
 import { allEvents, type StoredEvent } from '../events'
+import { allDescriptions } from '../documents'
+import { allProviderNames, shownName } from '../providers'
 import { buildHandover, readHandover, takeOver } from '../handover'
 import { fromHex, toHex } from '../hex'
 import { namesIn } from '../logged-by'
@@ -106,6 +108,15 @@ describe('handing a record over', () => {
     const mango = (await allEvents()).find((e) => text(e) === 'mango')!
     expect(await namesIn(OWN)).toEqual(new Map([[mango.event.id, 'Devi']]))
     expect(await tagsOf(mango.event.id)).toEqual(['fruit'])
+  })
+
+  it('keeps what each document is, and what providers are called', async () => {
+    const { page } = await record()
+    await writeCuration(`doc:${page.event.id}`, { type: 'bill', provider: 'Dr Rao' }, signerFor(old))
+    await writeCuration('provider:r1', { name: 'Dr Rao', display: 'Dr Mehta' }, signerFor(old))
+    await takeOver(readHandover(await handed(), heir), heir)
+    expect((await allDescriptions()).get(page.event.id)).toEqual({ type: 'bill', provider: 'Dr Rao' })
+    expect(shownName(await allProviderNames(), 'Dr Rao')).toBe('Dr Mehta')
   })
 
   it('can be taken over twice without doubling anything', async () => {

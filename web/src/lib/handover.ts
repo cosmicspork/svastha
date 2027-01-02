@@ -20,12 +20,9 @@ type HandoverFile = Omit<EncryptedExport, 'format'> & { format: typeof FORMAT; f
 
 export class HandoverError extends Error {}
 
-/** What is said about one entry names it by its id. */
-const ABOUT_ENTRY = /^(tag|hide|note|label):(.+)$/
-
 /** What moves of the curation. A `live:` record does not, in either direction:
  * the new owner's devices would go on sending their record to whoever made it. */
-const MOVES = /^(tag|hide|note|label|fav|status|name|regimen|allergy|priority|target|reminder|person):/
+const MOVES = /^(tag|hide|note|label|doc|provider|fav|status|name|regimen|allergy|priority|target|reminder|person):/
 
 /** Everything in the open record, for the holder of `toX25519Hex`. People it is
  * shared with, doctor links and the AI endpoint are not part of it. `missing`
@@ -35,26 +32,15 @@ export async function buildHandover(
   toX25519Hex: string,
   now = new Date(),
 ): Promise<{ file: string; missing: number }> {
-  const before = await allEvents()
   // What a co-manager logged is signed by the owner here, as for a doctor, and
-  // says who logged it. That changes its id.
-  const { events, curation } = signAsOwner(before, (await allCurationByPrefix('')) as SignedCurationRecord[], identity)
-  const renamed = new Map(before.map((e, i) => [e.event.id, events[i].event.id]))
+  // says who logged it.
+  const overlay = (await allCurationByPrefix('')) as SignedCurationRecord[]
+  const { events, curation } = signAsOwner(await allEvents(), overlay, identity)
 
   const plain = new Map<string, Uint8Array>()
   for (const e of events) plain.set(`ev-${e.event.id}`, utf8.encode(JSON.stringify(e)))
   for (const r of curation) {
-    const about = ABOUT_ENTRY.exec(r.key)
-    const id = about && renamed.get(about[2])
-    const key = about && id ? `${about[1]}:${id}` : r.key
-    if (!MOVES.test(key)) continue
-    const record =
-      key === r.key
-        ? r
-        : (JSON.parse(
-            identity.sign_curation(JSON.stringify({ key, value: r.value, updated_at: r.updated_at })),
-          ) as SignedCurationRecord)
-    plain.set(await curationBlobIdForKey(key), utf8.encode(JSON.stringify(record)))
+    if (MOVES.test(r.key)) plain.set(await curationBlobIdForKey(r.key), utf8.encode(JSON.stringify(r)))
   }
   // Only the pages these entries point at: one added to someone else's record
   // from here is stored beside them.
