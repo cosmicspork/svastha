@@ -167,7 +167,7 @@
 </div>
 
 <div class="action-bar">
-  <div class="action-bar-inner">
+  <div class="action-bar-inner dock">
     <button type="button" class="ghost" onclick={cancel} data-testid="log-cancel">Cancel</button>
     <button
       type="button"

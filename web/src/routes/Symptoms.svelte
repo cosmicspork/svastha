@@ -91,6 +91,8 @@
     {/each}
   </div>
 
+  <div class:split={days.length > 0}>
+  <div class="keep">
   {#if only !== null}
     <section class="one" data-testid="symptoms-one">
       <h2>{history[0]?.name}</h2>
@@ -119,7 +121,9 @@
       {/each}
     </ul>
   {/if}
+  </div>
 
+  <div>
   {#each days as day (day.day)}
     <section data-testid="symptoms-day">
       <h2 class="day">{day.day ? formatDay(day.day) : 'No date'}</h2>
@@ -146,6 +150,8 @@
       {/if}
     </div>
   {/each}
+  </div>
+  </div>
 {/if}
 
 <style>
@@ -242,6 +248,16 @@
   .day {
     margin: var(--space-5) 0 var(--space-1);
     font-size: var(--text-base);
+  }
+
+  @media screen and (min-width: 720px) {
+    .segments {
+      max-width: var(--read);
+    }
+
+    .split section:first-child .day {
+      margin-top: var(--space-4);
+    }
   }
 
   .entries li {
