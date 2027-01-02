@@ -51,8 +51,10 @@ pub enum ShareState {
 /// a ≥128-bit length floor) before it ever reaches a backend.
 #[async_trait]
 pub trait ShareStore: Send + Sync {
-    /// Create (or replace) a share under `token`. Replacing overwrites any live
-    /// share or tombstone already there.
+    /// Create a share under `token`, or replace the live one there. `false`, with
+    /// nothing stored, when that share has ended: it is a tombstone, or its
+    /// `expires_at` is not after this `created_at`. The check and the write are
+    /// one step, so a revocation racing an update is never undone by it.
     async fn put(
         &self,
         token: &str,
@@ -60,7 +62,7 @@ pub trait ShareStore: Send + Sync {
         sealed_bundle: Vec<u8>,
         created_at: u64,
         expires_at: u64,
-    ) -> io::Result<()>;
+    ) -> io::Result<bool>;
 
     /// Full state of `token`, including the bundle bytes for a live share (used
     /// by the read path). See [`Self::owner`] for a cheap ownership check that

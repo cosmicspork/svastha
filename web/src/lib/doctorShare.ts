@@ -13,7 +13,16 @@
 import { WasmDataKey, type WasmIdentity } from './svastha'
 import type { RelayClient } from './relay'
 import type { StoredEvent } from './events'
-import { normalizePriority, normalizeTarget, type SignedCurationRecord, type ConceptStatus } from './curation'
+import {
+  hiddenConceptsFrom,
+  hiddenIdsFrom,
+  normalizePriority,
+  normalizeTarget,
+  priorityMapFrom,
+  statusMapFrom,
+  type ConceptStatus,
+  type SignedCurationRecord,
+} from './curation'
 import { conceptKeysForEvents, curationKey, withoutHiddenConcepts } from './summary'
 import { isPage, normalizeDescription } from './documents'
 import { measuresIn } from './measure'
@@ -69,6 +78,8 @@ export function generateShareToken(): string {
   for (const b of bytes) out += TOKEN_ALPHABET[b & 63]
   return out
 }
+
+export const generateShareKey = (): Uint8Array => crypto.getRandomValues(new Uint8Array(SHARE_KEY_BYTES))
 
 export interface ShareScope {
   /** Inclusive ISO lower bound on `effective_at`, or null for open-ended. */
@@ -197,6 +208,10 @@ export interface ShareBundle {
    * filter by prefix), which is why adding a namespace here does not move
    * `ShareBundle.v`. See {@link curationForBundle}. */
   curation?: SignedCurationRecord[]
+  /** Present when the owner's devices keep replacing this bundle (see
+   * liveShare.ts), with the instant the link ends. `created_at` is then when it
+   * was last updated. An old recipient ignores it and shows a snapshot. */
+  live?: { ends: string }
 }
 
 /** The distinct content hashes of every attachment referenced by these events,
@@ -233,11 +248,9 @@ export function referencedDocumentShas(events: StoredEvent[]): string[] {
  * A page's `doc:` and a `provider:` cross too, under their own rule
  * ({@link documentCurationFor}).
  *
- * The caller must actually *load* records for each of these (see
- * DoctorShareSheet's curation read): this list narrows what is carried, it does
- * not fetch anything, so a namespace listed here but never loaded ships
- * nothing. */
+ * {@link loadShareSource} loads these and {@link DOCUMENT_PREFIXES}. */
 const BUNDLE_CURATION_PREFIXES = ['status:', 'name:', 'regimen:', 'allergy:', 'priority:', 'target:'] as const
+const DOCUMENT_PREFIXES = ['doc:', 'provider:'] as const
 
 /** The concept `status:`/`name:`/`regimen:`/`allergy:`/`priority:`/`target:` curation records to carry alongside
  * a bundle's events: only those namespaces
@@ -336,6 +349,37 @@ export function applyMedScope(
   })
 }
 
+/** What a share is made from: the whole record and its curation, as stored. */
+export interface ShareSource {
+  events: StoredEvent[]
+  /** Every namespace in {@link BUNDLE_CURATION_PREFIXES} and
+   * {@link DOCUMENT_PREFIXES}, and `hide:`. */
+  curation: SignedCurationRecord[]
+}
+
+export async function loadShareSource(): Promise<ShareSource> {
+  const [events, curation] = await Promise.all([
+    getAll<StoredEvent>('events'),
+    getAll<SignedCurationRecord>('curation'),
+  ])
+  const loaded = [...BUNDLE_CURATION_PREFIXES, ...DOCUMENT_PREFIXES, 'hide:']
+  return { events, curation: curation.filter((r) => loaded.some((p) => r.key.startsWith(p))) }
+}
+
+/** Exactly what a scope shares, for a snapshot, its preview and every update of
+ * a live link. The order matters: hidden things go before the scope is applied,
+ * and the curation is narrowed last, to the concepts that are left. */
+export function selectForShare(
+  { events, curation }: ShareSource,
+  scope: ShareScope,
+  includePastMeds: boolean,
+): { events: StoredEvent[]; curation: SignedCurationRecord[] } {
+  const hides = hiddenIdsFrom(curation.filter((r) => r.key.startsWith('hide:')))
+  const visible = shareableEvents(events, hides, hiddenConceptsFrom(priorityMapFrom(curation)))
+  const selected = applyMedScope(filterEventsForScope(visible, scope), statusMapFrom(curation), includePastMeds)
+  return { events: selected, curation: curationForBundle(selected, curation) }
+}
+
 /** Build the bundle plaintext. `signerEd25519Hex` is the owner's 64-hex-char
  * Ed25519 public key; it is re-encoded to base64url so the recipient can pin
  * every event's `author` (and every carried curation record's `author`) to the
@@ -377,6 +421,7 @@ export async function assembleShareBundle(
   signerEd25519Hex: string,
   curation: SignedCurationRecord[],
   createdAtIso: string,
+  live?: ShareBundle['live'],
 ): Promise<ShareBundle> {
   // Inline the bytes of any captured paper record in scope, so the recipient
   // (no vault key, no relay auth) can open them from the bundle itself.
@@ -397,7 +442,36 @@ export async function assembleShareBundle(
     const doc = await getProvenance(sha256)
     if (doc) documents[sha256] = { name: doc.name, bytes: bytesToBase64(doc.bytes) }
   }
-  return buildBundle(events, signerEd25519Hex, createdAtIso, attachments, curation, documents)
+  const bundle = buildBundle(events, signerEd25519Hex, createdAtIso, attachments, curation, documents)
+  return live ? { ...bundle, live } : bundle
+}
+
+/** Seal a bundle for the relay, or null when it is over the relay's share cap. */
+export function sealBundle(bundle: ShareBundle, token: string, keyBytes: Uint8Array): Uint8Array | null {
+  const plaintext = new TextEncoder().encode(JSON.stringify(bundle))
+  if (plaintext.length > SHARE_MAX_BYTES) return null
+  return WasmDataKey.from_bytes(keyBytes).seal(plaintext, new TextEncoder().encode(token))
+}
+
+export const TOO_LARGE =
+  'This selection is too large to share — it includes more photo pages or documents than a ' +
+  'single link can carry. Narrow the dates or categories, or share fewer paper records or documents.'
+
+/** A share's categories in words. Cycle and Mind are named whenever they are
+ * left out of, or added to, an otherwise full share. */
+export function describeCategories(categories: readonly Category[]): string {
+  const has = new Set(categories)
+  const label = (c: Category) => CATEGORY_META[c].label
+  const sensitive = CATEGORIES.filter((c) => CATEGORY_META[c].sensitive)
+  const ordinary = CATEGORIES.filter((c) => !CATEGORY_META[c].sensitive)
+  const off = sensitive.filter((c) => !has.has(c))
+  const full = ordinary.every((c) => has.has(c))
+  if (full && off.length === 0) return 'All categories'
+  const start = full
+    ? `All categories except ${off.map(label).join(', ')}`
+    : ordinary.filter((c) => has.has(c)).map(label).join(', ')
+  const on = sensitive.filter((c) => has.has(c)).map(label).join(', ')
+  return start && on ? `${start} · plus ${on}` : start || on
 }
 
 /** Assemble the doctor-facing link: `{appOrigin}/#/s/{token}.{key}.{relay}`.
@@ -469,23 +543,15 @@ export async function createDoctorShare(params: {
     params
 
   const token = generateShareToken()
-  const keyBytes = crypto.getRandomValues(new Uint8Array(SHARE_KEY_BYTES))
-  const shareKey = WasmDataKey.from_bytes(keyBytes)
+  const keyBytes = generateShareKey()
 
   const createdAtIso = new Date().toISOString()
   const bundle = await assembleShareBundle(events, identity.ed25519_public_hex, curation, createdAtIso)
-  const plaintext = new TextEncoder().encode(JSON.stringify(bundle))
   // A share is capped tighter than a blob (relay's 8 MiB share ceiling). Catch
   // it here with an honest message rather than letting the PUT 413 — attachments
   // and source documents are what can push a scoped subset over.
-  if (plaintext.length > SHARE_MAX_BYTES) {
-    throw new Error(
-      'This selection is too large to share — it includes more photo pages or documents than a ' +
-        'single link can carry. Narrow the dates or categories, or share fewer paper records or documents.',
-    )
-  }
-  const aad = new TextEncoder().encode(token)
-  const sealed = shareKey.seal(plaintext, aad)
+  const sealed = sealBundle(bundle, token, keyBytes)
+  if (!sealed) throw new Error(TOO_LARGE)
 
   const expiresAtSecs = Math.floor(Date.now() / 1000) + expiryDays * 24 * 60 * 60
   await relay.putShare(token, sealed, expiresAtSecs)
@@ -500,6 +566,11 @@ export async function createDoctorShare(params: {
   await put('doctor_shares', record)
 
   return { record, link: buildShareLink(appOrigin, token, keyBytes, relayOrigin) }
+}
+
+/** The link of a share whose record names its relay, as a live link's does. */
+export function shareLink(share: { token: string; key: string; relay: string }, appOrigin: string): string {
+  return buildShareLink(appOrigin, share.token, base64urlToBytes(share.key), share.relay)
 }
 
 /** Rebuild an active share's link from its stored key, or null once the key has

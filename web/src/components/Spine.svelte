@@ -11,7 +11,7 @@
   import { allDescriptions, describeTimeline, type Description } from '../lib/documents'
   import { allProviderNames, withShownProviders, type ProviderNames } from '../lib/providers'
   import { attachmentBytes } from '../lib/attachments'
-  import { getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
+  import { friendlyDocName, getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
   import type { AttachmentRef, TimelineEntry } from '../lib/timeline'
   import SpineEntry from './SpineEntry.svelte'
   import AttachmentViewer from './AttachmentViewer.svelte'
@@ -72,7 +72,7 @@
     const record = await getProvenance(sha256)
     sourceDocViewer = {
       page: { sha256, mime: record ? mimeForDocName(record.name) : 'text/plain' },
-      caption: record?.name ?? 'Source document',
+      caption: record ? friendlyDocName(record.name) : 'Source document',
       recordedIso: record?.importedAt ?? entry.effective_at,
     }
   }

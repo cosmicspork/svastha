@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { searchEvents, SEARCH_CAP } from '../search'
+import { closeInMeaning, MEANING_CAP, searchEvents, SEARCH_CAP } from '../search'
 import type { StoredEvent } from '../events'
 import type { EventKind, EventValue } from '../drafts'
 import { RXNORM, SNOMED, type Code } from '../codes'
@@ -136,5 +136,33 @@ describe('searchEvents over described documents', () => {
 
   it('does not find it without one', () => {
     expect(searchEvents([page], 'rao').hits).toEqual([])
+  })
+
+  it('shows the description on a page found by meaning', () => {
+    const scores = new Map([[page.event.id, 0.9]])
+    expect(closeInMeaning([page], scores, 0.3, [], new Map(), said).map((h) => h.label)).toEqual(['Prescription · Dr. Rao'])
+  })
+})
+
+describe('closeInMeaning', () => {
+  const note = (text: string) => ev({ kind: 'document', value: { text } })
+
+  it('lists what the keyword hits do not, closest first, and nothing under the floor', () => {
+    const [word, near, nearer, far, unscored] = ['numbness', 'tingling', 'pins and needles', 'oatmeal', 'coffee'].map(note)
+    const events = [word, near, nearer, far, unscored]
+    const scores = new Map([
+      [word.event.id, 0.9],
+      [near.event.id, 0.4],
+      [nearer.event.id, 0.6],
+      [far.event.id, 0.29],
+    ])
+    const { hits } = searchEvents(events, 'numbness')
+    expect(closeInMeaning(events, scores, 0.3, hits).map((h) => h.label)).toEqual(['pins and needles', 'tingling'])
+  })
+
+  it('caps the list', () => {
+    const events = Array.from({ length: MEANING_CAP + 5 }, (_, i) => note(`n${i}`))
+    const scores = new Map(events.map((e) => [e.event.id, 0.5]))
+    expect(closeInMeaning(events, scores, 0.3, [])).toHaveLength(MEANING_CAP)
   })
 })

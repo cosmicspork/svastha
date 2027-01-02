@@ -1,0 +1,26 @@
+{
+  "model": "all-MiniLM-L6-v2, int8",
+  "model_source": "https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz",
+  "runtime": "onnxruntime-web 1.31.1",
+  "revision": "b4e84bb94a44c66b109304d16d4743228c0bac2277867d6c7773270d3f86d6b7",
+  "files": [
+    {
+      "path": "model.onnx",
+      "label": "Sentence model",
+      "bytes": 22869072,
+      "sha256": "e13dcd11b0e1c4bf887ee1c80b203529b6eaecf844af14d8605e194e80d6021a"
+    },
+    {
+      "path": "vocab.txt",
+      "label": "Model vocabulary",
+      "bytes": 231508,
+      "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"
+    },
+    {
+      "path": "ort.wasm",
+      "label": "Model runtime",
+      "bytes": 14848852,
+      "sha256": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"
+    }
+  ]
+}

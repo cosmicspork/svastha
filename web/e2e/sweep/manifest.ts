@@ -22,7 +22,7 @@ export const SCHEMES: Scheme[] = ['light', 'dark']
 export interface SweepContext {
   /** Values only the seeded vault knows, substituted into `{name}` route
    * segments: `ed` (the partner who shared their record), `frag` (a doctor
-   * link's fragment). */
+   * link's fragment), `live` (a live link's). */
   vars: Record<string, string>
 }
 
@@ -169,6 +169,36 @@ async function askAQuestion(page: Page): Promise<void> {
   await byId(page, 'search-ai-toggle').click()
   await byId(page, 'search-input').fill('When was my last check-up?')
   await byId(page, 'search-send').click()
+}
+
+const isModelFile = (url: URL) => url.pathname === '/meaning/model.onnx'
+
+/** Search by meaning switched on, with the real model and the whole vault
+ * indexed, or with `worker: 'silent'` a model that never answers. */
+async function withMeaning(page: Page, worker: 'real' | 'silent' = 'real'): Promise<Cleanup> {
+  // Path arguments for the same reason as in `home-install-sheet`.
+  const paths = { meaning: '/src/lib/meaning.ts', ask: '/src/lib/ask.ts' }
+  await page.evaluate(
+    async ({ paths, worker }) => {
+      const meaning = await import(paths.meaning)
+      await meaning.downloadModel()
+      if (worker === 'real') return (await import(paths.ask)).indexOwnRecord()
+      const w = window as unknown as { Worker: unknown; realWorker: unknown }
+      w.realWorker = w.Worker
+      w.Worker = class {
+        postMessage() {}
+        terminate() {}
+      }
+    },
+    { paths, worker },
+  )
+  return () =>
+    page.evaluate(async (path) => {
+      const w = window as unknown as { Worker: unknown; realWorker?: unknown }
+      if (w.realWorker) w.Worker = w.realWorker
+      delete w.realWorker
+      await (await import(path)).removeModel()
+    }, paths.meaning)
 }
 
 /** A well-formed link to a relay that does not exist, for states whose share
@@ -367,6 +397,50 @@ const both =
     await b()
   }
 
+/** `helpers.ts`'s, which the app's type check cannot import. */
+const PASSPHRASE = 'correct horse battery staple'
+
+/** Seal a throwaway identity's handoff in the page and point its camera at the
+ * QR, as the other device would show it. Returns the one-time code. */
+async function cameraOnHandoff(page: Page): Promise<string> {
+  await shown(page, 'generate-mnemonic')
+  return page.evaluate(async () => {
+    const from = (path: string) => import(path)
+    const { initSvastha, WasmIdentity } = await from('/src/lib/svastha.ts')
+    const { sealHandoff } = await from('/src/lib/deviceHandoff.ts')
+    const { codeQrSvg } = await from('/src/lib/exchange.ts')
+    await initSvastha()
+    const { payload, code } = await sealHandoff(WasmIdentity.generate(), 'https://relay.example.com')
+    const img = new Image()
+    img.src = `data:image/svg+xml,${encodeURIComponent(codeQrSvg(payload))}`
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 480
+    const ctx = canvas.getContext('2d')!
+    setInterval(() => {
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(0, 0, 480, 480)
+      ctx.drawImage(img, 20, 20, 440, 440)
+    }, 50)
+    navigator.mediaDevices.getUserMedia = async () => canvas.captureStream(20)
+    return code
+  })
+}
+
+/** A camera that sees a plain wall, or none at all. */
+async function camera(page: Page, works: boolean): Promise<void> {
+  await shown(page, 'generate-mnemonic')
+  await page.evaluate((works) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 480
+    canvas.getContext('2d')!.fillRect(0, 0, 480, 480)
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (!works) throw new Error('blocked')
+      return canvas.captureStream(5)
+    }
+  }, works)
+}
+
 const logState = (kind: string, title: string, note?: string): SweepState => ({
   id: `log-${kind}`,
   area: 'log',
@@ -408,6 +482,72 @@ export const STATES: SweepState[] = [
       await byId(page, 'restore-passphrase').fill('a synthetic passphrase')
       await byId(page, 'restore-submit').click()
       await shown(page, 'restore-error')
+    },
+  },
+  {
+    id: 'onboard-scan',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: scan the code',
+    note: 'The camera is a blank stand-in.',
+    context: 'cold',
+    act: async (page) => {
+      await camera(page, true)
+      await byId(page, 'onboard-scan').click()
+      await shown(page, 'scanner-video')
+    },
+  },
+  {
+    id: 'onboard-scan-no-camera',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: the camera is blocked',
+    context: 'cold',
+    act: async (page) => {
+      await camera(page, false)
+      await byId(page, 'onboard-scan').click()
+      await shown(page, 'scanner-error')
+    },
+  },
+  {
+    id: 'onboard-scan-code',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: type the one-time code',
+    context: 'cold',
+    act: async (page) => {
+      await cameraOnHandoff(page)
+      await byId(page, 'onboard-scan').click()
+      await shown(page, 'scan-code')
+    },
+  },
+  {
+    id: 'onboard-scan-wrong',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: wrong one-time code',
+    context: 'cold',
+    act: async (page) => {
+      await cameraOnHandoff(page)
+      await byId(page, 'onboard-scan').click()
+      await byId(page, 'scan-code').fill('ABCDE FGHJK MNPQR')
+      await byId(page, 'scan-open').click()
+      await shown(page, 'scan-error')
+    },
+  },
+  {
+    id: 'onboard-scan-passphrase',
+    area: 'onboarding',
+    route: '/onboard',
+    title: 'Add this device: the code opened, set a passphrase',
+    note: 'The identity is freshly generated each run.',
+    context: 'cold',
+    act: async (page) => {
+      const code = await cameraOnHandoff(page)
+      await byId(page, 'onboard-scan').click()
+      await byId(page, 'scan-code').fill(code)
+      await byId(page, 'scan-open').click()
+      await shown(page, 'scan-passphrase')
     },
   },
   {
@@ -716,6 +856,17 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'medications-add-taken',
+    area: 'medications',
+    route: '/medications',
+    title: 'Medications, adding one from its logged doses',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'taken-add').first().click()
+      await shown(page, 'add-med-taken')
+    },
+  },
+  {
     id: 'medications-pharmacy',
     area: 'medications',
     route: '/medications/pharmacy',
@@ -902,6 +1053,29 @@ export const STATES: SweepState[] = [
     act: async (page) => {
       await byId(page, 'search-input').fill('blood')
       await shown(page, 'search-results')
+    },
+  },
+  {
+    id: 'search-meaning',
+    area: 'search',
+    route: '/search',
+    title: 'Search by meaning: results',
+    arrange: (page) => withMeaning(page),
+    act: async (page) => {
+      await byId(page, 'search-input').fill('headaches')
+      await byId(page, 'search-meaning-hit').first().waitFor()
+      await byId(page, 'search-meaning-waiting').waitFor({ state: 'detached' })
+    },
+  },
+  {
+    id: 'search-meaning-waiting',
+    area: 'search',
+    route: '/search',
+    title: 'Search by meaning: still looking',
+    arrange: (page) => withMeaning(page, 'silent'),
+    act: async (page) => {
+      await byId(page, 'search-input').fill('headache')
+      await shown(page, 'search-meaning-waiting')
     },
   },
   {
@@ -1191,6 +1365,41 @@ export const STATES: SweepState[] = [
   { id: 'settings-security', area: 'settings', route: '/settings/security', title: 'Security' },
   { id: 'settings-sync', area: 'settings', route: '/settings/sync', title: 'Sync & devices' },
   {
+    id: 'settings-add-device',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Add a device: unlock again',
+    act: async (page) => {
+      await byId(page, 'add-device').click()
+      await shown(page, 'add-device-passphrase')
+    },
+  },
+  {
+    id: 'settings-add-device-wrong',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Add a device: wrong passphrase',
+    act: async (page) => {
+      await byId(page, 'add-device').click()
+      await byId(page, 'add-device-passphrase').fill('not the passphrase')
+      await byId(page, 'add-device-show').click()
+      await shown(page, 'add-device-error')
+    },
+  },
+  {
+    id: 'settings-add-device-code',
+    area: 'settings',
+    route: '/settings/sync',
+    title: 'Add a device: the QR and its one-time code',
+    note: 'A fresh code each run, for a synthetic identity.',
+    act: async (page) => {
+      await byId(page, 'add-device').click()
+      await byId(page, 'add-device-passphrase').fill(PASSPHRASE)
+      await byId(page, 'add-device-show').click()
+      await shown(page, 'add-device-qr')
+    },
+  },
+  {
     id: 'settings-sync-connect',
     area: 'settings',
     route: '/settings/sync',
@@ -1254,6 +1463,57 @@ export const STATES: SweepState[] = [
   },
   { id: 'settings-notifications', area: 'settings', route: '/settings/notifications', title: 'Notifications' },
   { id: 'settings-ai', area: 'settings', route: '/settings/ai', title: 'AI' },
+  {
+    id: 'settings-ai-meaning-on',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: search by meaning is on',
+    arrange: (page) => withMeaning(page),
+    act: (page) => page.getByTestId('meaning-toggle').filter({ hasText: 'Turn off' }).waitFor(),
+  },
+  {
+    id: 'settings-ai-meaning-downloading',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: downloading the meaning model',
+    arrange: (page) => hold(page, isModelFile),
+    expected: [/^GET \S+\/meaning\/model\.onnx \(/],
+    act: async (page) => {
+      await byId(page, 'meaning-toggle').click()
+      await shown(page, 'meaning-progress')
+    },
+  },
+  {
+    id: 'settings-ai-meaning-failed',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: the meaning model could not be downloaded',
+    arrange: (page) => intercept(page, isModelFile, answer(503)),
+    expected: [/^503 GET \S+\/meaning\/model\.onnx$/],
+    act: async (page) => {
+      await byId(page, 'meaning-toggle').click()
+      await shown(page, 'meaning-error')
+    },
+  },
+  {
+    id: 'settings-ai-meaning-stale',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: the meaning model needs an update',
+    arrange: async (page) => {
+      const set = (value: string | null) =>
+        page.evaluate(
+          async ({ path, value }) => {
+            const { put, del } = await import(path)
+            await (value ? put('prefs', value, 'meaning-model') : del('prefs', 'meaning-model'))
+          },
+          { path: '/src/lib/db.ts', value },
+        )
+      await set('an-earlier-revision')
+      return () => set(null)
+    },
+    act: (page) => page.getByTestId('meaning-toggle').filter({ hasText: 'Update' }).waitFor(),
+  },
   { id: 'settings-data', area: 'settings', route: '/settings/data', title: 'Data' },
   { id: 'settings-about', area: 'settings', route: '/settings/about', title: 'About' },
 
@@ -1278,7 +1538,7 @@ export const STATES: SweepState[] = [
       await shown(page, 'enroll-parse-error')
     },
   },
-  { id: 'share-doctor', area: 'share', route: '/share/doctor', title: 'Doctor links' },
+  { id: 'share-doctor', area: 'share', route: '/share/doctor', title: 'Doctor links', note: 'With a live link and a revoked one.' },
   {
     id: 'share-doctor-empty',
     area: 'share',
@@ -1326,6 +1586,103 @@ export const STATES: SweepState[] = [
     },
   },
 
+  {
+    id: 'share-doctor-live-trouble',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'Doctor links: a live link too large to update',
+    // Fails the update itself, which the next sync would retry, so the record
+    // the app keeps of it is set instead.
+    arrange: async (page) => {
+      const set = (problem: string | undefined) =>
+        page.evaluate(
+          async ({ problem, modules }) => {
+            const { liveLinksChanged } = await import(modules.live)
+            const { mutate } = await import(modules.db)
+            await mutate('prefs', 'liveLinkStates', (all: Record<string, object>) =>
+              Object.fromEntries(Object.entries(all).map(([id, s]) => [id, { ...s, problem }])),
+            )
+            liveLinksChanged.update((n: number) => n + 1)
+          },
+          { problem, modules: { live: '/src/lib/liveShare.ts', db: '/src/lib/db.ts' } },
+        )
+      await set('too-large')
+      return () => set(undefined)
+    },
+    act: (page) => shown(page, 'live-link-trouble'),
+  },
+  {
+    id: 'share-doctor-live-revoke',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'Doctor links: revoke a live link?',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'live-link-revoke').click()
+      await shown(page, 'live-revoke-confirm')
+    },
+  },
+  {
+    id: 'doctor-share-live',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New doctor link: kept current',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current').click()
+      await shown(page, 'share-live-ends')
+    },
+  },
+  {
+    id: 'doctor-share-live-preview',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New live link: preview what they see',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current').click()
+      await byId(page, 'share-preview-toggle').click()
+      await shown(page, 'share-preview')
+      await byId(page, 'share-preview').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    id: 'doctor-share-live-created',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New live link: created',
+    note: 'Each shot mints a real link, so Doctor links grows on every run.',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current').click()
+      await byId(page, 'share-create').click()
+      await shown(page, 'share-live-ready')
+    },
+  },
+  {
+    id: 'doctor-share-live-unavailable',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New doctor link: the relay cannot keep one current',
+    full: false,
+    arrange: (page) =>
+      intercept(
+        page,
+        (url) => url.pathname === '/v0/info',
+        async (route) => {
+          const body = await (await route.fetch()).json()
+          await route.fulfill({ json: { ...body, features: [] } })
+        },
+      ),
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current-note').filter({ hasText: 'needs an update' }).waitFor()
+    },
+  },
+
   // --- a shared record, read-only ---
   { id: 'person', area: 'person', route: '/person/{ed}', title: "Bailey's Today" },
   { id: 'person-timeline', area: 'person', route: '/person/{ed}/timeline', title: "Bailey's timeline" },
@@ -1339,6 +1696,14 @@ export const STATES: SweepState[] = [
     title: 'Doctor link, opened cold',
     context: 'cold',
     act: (page) => shown(page, 'clinician-summary'),
+  },
+  {
+    id: 'share-recipient-live',
+    area: 'recipient',
+    route: '/s/{live}',
+    title: 'Live doctor link, opened cold',
+    context: 'cold',
+    act: (page) => shown(page, 'share-watched'),
   },
   {
     id: 'share-recipient-expired',
