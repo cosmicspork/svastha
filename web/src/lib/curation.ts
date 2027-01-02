@@ -504,7 +504,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
  * `2026-13-99` and `2026-02-31`, which the shape alone accepts. A date that
  * cannot exist is not a course date, and silently keeping one would put it on
  * the summary as if it were. */
-function isCalendarDate(value: string): boolean {
+export function isCalendarDate(value: string): boolean {
   if (!ISO_DATE.test(value)) return false
   const parsed = new Date(`${value}T00:00:00Z`)
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { listFavorites, type Favorite } from '../lib/favorites'
   import { recentDrafts, templateLabel } from '../lib/events'
+  import { allProviderNames, shownVisitText } from '../lib/providers'
   import type { Category } from '../lib/category'
   import type { DraftTemplate } from '../lib/drafts'
 
@@ -24,9 +25,17 @@
     favorites = await listFavorites(category)
     const favoriteLabels = new Set(favorites.map((f) => f.label.toLowerCase()))
     // Recents that duplicate a favorite would just be a second identical chip.
-    recents = (await recentDrafts(category, 12)).filter(
-      (t) => !favoriteLabels.has(templateLabel(t).toLowerCase()),
-    ).slice(0, 8)
+    const names = await allProviderNames()
+    const shown = (await recentDrafts(category, 12)).map((t) =>
+      t.kind === 'encounter' && !t.code && t.value && 'text' in t.value
+        ? { ...t, value: { text: shownVisitText(names, t.value.text) } }
+        : t,
+    )
+    // Two visits whose providers were merged read the same.
+    recents = shown
+      .filter((t, i) => shown.findIndex((u) => templateLabel(u) === templateLabel(t)) === i)
+      .filter((t) => !favoriteLabels.has(templateLabel(t).toLowerCase()))
+      .slice(0, 8)
   })
 </script>
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { measureHref } from '../lib/measure'
   import { CATEGORY_META } from '../lib/category'
+  import { navigate } from '../lib/router.svelte'
   import { formatTime } from '../lib/time'
   import { hideIds, type TimelineEntry } from '../lib/timeline'
   import EventDetail from './EventDetail.svelte'
@@ -109,6 +110,9 @@
   // destructive hide demoted behind an explicit label.
   const actions = $derived<MenuItem[]>([
     { label: expanded && !beside ? 'Hide details' : 'View details', onSelect: onPress },
+    ...(isPaper
+      ? [{ label: 'Describe document', onSelect: () => navigate(`#/documents/${encodeURIComponent(primaryEventId)}`) }]
+      : []),
     ...(grouped
       ? [{ label: 'Change one item', onSelect: () => onChangeItems?.() }]
       : [

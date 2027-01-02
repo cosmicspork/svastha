@@ -6,6 +6,8 @@
   import { loadHiddenIds } from '../lib/curation'
   import { withoutReplacedTranscripts } from '../lib/transcripts'
   import { getShare, sharedEventsFor } from '../lib/shared'
+  import { allDescriptions, describedPages } from '../lib/documents'
+  import { allProviderNames, withShownProviders } from '../lib/providers'
   import { closeInMeaning, searchEvents, type SearchHit } from '../lib/search'
   import { meaningReady, meaningScores, updateIndex } from '../lib/meaning'
   import { OWN } from '../lib/meaning-store'
@@ -32,6 +34,7 @@
   const initialQuery = params.get('q') ?? ''
 
   let events = $state<StoredEvent[]>([])
+  let pagesSaid = $state.raw<Map<string, string>>(new Map())
   let scopeLabel = $state<string | null>(null)
   let query = $state(initialQuery)
   // The hit whose detail is expanded in place (null = all collapsed).
@@ -56,7 +59,7 @@
   })
 
   const result = $derived(
-    aiOn ? { hits: [] as SearchHit[], truncated: false } : searchEvents(events, query, dictionary),
+    aiOn ? { hits: [] as SearchHit[], truncated: false } : searchEvents(events, query, dictionary, pagesSaid),
   )
   // --- search by meaning ---
   // `meaningOn` is null until known, so neither the "off" note nor the headings
@@ -72,7 +75,7 @@
   const close = $derived(
     !meaningOn || aiOn || looking
       ? []
-      : closeInMeaning(events, scored.scores, meaning_floor(), result.hits, dictionary),
+      : closeInMeaning(events, scored.scores, meaning_floor(), result.hits, dictionary, pagesSaid),
   )
 
   async function startIndexing(): Promise<void> {
@@ -116,8 +119,14 @@
       scopeLabel = share ? share.label : null
       events = share ? await sharedEventsFor(person) : []
     } else {
-      const [stored, hidden] = await Promise.all([getAll<StoredEvent>('events'), loadHiddenIds()])
-      events = withoutReplacedTranscripts(stored, hidden)
+      const [stored, hidden, names, descriptions] = await Promise.all([
+        getAll<StoredEvent>('events'),
+        loadHiddenIds(),
+        allProviderNames(),
+        allDescriptions(),
+      ])
+      events = withShownProviders(withoutReplacedTranscripts(stored, hidden), names)
+      pagesSaid = describedPages(descriptions, names)
     }
     // AI answers only ever run against your own record, so the toggle is offered
     // only there.

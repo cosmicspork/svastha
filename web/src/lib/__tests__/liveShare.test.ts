@@ -26,7 +26,7 @@ import { allLiveLinks, getCuration, normalizeLiveLink, writeCuration, signerFor,
 import { deleteDb, del, get, put } from '../db'
 import { curationForBundle } from '../doctorShare'
 import { buildPlaintextExport } from '../export'
-import type { Category } from '../category'
+import { CATEGORIES, type Category } from '../category'
 import { CYCLE_START } from '../codes'
 import type { StoredEvent } from '../events'
 import {
@@ -169,6 +169,27 @@ describe('keeping a link current', () => {
     await writeCuration('hide:bp1', { hidden: true }, sign)
     await run()
     expect(link.ids()).toEqual([])
+  })
+
+  it('follows a page described later, and its provider renamed later', async () => {
+    await put(
+      'events',
+      event('page', '2027-01-01T09:00:00Z', {
+        kind: 'document',
+        code: null,
+        value: { attachment: { sha256: 'a'.repeat(64), mime: 'image/jpeg', size: 1 } },
+      }),
+    )
+    const link = await create({ categories: [...CATEGORIES] })
+    expect(link.ids()).toContain('page')
+    const keys = () => link.shown().curation.map((r) => r.key).sort()
+    expect(keys()).toEqual([])
+    await writeCuration('doc:page', { provider: 'Dr. Rao' }, sign)
+    await run()
+    expect(keys()).toEqual(['doc:page'])
+    await writeCuration('provider:x', { name: 'Dr. Rao', display: 'Dr. Anita Rao' }, sign)
+    await run()
+    expect(keys()).toEqual(['doc:page', 'provider:x'])
   })
 
   it('moves the window with the calendar', async () => {
