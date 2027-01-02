@@ -11,11 +11,13 @@
   import { ago, measuresOnRecord, measureTile, watchedMeasures, type Tile } from '../lib/today'
   import { clock, dayText, dueList, logHref, reminderName, type DueItem } from '../lib/reminders'
   import { dayKey, formatTime, toLocalIso } from '../lib/time'
-  import { buildSummary } from '../lib/summary'
+  import { buildSummary, medicationFrequency, type SummaryRow } from '../lib/summary'
+  import { tablet } from '../lib/detail-pane.svelte'
   import { symptomEntries, withinWindow } from '../lib/symptoms'
   import {
     allNames,
     allPriorities,
+    allRegimens,
     allReminders,
     allStatuses,
     allTargets,
@@ -62,6 +64,8 @@
   const VITALS_SHOWN = 6
   const RESULTS_SHOWN = 3
   const SUGGESTIONS_SHOWN = 2
+  const MEDS_SHOWN = 6
+  const SYMPTOMS_SHOWN = 4
 
   let share = $state<Share | undefined>(undefined)
   let events = $state.raw<StoredEvent[]>([])
@@ -71,6 +75,7 @@
     targets: new Map() as Awaited<ReturnType<typeof allTargets>>,
     status: new Map() as Awaited<ReturnType<typeof allStatuses>>,
     names: new Map<string, string>(),
+    regimen: new Map() as Awaited<ReturnType<typeof allRegimens>>,
     reminders: new Map() as Awaited<ReturnType<typeof allReminders>>,
   })
   let sent = $state.raw<SuggestionView[]>([])
@@ -98,15 +103,16 @@
       late = await notArrived(ed, session.identity?.ed25519_public_hex ?? '')
     } else events = await allEvents()
     // Empty for a record this device only reads.
-    const [hiddenIds, priorities, targets, status, names, reminders] = await Promise.all([
+    const [hiddenIds, priorities, targets, status, names, regimen, reminders] = await Promise.all([
       loadHiddenIds(ed),
       allPriorities(ed),
       allTargets(ed),
       allStatuses(ed),
       allNames(ed),
+      allRegimens(ed),
       allReminders(ed),
     ])
-    curation = { hiddenIds, priorities, targets, status, names, reminders }
+    curation = { hiddenIds, priorities, targets, status, names, regimen, reminders }
     loaded = true
   }
   onMount(load)
@@ -133,7 +139,7 @@
 
   const nameIndex = $derived(buildCodeNameIndex(events))
   const tileOf = (key: string): Tile | null =>
-    measureTile(key, events, { hiddenIds: curation.hiddenIds, targets: curation.targets, nameIndex, dictionary })
+    measureTile(key, events, { hiddenIds: curation.hiddenIds, targets: curation.targets, nameIndex, dictionary, now })
   const tilesOf = (keys: string[]) => keys.map(tileOf).filter((t) => t !== null)
 
   const onRecord = $derived(measuresOnRecord(events, curation.hiddenIds))
@@ -152,17 +158,24 @@
       dictionary,
       status: curation.status,
       names: curation.names,
+      regimen: curation.regimen,
       priority: curation.priorities,
     }),
   )
-  const medCount = $derived(summary.medications.filter((r) => r.status === 'active').length)
-  const symptomCount = $derived(
+  const meds = $derived(summary.medications.filter((r) => r.status === 'active'))
+  const symptoms = $derived(
     withinWindow(
       symptomEntries(events, { events: curation.hiddenIds, concepts: hiddenConceptsFrom(curation.priorities) }),
       '14d',
       now,
-    ).length,
+    ),
   )
+
+  function medText(row: SummaryRow): string {
+    const f = medicationFrequency(row)
+    return [row.detail, f.kind === 'missing' ? '' : f.text].filter(Boolean).join(' · ')
+  }
+
   const results = $derived(summary.recentResults.recent.slice(0, RESULTS_SHOWN))
 
   /** The page a result's readings are on, or null for one that is in words. */
@@ -286,6 +299,8 @@
       {/if}
     {/if}
 
+    <div class="dash">
+    <div>
     {#if due.length > 0}
       <section data-testid="today-due">
         <div class="heading">
@@ -358,20 +373,59 @@
         </section>
       {/if}
 
+    {/if}
+    </div>
+
+    {#if events.length > 0}
+    <div class="side">
+      {#if tablet.current}
+        <section>
+          <div class="heading">
+            <h2>{full ? 'Taking now' : 'Medications'}</h2>
+            <span class="muted small">{meds.length}</span>
+            <a href={ed ? `#/person/${ed}/summary` : '#/medications'} data-testid="today-meds">All medications</a>
+          </div>
+          <ul class="list" data-testid="today-med-list">
+            {#each meds.slice(0, MEDS_SHOWN) as r (r.key)}
+              <li><span class="body">{r.label}{#if medText(r)}<span class="muted small">{medText(r)}</span>{/if} <LoggedBy ids={[r.focusId]} /></span></li>
+            {:else}
+              <li class="muted">None recorded</li>
+            {/each}
+          </ul>
+        </section>
+        <section>
+          <div class="heading">
+            <h2>Recent symptoms</h2>
+            <a href={ed ? `#/person/${ed}/timeline` : '#/symptoms'} data-testid="today-symptoms">{ed ? 'Timeline' : 'Symptom log'}</a>
+          </div>
+          {#if symptoms.length > 0}<p class="muted small">{symptoms.length} in 14 days</p>{/if}
+          <ul class="list" data-testid="today-symptom-list">
+            {#each symptoms.slice(0, SYMPTOMS_SHOWN) as s (s.id)}
+              <li>
+                <span class="body">{s.name}{#if s.at}<span class="muted small">{ago(s.at)}</span>{/if} <LoggedBy ids={[s.id]} /></span>
+                {#if s.severity !== null}<span class="data">{s.severity}/10</span>{/if}
+              </li>
+            {:else}
+              <li class="muted">None in 14 days</li>
+            {/each}
+          </ul>
+        </section>
+      {:else}
       <section class="counts" aria-label="Medications and symptoms">
         <button type="button" onclick={() => navigate(ed ? `#/person/${ed}/summary` : '#/medications')} data-testid="today-meds">
-          <span class="num">{medCount}</span>
+          <span class="num">{meds.length}</span>
           <!-- A share carries no record of what its owner stopped. -->
-          <span class="muted small">{full ? 'taking now' : medCount === 1 ? 'medication on record' : 'medications on record'}</span>
+          <span class="muted small">{full ? 'taking now' : meds.length === 1 ? 'medication on record' : 'medications on record'}</span>
         </button>
         <button type="button" onclick={() => navigate(ed ? `#/person/${ed}/timeline` : '#/symptoms')} data-testid="today-symptoms">
-          <span class="num">{symptomCount}</span>
-          <span class="muted small">{symptomCount === 1 ? 'symptom' : 'symptoms'} in 14 days</span>
+          <span class="num">{symptoms.length}</span>
+          <span class="muted small">{symptoms.length === 1 ? 'symptom' : 'symptoms'} in 14 days</span>
         </button>
       </section>
+      {/if}
 
       {#if results.length > 0}
-        <section data-testid="today-results">
+        <section class="results" data-testid="today-results">
           <h2>Recent results</h2>
           {#each results as r (r.key)}
             {@const href = resultHref(r.focusId)}
@@ -388,7 +442,9 @@
           {/each}
         </section>
       {/if}
+    </div>
     {/if}
+    </div>
     {#if share}<ShareScope {share} />{/if}
   </div>
 {/if}
@@ -453,6 +509,7 @@
   }
 
   .heading a {
+    flex: none;
     margin-left: auto;
   }
 
@@ -552,6 +609,58 @@
     border-radius: var(--radius-lg);
     background: var(--surface);
     text-align: left;
+  }
+
+  .side p {
+    margin: 0 0 var(--space-2);
+  }
+
+  .list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .list li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 52px;
+    padding: var(--space-2) 0;
+    border-top: 1px solid var(--border);
+  }
+
+  @media screen and (min-width: 720px) {
+    .tiles {
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+    }
+
+    .side {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      column-gap: var(--space-5);
+    }
+
+    .side .results {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media screen and (min-width: 1100px) {
+    .dash {
+      display: grid;
+      grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+      gap: var(--space-6);
+      align-items: start;
+    }
+
+    .side {
+      display: block;
+    }
+
+    .dash > div > section:first-child {
+      margin-top: 0;
+    }
   }
 
   .num {
