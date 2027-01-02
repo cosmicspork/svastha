@@ -2,7 +2,7 @@
 // over, and only what is in IndexedDB carries on, as when switching records.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UnlockedSession } from '../keyvault'
 import type { Draft } from '../drafts'
 
@@ -237,5 +237,79 @@ describe('the list of records', () => {
     await expect(p.records.addRecord(session, phrase(p), (() => '') as never)).rejects.toThrow()
     expect(await names()).toEqual(before)
     expect(await p.records.listRecords()).toHaveLength(2)
+  })
+})
+
+describe('taking a record off the device', () => {
+  const reload = vi.fn()
+  const names = async () => (await indexedDB.databases()).map((d) => d.name)
+  beforeEach(() => {
+    reload.mockClear()
+    vi.stubGlobal('location', { reload, hash: '' })
+    vi.stubGlobal('history', { replaceState: () => {} })
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('removes its data and its sealed seed, and leaves the other as it was', async () => {
+    const { next, db, mine } = await two()
+    const ira = await next.enter()
+    await next.events.logEvent([meal('theirs')])
+    await next.records.removeOpenRecord(ira.wrapKey)
+    expect(reload).toHaveBeenCalled()
+    expect(await names()).not.toContain(db)
+    const after = await page()
+    expect(await after.records.listRecords()).toHaveLength(1)
+    expect(await after.db.currentDb()).toBe('svastha')
+    expect((await after.enter()).identity.mnemonic).toBe(mine)
+    expect(await texts(after)).toEqual(['mine'])
+  })
+
+  it('can be the first one, whose database the device began with', async () => {
+    const { before, db, theirs } = await two()
+    await before.db.setNextRecord('svastha')
+    const first = await page()
+    await first.records.removeOpenRecord((await first.enter()).wrapKey)
+    expect(await names()).not.toContain('svastha')
+    const after = await page()
+    expect(await after.db.currentDb()).toBe(db)
+    expect((await after.enter()).identity.mnemonic).toBe(theirs)
+  })
+
+  it('is finished the next time the app opens if it was cut short', async () => {
+    const { next, db, mine } = await two()
+    await next.enter()
+    await next.db.setNextRecord('svastha')
+    await next.db.records.mutate('records', db, (row) => ({ ...(row as object), removing: true }) as never)
+    const after = await page()
+    expect(await after.records.listRecords()).toHaveLength(1)
+    await after.records.finishRemovals()
+    expect(await names()).not.toContain(db)
+    expect(await after.db.records.count('records')).toBe(1)
+    expect((await after.enter()).identity.mnemonic).toBe(mine)
+  })
+
+  it('does not come back when something on the old page writes late', async () => {
+    const { next, db } = await two()
+    await next.records.removeOpenRecord((await next.enter()).wrapKey)
+    await expect(next.events.logEvent([meal('late')])).rejects.toThrow()
+    expect(await names()).not.toContain(db)
+  })
+
+  it('refuses the only record', async () => {
+    const { p, session } = await device()
+    await p.events.logEvent([meal('mine')])
+    await expect(p.records.removeOpenRecord(session.wrapKey)).rejects.toThrow('only record')
+    expect(await texts(p)).toEqual(['mine'])
+  })
+
+  it('can be added again afterwards from its seed', async () => {
+    const { next, theirs } = await two()
+    await next.records.removeOpenRecord((await next.enter()).wrapKey)
+    const after = await page()
+    const { db } = await after.records.addRecord(await after.enter(), theirs, 'Ira')
+    await after.db.setNextRecord(db)
+    const again = await page()
+    expect((await again.enter()).identity.mnemonic).toBe(theirs)
+    expect(await texts(again)).toEqual([])
   })
 })

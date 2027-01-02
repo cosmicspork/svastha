@@ -2140,6 +2140,15 @@ export const STATES: SweepState[] = [
   },
   { id: 'records-held', area: 'records', route: '/', title: "Ira's Today, a record you hold", context: 'held' },
   {
+    id: 'records-remove',
+    area: 'records',
+    route: '/records/remove',
+    title: "Remove Ira's record from this device",
+    context: 'held',
+    act: (page) => byId(page, 'remove-confirm').fill('REMOVE'),
+  },
+  { id: 'records-remove-only', area: 'records', route: '/records/remove', title: 'Remove: the only record', context: 'empty' },
+  {
     id: 'records-held-switch',
     area: 'records',
     route: '/',

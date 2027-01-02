@@ -184,6 +184,8 @@ export interface RecordRow {
   added: number
   /** Someone else's record, held for them. */
   held?: boolean
+  /** Set first, so that a removal cut short is finished later. */
+  removing?: boolean
 }
 
 type Migrations = typeof MIGRATIONS
@@ -503,5 +505,10 @@ export const records = on(deviceDb)
 export const recordDb = (name: string) => on(() => connect(name, MIGRATIONS))
 export type Stores = ReturnType<typeof on>
 
-/** Delete one record's database. */
-export const dropRecord = (name: string): Promise<void> => drop(name)
+/** Delete one record's database. Its closed handle stays, as it does when another
+ * tab deletes it, so that nothing on this page can bring it back empty. */
+export async function dropRecord(name: string): Promise<void> {
+  const held = handles.get(name)
+  await drop(name)
+  if (held) handles.set(name, held)
+}

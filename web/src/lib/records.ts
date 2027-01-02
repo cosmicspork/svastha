@@ -38,7 +38,7 @@ export const SHARED_PREFS = [
 
 /** Every record held here, oldest first. Empty while there is only one. */
 export async function listRecords(): Promise<RecordRow[]> {
-  return (await records.getAll<RecordRow>('records')).sort((a, b) => a.added - b.added)
+  return (await records.getAll<RecordRow>('records')).filter((r) => !r.removing).sort((a, b) => a.added - b.added)
 }
 
 /** The one this page has open, or undefined while there is only one. */
@@ -61,6 +61,32 @@ export async function switchTo(db: string, wrapKey: Uint8Array): Promise<void> {
   await setNextRecord(db)
   history.replaceState(null, '', '#/')
   location.reload()
+}
+
+/** Take the open record off this device: its database, and the seed sealed in it.
+ * Opens one of the others. */
+export async function removeOpenRecord(wrapKey: Uint8Array): Promise<void> {
+  const here = await currentDb()
+  const next = (await listRecords()).find((r) => r.db !== here)
+  if (!next) throw new Error('This is the only record on this device.')
+  const { syncTeardown } = await import('./sync')
+  syncTeardown()
+  await writesSettled()
+  await setNextRecord(next.db)
+  await records.mutate<RecordRow>('records', here, (row) => row && { ...row, removing: true })
+  await finishRemovals()
+  await leaveKey(wrapKey)
+  history.replaceState(null, '', '#/')
+  location.reload()
+}
+
+/** Also run when the app starts, for a removal that was cut short. */
+export async function finishRemovals(): Promise<void> {
+  for (const row of await records.getAll<RecordRow>('records')) {
+    if (!row.removing) continue
+    await dropRecord(row.db)
+    await records.del('records', row.db)
+  }
 }
 
 /** Whether another record here has push on. The browser holds one subscription
