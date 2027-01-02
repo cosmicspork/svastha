@@ -4,7 +4,11 @@
 // get/put/getAll) is small enough that a wrapper library isn't worth the
 // weight.
 
-const DB_NAME = 'svastha'
+/** The first record's database, which is the only one until a second record is
+ * added. */
+export const FIRST_DB = 'svastha'
+/** What the records on this device share (see lib/records.ts). */
+const DEVICE_DB = 'svastha-device'
 
 /** One migration per version bump; `db.version` (below) is derived from the
  * array length, so adding a migration is the only thing a schema change needs. */
@@ -170,189 +174,309 @@ function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {
   })
 }
 
-let dbPromise: Promise<IDBDatabase> | null = null
+/** One record this device holds. */
+export interface RecordRow {
+  /** Its database, which also stands for the record on this device. */
+  db: string
+  ed: string
+  /** Readable while the record is closed, like `displayName` inside it. */
+  name: string
+  added: number
+}
 
-/** Open (and lazily migrate) the database. Memoized — safe to call anywhere. */
-export function openDb(): Promise<IDBDatabase> {
-  return (dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, MIGRATIONS.length)
+type Migrations = typeof MIGRATIONS
+
+/** `keyvault`, `prefs` and `dictionary` are shaped as in a record's database, so
+ * that {@link device} can stand in front of either. */
+const DEVICE_MIGRATIONS: Migrations = [
+  (db) => {
+    db.createObjectStore('keyvault')
+    db.createObjectStore('prefs')
+    db.createObjectStore('dictionary', { keyPath: 'system' })
+    db.createObjectStore('records', { keyPath: 'db' })
+  },
+]
+
+/** In the device database's `prefs`: the record to open, set once there are
+ * several. Its presence is what says the device database is in use. */
+const OPEN_KEY = 'open'
+
+const handles = new Map<string, Promise<IDBDatabase>>()
+
+function connect(name: string, migrations: Migrations): Promise<IDBDatabase> {
+  const held = handles.get(name)
+  if (held) return held
+  const opened = new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open(name, migrations.length)
     req.onupgradeneeded = (event) => {
       const db = req.result
       const tx = req.transaction!
-      const newVersion = event.newVersion ?? MIGRATIONS.length
+      const newVersion = event.newVersion ?? migrations.length
       for (let v = event.oldVersion; v < newVersion; v++) {
-        MIGRATIONS[v](db, tx)
+        migrations[v](db, tx)
       }
     }
-    req.onsuccess = () => resolve(req.result)
+    req.onsuccess = () => {
+      const db = req.result
+      // Another tab is deleting it. The closed handle stays, so that nothing
+      // here can open the name again and leave an empty database behind.
+      db.onversionchange = (e) => {
+        if (e.newVersion === null) db.close()
+      }
+      resolve(db)
+    }
     req.onerror = () => reject(req.error)
-  }))
+  })
+  handles.set(name, opened)
+  return opened
 }
 
-/** Drop the whole database (e.g. restore-over-existing). Clears the memoized
- * handle so a later `openDb()` reopens fresh. */
+const deviceDb = (): Promise<IDBDatabase> => connect(DEVICE_DB, DEVICE_MIGRATIONS)
+
+async function openName(): Promise<string | undefined> {
+  const db = await deviceDb()
+  return requestToPromise<string | undefined>(db.transaction('prefs').objectStore('prefs').get(OPEN_KEY))
+}
+
+/** Whether this device holds its unlock and shared settings apart from any one
+ * record, which it does from the second record on. */
+export const sharedApart = async (): Promise<boolean> => (await openName()) !== undefined
+
+// Settled once for the life of the page: work begun in a record can only ever
+// reach that record. Opening another one is a new page (lib/records.ts).
+let current: Promise<string> | null = null
+
+/** The database of the record this page has open. */
+export const currentDb = (): Promise<string> => (current ??= openName().then((name) => name ?? FIRST_DB))
+
+/** Open (and lazily migrate) this page's record. Memoized — safe to call anywhere. */
+export async function openDb(): Promise<IDBDatabase> {
+  return connect(await currentDb(), MIGRATIONS)
+}
+
+async function drop(name: string): Promise<void> {
+  const held = handles.get(name)
+  handles.delete(name)
+  if (held) (await held).close()
+  await requestToPromise(indexedDB.deleteDatabase(name))
+}
+
+/** Drop everything on this device, every record included (e.g.
+ * restore-over-existing). A later `openDb()` starts fresh. */
 export async function deleteDb(): Promise<void> {
-  const db = await openDb()
-  db.close()
-  dbPromise = null
-  await requestToPromise(indexedDB.deleteDatabase(DB_NAME))
+  const names = (await records.getAll<RecordRow>('records')).map((r) => r.db)
+  current = null
+  for (const name of new Set([FIRST_DB, ...names, DEVICE_DB])) await drop(name)
 }
 
-async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectStore> {
-  const db = await openDb()
-  return db.transaction(name, mode).objectStore(name)
+/** Put what the records share into the device database, with the first record's
+ * row, in one transaction: a crash leaves it all there or none of it. */
+export async function shareApart(
+  keyvault: [IDBValidKey, unknown][],
+  prefs: [IDBValidKey, unknown][],
+  dictionary: unknown[],
+  first: RecordRow,
+): Promise<void> {
+  const db = await deviceDb()
+  const tx = db.transaction(['keyvault', 'prefs', 'dictionary', 'records'], 'readwrite')
+  try {
+    for (const [key, value] of keyvault) tx.objectStore('keyvault').put(value, key)
+    for (const [key, value] of prefs) tx.objectStore('prefs').put(value, key)
+    for (const row of dictionary) tx.objectStore('dictionary').put(row)
+    tx.objectStore('records').put(first)
+    tx.objectStore('prefs').put(first.db, OPEN_KEY)
+  } catch (err) {
+    tx.abort()
+    throw err
+  }
+  await committed(tx, 'sharing the unlock')
 }
 
-/**
- * One request in its own `readwrite` transaction, settled when the transaction
- * **commits**. A request's `success` only means the write is queued: unloading
- * the page before the commit aborts the transaction and drops the write, so a
- * caller that awaits a write and then reloads, or a UI that flips on it and is
- * closed, would otherwise lose it. The explicit `commit()` sends the commit
- * with the request instead of after the request's own round trip; without it,
- * a reload issued straight after a tap lost the write most of the time in the
- * e2e browser.
- */
-async function writeOne(name: string, request: (s: IDBObjectStore) => IDBRequest): Promise<void> {
-  const db = await openDb()
-  const tx = db.transaction(name, 'readwrite')
-  const done = new Promise<void>((resolve, reject) => {
+/** The record the next page opens. */
+export const setNextRecord = (name: string): Promise<void> => records.put('prefs', name, OPEN_KEY)
+
+function committed(tx: IDBTransaction, what: string): Promise<void> {
+  return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve()
     tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error ?? new Error(`write to ${name} aborted`))
+    tx.onabort = () => reject(tx.error ?? new Error(`${what} aborted`))
   })
-  request(tx.objectStore(name))
-  tx.commit()
-  await done
 }
 
-export async function get<T>(storeName: string, key: IDBValidKey): Promise<T | undefined> {
-  const s = await store(storeName, 'readonly')
-  return requestToPromise(s.get(key))
-}
+/** The helpers below, over whichever database `open` gives. */
+function on(open: () => Promise<IDBDatabase>) {
+  async function store(name: string, mode: IDBTransactionMode): Promise<IDBObjectStore> {
+    const db = await open()
+    return db.transaction(name, mode).objectStore(name)
+  }
 
-/** Put a record. For stores without a `keyPath` (keyvault, prefs), pass `key`. */
-export async function put(
-  storeName: string,
-  value: unknown,
-  key?: IDBValidKey,
-): Promise<void> {
-  await writeOne(storeName, (s) => s.put(value, key))
-}
+  /**
+   * One request in its own `readwrite` transaction, settled when the transaction
+   * **commits**. A request's `success` only means the write is queued: unloading
+   * the page before the commit aborts the transaction and drops the write, so a
+   * caller that awaits a write and then reloads, or a UI that flips on it and is
+   * closed, would otherwise lose it. The explicit `commit()` sends the commit
+   * with the request instead of after the request's own round trip; without it,
+   * a reload issued straight after a tap lost the write most of the time in the
+   * e2e browser.
+   */
+  async function writeOne(name: string, request: (s: IDBObjectStore) => IDBRequest): Promise<void> {
+    const db = await open()
+    const tx = db.transaction(name, 'readwrite')
+    const done = committed(tx, `write to ${name}`)
+    request(tx.objectStore(name))
+    tx.commit()
+    await done
+  }
 
-/**
- * Put a batch of records in a **single** `readwrite` transaction — one commit
- * instead of one per record. The puts are issued synchronously: an `await`
- * between requests would let the transaction auto-commit under the remaining
- * ones. Only for stores with a `keyPath` (no out-of-line keys).
- */
-export function putAll(storeName: string, values: unknown[]): Promise<void> {
-  if (values.length === 0) return Promise.resolve()
-  return openDb().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        const tx = db.transaction(storeName, 'readwrite')
-        const s = tx.objectStore(storeName)
-        for (const value of values) s.put(value)
-        tx.commit()
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => reject(tx.error)
-        tx.onabort = () => reject(tx.error ?? new Error('putAll aborted'))
-      }),
-  )
-}
+  async function get<T>(storeName: string, key: IDBValidKey): Promise<T | undefined> {
+    const s = await store(storeName, 'readonly')
+    return requestToPromise(s.get(key))
+  }
 
-/**
- * Read-modify-write one record inside a **single** `readwrite` transaction.
- *
- * `get` then `put` as two calls is two transactions, so another tab (or another
- * in-flight task in this one) can land between them and be overwritten. This
- * keeps both in one transaction, which is what makes a compare-and-update
- * actually compare: `mutate` can read the stored value, decide it is not the one
- * it meant to update, and decline — with no window in which that decision goes
- * stale.
- *
- * `fn` must be **synchronous**. It runs inside the transaction's request
- * callback; an `await` in there would let the transaction auto-commit and the
- * `put` would throw `TransactionInactiveError`. It must not mutate `current` in
- * place (return a new value instead), but it is called exactly once per
- * `mutate`, so capturing what it decided into a local is sound. Deliberately
- * built on raw request callbacks rather than the promise helper above so there is
- * no microtask hop between the read and the write to reason about.
- *
- * Returning `undefined` from `fn` declines the write and leaves the stored value
- * untouched; `written` says which happened, and `value` is the stored value
- * afterwards either way.
- *
- * Works on both store shapes: an out-of-line-key store (keyvault, prefs,
- * secrets) is written under `key`, while an in-line-key store (proposals,
- * events, …) derives its key from the record — passing one explicitly there is a
- * `DataError` that aborts the transaction.
- */
-export function mutate<T>(
-  storeName: string,
-  key: IDBValidKey,
-  fn: (current: T | undefined) => T | undefined,
-): Promise<{ written: boolean; value: T | undefined }> {
-  return openDb().then(
-    (db) =>
-      new Promise((resolve, reject) => {
-        let outcome: { written: boolean; value: T | undefined } | undefined
-        let failure: unknown
-        const tx = db.transaction(storeName, 'readwrite')
-        const s = tx.objectStore(storeName)
-        const read = s.get(key)
-        read.onsuccess = () => {
-          let next: T | undefined
-          try {
-            next = fn(read.result as T | undefined)
-          } catch (e) {
-            // A throwing mutator must not commit a half-decided write.
-            failure = e
-            tx.abort()
-            return
-          }
-          if (next === undefined) {
-            outcome = { written: false, value: read.result as T | undefined }
-            return
-          }
-          const write = s.keyPath === null ? s.put(next, key) : s.put(next)
-          write.onsuccess = () => (outcome = { written: true, value: next })
+  /** Put a record. For stores without a `keyPath` (keyvault, prefs), pass `key`. */
+  async function put(
+    storeName: string,
+    value: unknown,
+    key?: IDBValidKey,
+  ): Promise<void> {
+    await writeOne(storeName, (s) => s.put(value, key))
+  }
+
+  /**
+   * Put a batch of records in a **single** `readwrite` transaction — one commit
+   * instead of one per record. The puts are issued synchronously: an `await`
+   * between requests would let the transaction auto-commit under the remaining
+   * ones. Only for stores with a `keyPath` (no out-of-line keys).
+   */
+  function putAll(storeName: string, values: unknown[]): Promise<void> {
+    if (values.length === 0) return Promise.resolve()
+    return open().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite')
+          const s = tx.objectStore(storeName)
+          for (const value of values) s.put(value)
           tx.commit()
-        }
-        tx.oncomplete = () =>
-          outcome
-            ? resolve(outcome)
-            : reject(failure ?? tx.error ?? new Error('mutate completed without a result'))
-        tx.onerror = () => reject(failure ?? tx.error)
-        tx.onabort = () => reject(failure ?? tx.error ?? new Error('mutate aborted'))
-      }),
-  )
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+          tx.onabort = () => reject(tx.error ?? new Error('putAll aborted'))
+        }),
+    )
+  }
+
+  /**
+   * Read-modify-write one record inside a **single** `readwrite` transaction.
+   *
+   * `get` then `put` as two calls is two transactions, so another tab (or another
+   * in-flight task in this one) can land between them and be overwritten. This
+   * keeps both in one transaction, which is what makes a compare-and-update
+   * actually compare: `mutate` can read the stored value, decide it is not the one
+   * it meant to update, and decline — with no window in which that decision goes
+   * stale.
+   *
+   * `fn` must be **synchronous**. It runs inside the transaction's request
+   * callback; an `await` in there would let the transaction auto-commit and the
+   * `put` would throw `TransactionInactiveError`. It must not mutate `current` in
+   * place (return a new value instead), but it is called exactly once per
+   * `mutate`, so capturing what it decided into a local is sound. Deliberately
+   * built on raw request callbacks rather than the promise helper above so there is
+   * no microtask hop between the read and the write to reason about.
+   *
+   * Returning `undefined` from `fn` declines the write and leaves the stored value
+   * untouched; `written` says which happened, and `value` is the stored value
+   * afterwards either way.
+   *
+   * Works on both store shapes: an out-of-line-key store (keyvault, prefs,
+   * secrets) is written under `key`, while an in-line-key store (proposals,
+   * events, …) derives its key from the record — passing one explicitly there is a
+   * `DataError` that aborts the transaction.
+   */
+  function mutate<T>(
+    storeName: string,
+    key: IDBValidKey,
+    fn: (current: T | undefined) => T | undefined,
+  ): Promise<{ written: boolean; value: T | undefined }> {
+    return open().then(
+      (db) =>
+        new Promise((resolve, reject) => {
+          let outcome: { written: boolean; value: T | undefined } | undefined
+          let failure: unknown
+          const tx = db.transaction(storeName, 'readwrite')
+          const s = tx.objectStore(storeName)
+          const read = s.get(key)
+          read.onsuccess = () => {
+            let next: T | undefined
+            try {
+              next = fn(read.result as T | undefined)
+            } catch (e) {
+              // A throwing mutator must not commit a half-decided write.
+              failure = e
+              tx.abort()
+              return
+            }
+            if (next === undefined) {
+              outcome = { written: false, value: read.result as T | undefined }
+              return
+            }
+            const write = s.keyPath === null ? s.put(next, key) : s.put(next)
+            write.onsuccess = () => (outcome = { written: true, value: next })
+            tx.commit()
+          }
+          tx.oncomplete = () =>
+            outcome
+              ? resolve(outcome)
+              : reject(failure ?? tx.error ?? new Error('mutate completed without a result'))
+          tx.onerror = () => reject(failure ?? tx.error)
+          tx.onabort = () => reject(failure ?? tx.error ?? new Error('mutate aborted'))
+        }),
+    )
+  }
+
+  async function del(storeName: string, key: IDBValidKey): Promise<void> {
+    await writeOne(storeName, (s) => s.delete(key))
+  }
+
+  async function clear(storeName: string): Promise<void> {
+    await writeOne(storeName, (s) => s.clear())
+  }
+
+  async function getAll<T>(storeName: string): Promise<T[]> {
+    const s = await store(storeName, 'readonly')
+    return requestToPromise(s.getAll())
+  }
+
+  async function getAllFromIndex<T>(
+    storeName: string,
+    indexName: string,
+    range?: IDBKeyRange,
+  ): Promise<T[]> {
+    const s = await store(storeName, 'readonly')
+    return requestToPromise(s.index(indexName).getAll(range))
+  }
+
+  async function count(storeName: string, range?: IDBKeyRange): Promise<number> {
+    const s = await store(storeName, 'readonly')
+    return requestToPromise(s.count(range))
+  }
+
+  return { get, put, putAll, mutate, del, clear, getAll, getAllFromIndex, count }
 }
 
-export async function del(storeName: string, key: IDBValidKey): Promise<void> {
-  await writeOne(storeName, (s) => s.delete(key))
-}
+/** The record this page has open. */
+export const { get, put, putAll, mutate, del, clear, getAll, getAllFromIndex, count } = on(openDb)
 
-export async function clear(storeName: string): Promise<void> {
-  await writeOne(storeName, (s) => s.clear())
-}
+/** What belongs to the device, whichever record is open: the unlock, the
+ * dictionary, and how the app looks. With one record it is all still in that
+ * record's own database, so a device that never adds another changes nothing. */
+export const device = on(async () => ((await sharedApart()) ? deviceDb() : openDb()))
 
-export async function getAll<T>(storeName: string): Promise<T[]> {
-  const s = await store(storeName, 'readonly')
-  return requestToPromise(s.getAll())
-}
+/** The list of records, in the device database's `records` store. */
+export const records = on(deviceDb)
 
-export async function getAllFromIndex<T>(
-  storeName: string,
-  indexName: string,
-  range?: IDBKeyRange,
-): Promise<T[]> {
-  const s = await store(storeName, 'readonly')
-  return requestToPromise(s.index(indexName).getAll(range))
-}
+/** One particular record, open or not. */
+export const recordDb = (name: string) => on(() => connect(name, MIGRATIONS))
+export type Stores = ReturnType<typeof on>
 
-export async function count(storeName: string, range?: IDBKeyRange): Promise<number> {
-  const s = await store(storeName, 'readonly')
-  return requestToPromise(s.count(range))
-}
+/** Delete one record's database. */
+export const dropRecord = (name: string): Promise<void> => drop(name)

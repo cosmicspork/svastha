@@ -1,7 +1,7 @@
 // Standalone/platform detection and the "have we nudged this device to
 // install yet" pref, backing the first-run InstallSheet (see
 // components/InstallSheet.svelte).
-import { get, put } from './db'
+import { device } from './db'
 import { nativeShell } from './native'
 
 const PREFS_KEY = 'install-nudge-dismissed'
@@ -31,12 +31,12 @@ export function isIos(): boolean {
  * standalone, and not if the user already dismissed it once (ever). */
 export async function shouldNudgeInstall(): Promise<boolean> {
   if (isStandalone()) return false
-  const dismissed = await get<boolean>('prefs', PREFS_KEY)
+  const dismissed = await device.get<boolean>('prefs', PREFS_KEY)
   return !dismissed
 }
 
 /** Persists that the sheet was dismissed (either button) so it never shows
  * again on this device. */
 export async function dismissInstallNudge(): Promise<void> {
-  await put('prefs', true, PREFS_KEY)
+  await device.put('prefs', true, PREFS_KEY)
 }

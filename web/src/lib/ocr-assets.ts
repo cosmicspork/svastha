@@ -13,7 +13,7 @@
 // reachable as ordinary same-origin requests. The verified bytes go into Cache
 // Storage instead, where the service worker answers those requests from
 // (ocr-cache.ts), so a device that switched reading on can read offline.
-import { get, put } from './db'
+import { device } from './db'
 import { nativeShell } from './native'
 import { FROM_NETWORK, OCR_MANIFEST_PATH, dropCached, hasCached, storeVerified } from './ocr-cache'
 
@@ -155,7 +155,7 @@ async function fillOfflineCopy(manifest: OcrManifest): Promise<void> {
  * turns it off. This does not claim the reader is ready — `assetsEnabled`
  * separately requires a verified current manifest revision. */
 export async function pageReadingEnabled(): Promise<boolean> {
-  return (await get<boolean>('prefs', ENABLED_PREF)) !== false
+  return (await device.get<boolean>('prefs', ENABLED_PREF)) !== false
 }
 
 /**
@@ -186,7 +186,7 @@ export async function assetsEnabled(): Promise<boolean> {
 /** The manifest revision this device verified, if any — compared against the
  * currently-shipped manifest's `revision` by {@link assetsEnabled}. */
 export async function verifiedRevision(): Promise<string | null> {
-  return (await get<string>('prefs', MANIFEST_PREF)) ?? null
+  return (await device.get<string>('prefs', MANIFEST_PREF)) ?? null
 }
 
 /**
@@ -197,14 +197,14 @@ export async function enableAssets(onProgress?: (done: number, total: number) =>
   const manifest = await loadManifest()
   const files = await verifyAssets(manifest, onProgress)
   await keepOffline(manifest, files)
-  await put('prefs', manifest.revision, MANIFEST_PREF)
-  await put('prefs', true, ENABLED_PREF)
+  await device.put('prefs', manifest.revision, MANIFEST_PREF)
+  await device.put('prefs', true, ENABLED_PREF)
 }
 
 /** Switch it off, and give back the space the offline copy took. The files stay
  * part of the deployed app, so switching on again verifies them afresh. */
 export async function disableAssets(): Promise<void> {
-  await put('prefs', false, ENABLED_PREF)
+  await device.put('prefs', false, ENABLED_PREF)
   attempted = null
   const store = offlineStore()
   if (store) await dropCached(store).catch(() => {})

@@ -867,6 +867,35 @@ and the code has the seed. The relay is not involved, and the format
 (`web/src/lib/deviceHandoff.ts`) is below the wire contract, like the keyvault.
 Typing the phrase always remains possible.
 
+**Several records on one device** ([#257](https://github.com/cosmicspork/svastha/issues/257)).
+A custodian holds someone else's record outright, with its seed, beside their own.
+Each record has its own IndexedDB database (`web/src/lib/records.ts`), so storage,
+search and export cannot reach another's. A page opens one record for its whole
+life, and opening another is a new page: work still running in the first can only
+write to the first, and nothing of it is left in memory.
+
+Adding the second record moves the unlock into a small device database: the `mk:*`
+wraps go there, and the one MK seals each record's own mnemonic, vault key and
+check. So the device's passphrase or passkey opens every record on it, a change of
+passphrase rewraps MK alone, and whoever can unlock the device can open them all.
+The move follows the pattern above, and its commit is a single transaction. The
+first record's database stays where it was, and a device that never adds another
+changes nothing.
+
+| The device's | Each record's own |
+|---|---|
+| Unlock | Identity, seed, vault keys |
+| Theme, navigation, log order | Entries, documents, search, drafts |
+| Code dictionary, page-reading files | Relay connection, sync state, grants |
+| | Search by meaning: the model and its index |
+| | Other settings, the AI endpoint, its key and the consent to use it |
+
+The consent is separate because agreeing to send one person's pages says nothing
+about another's. Two records on the same relay from one device share an address,
+and a push endpoint if both have push on, so that relay can tell they are together.
+The names of the records are readable on the device while it is locked, as a
+record's own name already was.
+
 ## Sync and backup (web)
 
 Every signed event is sealed under the vault data key and pushed to the relay,
