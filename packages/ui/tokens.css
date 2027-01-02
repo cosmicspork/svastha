@@ -106,6 +106,7 @@
   --rail-wide: 236px;
   --rail-inset: 0px; /* the rail's width where one is shown; fixed bars start after it */
   --read: 36rem; /* comfortable form and reading width */
+  --page: 1180px; /* the widest a page of columns gets, its own padding included */
 
   /* --- motion --- */
   --duration-fast: 120ms;
