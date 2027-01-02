@@ -237,11 +237,12 @@
   const transcripts = $derived(readonly ? new Map() : transcriptsByPage(events, hiddenEvents))
 
   function openTranscript(page: AttachmentRef, start: TranscriptStart): void {
-    readNotice = null
     transcriptScreen = { page, start }
   }
 
   async function reloadAfterTranscript(): Promise<void> {
+    // Kept until now, so that turning the consent down leaves the offer.
+    readNotice = null
     ownEvents = await allEvents()
     await loadCuration()
   }

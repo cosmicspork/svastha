@@ -44,16 +44,17 @@ What Svastha deliberately does not do, and why:
 - **Seeds are never co-held between capable adults.** Whoever holds a seed can
   never be revoked, so shared management is a grant, not a second seed holder.
 
-Reversed on 30 December 2026. None of these is built yet, and until each lands
-the sections below describe what the code does today:
+Reversed on 30 December 2026. Until each of these lands, the sections below
+describe what the code does today:
 
 - **One writer per vault.** A co-manager, set up deliberately by the owner, will
   write into the owner's vault under their own key
   ([#256](https://github.com/cosmicspork/svastha/issues/256)).
-- **No handwriting.** Handwritten pages will be readable by a vision model the
-  owner chooses ([#261](https://github.com/cosmicspork/svastha/issues/261)).
 - **No search by meaning.** It will sit alongside keyword search, on the device
   ([#260](https://github.com/cosmicspork/svastha/issues/260)).
+
+Reversed on the same day, and built: **no handwriting**
+([#261](https://github.com/cosmicspork/svastha/issues/261)). See "Paper records".
 
 ## The trust contract (`crates/core`)
 
@@ -535,10 +536,26 @@ stays under its own license instead of being embedded in signed events.
 
   The browser was always inside the trust boundary — it holds the seed and the
   decrypted vault — so reading locally rather than on a server is the stronger
-  posture: the page image never leaves the device, and only the transcribed
-  text goes out for coding. No reader handles handwriting yet (see "Decisions"):
-  a handwritten page answers "couldn't read this" rather than being guessed at,
-  and entering it by hand is the remaining route.
+  posture: only the transcribed text goes out for coding. A page the recognizer
+  is not confident about (handwriting, mostly) answers "couldn't read this page"
+  and nothing is made from it.
+
+  The owner can then send that one page's image to a vision model they name, on
+  the endpoint they already chose. It is an offer on the page, never automatic,
+  and needs its own consent, kept per endpoint apart from the consent for text
+  and revocable in Settings → AI. Without it no image is sent. The model only
+  transcribes, and marks what it cannot read as `[can't read]`. The owner checks
+  the lines beside the page, or types them in with no model at all, before
+  anything uses them. Coding then works from the checked lines as it does for any
+  page: a fact must quote its line, and a line that still holds an unread mark is
+  withheld whole, so a dose beside an illegible name yields nothing.
+
+  The checked transcript is saved as a `document` text event dated as the page
+  is, with `provenance.source_doc` and `proposed.source_blob` naming the page and
+  `proposed.method` and `model` naming how it was read (`vision`, `ocr` or
+  `typed`). Both are existing fields, so the contract does not change. Search
+  finds it; the timeline shows it with its page. A correction writes a new event
+  and hides the old one.
 - **India (later).** ABDM is consent-federated rather than self-custodial; it is
   a future boundary adapter, and its consent-artifact schema is prior art for
   the grant model.
@@ -840,7 +857,8 @@ anything:
   endpoint the owner points AI features at (Settings → AI): the app reads a page
   on-device, but coding what it read and answering cited questions both delegate
   to this endpoint, sending the transcribed text and decrypted record excerpts
-  straight from the browser. Point it at local Ollama/vLLM and plaintext never
+  straight from the browser. A page image goes there only under its own consent,
+  one chosen page at a time (see "Paper records"). Point it at local Ollama/vLLM and plaintext never
   leaves your machines; point it at a cloud endpoint and that is the owner's
   explicit, revocable choice, made per device. The relay never sees any of it.
 
