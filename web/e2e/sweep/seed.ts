@@ -180,6 +180,23 @@ async function curate(page: Page): Promise<void> {
       { kind: 'observation', code: loinc('11341-5', 'History of Occupation'), effective_at: at, value: { text: 'Registered nurse' } },
       { kind: 'observation', code: loinc('87729-0', 'History of Occupational hazard'), effective_at: at, value: { text: 'needlesticks' } },
       { kind: 'observation', code: loinc('87729-0', 'History of Occupational hazard'), effective_at: at, value: { text: 'night shifts' } },
+      // No import fixture states how often a medication is taken.
+      {
+        kind: 'medication_statement',
+        code: { system: 'http://www.nlm.nih.gov/research/umls/rxnorm', code: '860975', display: 'Metformin 500 MG Oral Tablet' },
+        effective_at: '2024-02-01T00:00:00+00:00',
+        value: {
+          dosage: {
+            dose: { value: '500', unit: { system: 'http://unitsofmeasure.org', code: 'mg' } },
+            text: null,
+            frequency: '2',
+            period: '1',
+            period_unit: 'd',
+            when: 'AC',
+            as_needed: null,
+          },
+        },
+      },
     ])
   })
 }
