@@ -83,6 +83,46 @@ function labelFor(
   return CATEGORY_META[categorize(ev)].label
 }
 
+function hitFor(
+  e: StoredEvent,
+  index: Map<string, string>,
+  dictionary: Map<string, string>,
+  terms: string[],
+): SearchHit {
+  const ev = e.event
+  return {
+    event: e,
+    label: labelFor(ev, index, dictionary, terms),
+    coding: ev.code ? `${shortenSystem(ev.code.system)} ${ev.code.code}` : '',
+    category: CATEGORY_META[categorize(ev)].label,
+  }
+}
+
+/** Cap on entries found by meaning alone. Lower than {@link SEARCH_CAP}: past
+ * the first screen these are guesses. */
+export const MEANING_CAP = 20
+
+/**
+ * The entries close to the query in meaning that the keyword hits do not already
+ * show, closest first. `scores` and `floor` come from the index (meaning.ts).
+ */
+export function closeInMeaning(
+  events: StoredEvent[],
+  scores: Map<string, number>,
+  floor: number,
+  shown: SearchHit[],
+  dictionary: Map<string, string> = new Map(),
+): SearchHit[] {
+  const taken = new Set(shown.map((h) => h.event.event.id))
+  const scoreOf = (e: StoredEvent) => scores.get(e.event.id) ?? -1
+  const index = buildCodeNameIndex(events)
+  return events
+    .filter((e) => scoreOf(e) >= floor && !taken.has(e.event.id))
+    .sort((a, b) => scoreOf(b) - scoreOf(a))
+    .slice(0, MEANING_CAP)
+    .map((e) => hitFor(e, index, dictionary, []))
+}
+
 /**
  * Case-insensitive, AND-of-terms match over the record. An empty query returns
  * nothing (the screen shows a prompt, not the whole record). Results are newest
@@ -107,12 +147,7 @@ export function searchEvents(
     const ev = e.event
     const blob = haystack(ev, index, dictionary)
     if (!terms.every((t) => blob.includes(t))) continue
-    matched.push({
-      event: e,
-      label: labelFor(ev, index, dictionary, terms),
-      coding: ev.code ? `${shortenSystem(ev.code.system)} ${ev.code.code}` : '',
-      category: CATEGORY_META[categorize(ev)].label,
-    })
+    matched.push(hitFor(e, index, dictionary, terms))
   }
 
   matched.sort((a, b) => {

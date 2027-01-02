@@ -44,7 +44,9 @@ import {
   type InferenceConfig,
 } from './inference'
 import { appendLocalTurn, dropTurn } from './chat'
-import { filterSensitive, loadOptIns } from './answerScope'
+import { filterSensitive, loadOptIns, OPT_IN_CATEGORIES } from './answerScope'
+import { meaningReady, meaningScores, updateIndex } from './meaning'
+import { OWN } from './meaning-store'
 import type { Code } from './codes'
 
 /** How many ranked items reach the model. Bounds the prompt. */
@@ -82,10 +84,12 @@ export function unreadableCaveat(n: number): string {
   return `${n} ${record} on this device couldn't be read by this version of the app, so ${they} left out of this answer. Update the app to include ${them}.`
 }
 
-interface Candidate {
+export interface Candidate {
   event: StoredEvent['event']
   name: string
   status: ConceptStatus
+  /** How close the question is in meaning; absent without an index. */
+  meaning?: number
 }
 
 /** The coding that identifies an event's concept: its own `code`, or — for
@@ -147,6 +151,41 @@ export function buildCandidates(
       status: statuses.get(concept) ?? 'active',
     }
   })
+}
+
+/**
+ * The candidates whose text goes into the meaning index: every entry, sensitive
+ * ones included, because the Search screen finds those too.
+ *
+ * A vector carries whatever its text did, so a name must not be borrowed across
+ * the sensitive line here either (see `gatherCandidates`): an ordinary entry is
+ * named from ordinary entries alone, and a sensitive one from those and its own
+ * category. Otherwise an excluded entry's label would steer which lines are sent.
+ */
+export function indexCandidates(
+  events: StoredEvent[],
+  statuses: Map<string, ConceptStatus>,
+  names: Map<string, string>,
+  dictionary: Map<string, string>,
+): Candidate[] {
+  const ordinary = filterSensitive(events, new Set())
+  const taken = new Set(ordinary)
+  const out = buildCandidates(ordinary, statuses, names, buildCodeNameIndex(ordinary), dictionary)
+  for (const category of OPT_IN_CATEGORIES) {
+    const visible = filterSensitive(events, new Set([category]))
+    const own = visible.filter((e) => !taken.has(e))
+    out.push(...buildCandidates(own, statuses, names, buildCodeNameIndex(visible), dictionary))
+  }
+  return out
+}
+
+/** Bring this vault's meaning index up to date. Does nothing where search by
+ * meaning is off. */
+export async function indexOwnRecord(onProgress?: (done: number, total: number) => void): Promise<void> {
+  if (!(await meaningReady())) return
+  const [events, statuses, names] = await Promise.all([allEvents(), allStatuses(), allNames()])
+  const dictionary = await loadDictionaryIndex().catch(() => new Map<string, string>())
+  await updateIndex(OWN, indexCandidates(events, statuses, names, dictionary), onProgress)
 }
 
 /** Everything retrieval needs, read once per question. */
@@ -222,7 +261,14 @@ async function askWithConfig(
   }
 
   await initSvastha()
-  const candidates = await gatherCandidates()
+  // Scores are looked up for the candidates, which are already in scope: an
+  // excluded entry has a vector, and nothing here reads it.
+  const inScope = await gatherCandidates()
+  const scores = await meaningScores(OWN, question, new Set(inScope.map((c) => c.event.id)))
+  const candidates = inScope.map((c) => {
+    const meaning = scores.get(c.event.id)
+    return meaning === undefined ? c : { ...c, meaning }
+  })
   const ranked = JSON.parse(
     rank_context(JSON.stringify(candidates), question, MAX_CONTEXT),
   ) as Ranked

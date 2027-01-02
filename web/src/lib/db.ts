@@ -119,6 +119,16 @@ export const MIGRATIONS: ((db: IDBDatabase, tx: IDBTransaction) => void)[] = [
   (db) => {
     db.createObjectStore('secrets')
   },
+  // v12: search by meaning (see lib/meaning.ts) — device-local, never synced and
+  // never exported. `meaning_index` holds the vectors of one entry per row, at
+  // rest as the entries they derive from are; `owner` is '' for this vault, or
+  // the person who shared theirs, since an id is only unique within one log.
+  // `meaning_model` holds the downloaded model's files, which are public.
+  (db) => {
+    const index = db.createObjectStore('meaning_index', { keyPath: ['owner', 'id'] })
+    index.createIndex('by-owner', 'owner')
+    db.createObjectStore('meaning_model', { keyPath: 'path' })
+  },
 ]
 
 function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {

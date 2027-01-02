@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte'
   import { formatDay, formatTime, dayKey } from '../lib/time'
   import type { AttachmentRef } from '../lib/timeline'
-  import { prettyTextForDoc } from '../lib/provenance'
+  import { friendlySource, prettyTextForDoc } from '../lib/provenance'
   // Type-only, so naming the read flow's outcome here costs the viewer's bundle
   // nothing: neither wasm nor the inference client comes with it.
   import type { ReadNotice, ReadNoticeAction } from '../lib/read-page'
@@ -296,7 +296,7 @@
     {#if caption}<p class="caption">{caption}</p>{/if}
     <p class="muted line">
       {recordedDay}{#if recordedTime}, {recordedTime}{/if}
-      {#if source && source !== 'self'} · {source}{/if}
+      {#if source && source !== 'self'} · {friendlySource(source)}{/if}
     </p>
   </div>
 </div>

@@ -24,6 +24,15 @@
     enableAssets,
     disableAssets,
   } from '../../lib/ocr-assets'
+  import {
+    MODEL_BYTES,
+    downloadModel,
+    indexedCount,
+    modelState,
+    removeModel,
+    type ModelState,
+  } from '../../lib/meaning'
+  import { indexOwnRecord } from '../../lib/ask'
   import { OPT_IN_CATEGORIES, loadOptIns, saveOptIns } from '../../lib/answerScope'
   import { CATEGORY_META, type Category } from '../../lib/category'
   import ImageConsentSheet from '../../components/ImageConsentSheet.svelte'
@@ -102,6 +111,39 @@
   let setAsideCount = $state(0)
   let showBulkRead = $state(false)
 
+  // Search by meaning. Off until the model is downloaded (lib/meaning.ts).
+  const modelMb = Math.round(MODEL_BYTES / (1024 * 1024))
+  let meaning = $state<ModelState>('off')
+  let meaningBusy = $state(false)
+  let meaningError = $state('')
+  let meaningProgress = $state(0)
+  let meaningIndexed = $state(0)
+
+  async function toggleMeaning() {
+    meaningError = ''
+    meaningProgress = 0
+    meaningBusy = true
+    try {
+      if (meaning === 'ready') await removeModel()
+      else await downloadModel((done, total) => (meaningProgress = done / total))
+    } catch (err) {
+      meaningError = err instanceof Error ? err.message : 'Could not change search by meaning.'
+    } finally {
+      meaning = await modelState()
+      meaningBusy = false
+    }
+    await indexRecord()
+  }
+
+  async function indexRecord() {
+    try {
+      await indexOwnRecord((done) => (meaningIndexed = done))
+      meaningIndexed = await indexedCount()
+    } catch {
+      meaningError = 'Some entries could not be indexed yet. Opening Search tries again.'
+    }
+  }
+
   async function loadBacklog(): Promise<void> {
     const backlog = await readingBacklog()
     unreadPages = backlog.unread
@@ -123,6 +165,8 @@
   onMount(async () => {
     optIns = await loadOptIns()
     ocrOn = await pageReadingEnabled()
+    meaning = await modelState()
+    meaningIndexed = await indexedCount()
     await loadSaved()
     const config = saved
     if (config) {
@@ -518,6 +562,39 @@
   {:else}
     <p class="muted note" data-testid="vision-needs-endpoint">Save an endpoint above to set this up.</p>
   {/if}
+</section>
+
+<section class="stack">
+  <h2>Search by meaning</h2>
+  <p class="muted intro">
+    Finds entries that mean the same thing in other words, so “numbness” also finds “tingling in
+    feet”. A small model on this device does it. What it builds from your entries stays here: it is
+    never synced, exported or sent anywhere. It works best in English.
+  </p>
+  <div class="swatches">
+    <button type="button" onclick={toggleMeaning} disabled={meaningBusy} data-testid="meaning-toggle">
+      {meaning === 'ready' ? 'Turn off' : meaning === 'stale' ? 'Update' : 'Turn on'}
+    </button>
+  </div>
+  {#if meaningBusy && meaning !== 'ready'}
+    <p class="muted" role="status" data-testid="meaning-progress">
+      Downloading the model… {Math.round(meaningProgress * 100)}%
+    </p>
+  {/if}
+  {#if meaningError}
+    <p class="error" data-testid="meaning-error">{meaningError}</p>
+  {/if}
+  <p class="muted note" data-testid="meaning-status">
+    {#if meaning === 'ready'}
+      Model downloaded ({modelMb} MB). {meaningIndexed.toLocaleString()}
+      {meaningIndexed === 1 ? 'entry' : 'entries'} indexed.
+    {:else if meaning === 'stale'}
+      This version of the app uses a newer model, so search is matching words only. Updating
+      downloads {modelMb} MB.
+    {:else}
+      Needs a one-time download of {modelMb} MB, kept on this device.
+    {/if}
+  </p>
 </section>
 
 {#if showImageConsent && saved}

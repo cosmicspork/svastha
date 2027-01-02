@@ -2,7 +2,7 @@
   import { describeEvent } from '../lib/timeline'
   import { toLocalIso, formatTime, dayKey, formatDay } from '../lib/time'
   import { getAttachment, attachmentBytes } from '../lib/attachments'
-  import { getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
+  import { friendlySource, getProvenance, provenanceBytes, mimeForDocName } from '../lib/provenance'
   import type { AttachmentRef } from '../lib/timeline'
   import type { ApprovableContent } from '../lib/events'
   import type { ProposalDraft } from '../lib/proposals'
@@ -29,7 +29,7 @@
 
   // The proposer's extraction context (method + model), shown so the owner can
   // weigh the draft — e.g. an OCR pass with a named vision model.
-  const method = $derived(draft.method)
+  const method = $derived(draft.method ? friendlySource(draft.method) : '')
   const model = $derived(draft.model)
 
   // --- edit-then-approve: a focused editor for the fields an OCR correction

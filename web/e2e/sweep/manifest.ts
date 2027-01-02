@@ -22,7 +22,7 @@ export const SCHEMES: Scheme[] = ['light', 'dark']
 export interface SweepContext {
   /** Values only the seeded vault knows, substituted into `{name}` route
    * segments: `ed` (the partner who shared their record), `frag` (a doctor
-   * link's fragment). */
+   * link's fragment), `live` (a live link's). */
   vars: Record<string, string>
 }
 
@@ -246,6 +246,36 @@ async function askAQuestion(page: Page): Promise<void> {
   await byId(page, 'search-ai-toggle').click()
   await byId(page, 'search-input').fill('When was my last check-up?')
   await byId(page, 'search-send').click()
+}
+
+const isModelFile = (url: URL) => url.pathname === '/meaning/model.onnx'
+
+/** Search by meaning switched on, with the real model and the whole vault
+ * indexed, or with `worker: 'silent'` a model that never answers. */
+async function withMeaning(page: Page, worker: 'real' | 'silent' = 'real'): Promise<Cleanup> {
+  // Path arguments for the same reason as in `home-install-sheet`.
+  const paths = { meaning: '/src/lib/meaning.ts', ask: '/src/lib/ask.ts' }
+  await page.evaluate(
+    async ({ paths, worker }) => {
+      const meaning = await import(paths.meaning)
+      await meaning.downloadModel()
+      if (worker === 'real') return (await import(paths.ask)).indexOwnRecord()
+      const w = window as unknown as { Worker: unknown; realWorker: unknown }
+      w.realWorker = w.Worker
+      w.Worker = class {
+        postMessage() {}
+        terminate() {}
+      }
+    },
+    { paths, worker },
+  )
+  return () =>
+    page.evaluate(async (path) => {
+      const w = window as unknown as { Worker: unknown; realWorker?: unknown }
+      if (w.realWorker) w.Worker = w.realWorker
+      delete w.realWorker
+      await (await import(path)).removeModel()
+    }, paths.meaning)
 }
 
 /** A well-formed link to a relay that does not exist, for states whose share
@@ -835,6 +865,29 @@ export const STATES: SweepState[] = [
     },
   },
   {
+    id: 'search-meaning',
+    area: 'search',
+    route: '/search',
+    title: 'Search by meaning: results',
+    arrange: (page) => withMeaning(page),
+    act: async (page) => {
+      await byId(page, 'search-input').fill('headaches')
+      await byId(page, 'search-meaning-hit').first().waitFor()
+      await byId(page, 'search-meaning-waiting').waitFor({ state: 'detached' })
+    },
+  },
+  {
+    id: 'search-meaning-waiting',
+    area: 'search',
+    route: '/search',
+    title: 'Search by meaning: still looking',
+    arrange: (page) => withMeaning(page, 'silent'),
+    act: async (page) => {
+      await byId(page, 'search-input').fill('headache')
+      await shown(page, 'search-meaning-waiting')
+    },
+  },
+  {
     id: 'search-ask',
     area: 'search',
     route: '/search',
@@ -1200,6 +1253,57 @@ export const STATES: SweepState[] = [
     context: 'empty',
     act: (page) => shown(page, 'vision-needs-endpoint'),
   },
+  {
+    id: 'settings-ai-meaning-on',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: search by meaning is on',
+    arrange: (page) => withMeaning(page),
+    act: (page) => page.getByTestId('meaning-toggle').filter({ hasText: 'Turn off' }).waitFor(),
+  },
+  {
+    id: 'settings-ai-meaning-downloading',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: downloading the meaning model',
+    arrange: (page) => hold(page, isModelFile),
+    expected: [/^GET \S+\/meaning\/model\.onnx \(/],
+    act: async (page) => {
+      await byId(page, 'meaning-toggle').click()
+      await shown(page, 'meaning-progress')
+    },
+  },
+  {
+    id: 'settings-ai-meaning-failed',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: the meaning model could not be downloaded',
+    arrange: (page) => intercept(page, isModelFile, answer(503)),
+    expected: [/^503 GET \S+\/meaning\/model\.onnx$/],
+    act: async (page) => {
+      await byId(page, 'meaning-toggle').click()
+      await shown(page, 'meaning-error')
+    },
+  },
+  {
+    id: 'settings-ai-meaning-stale',
+    area: 'settings',
+    route: '/settings/ai',
+    title: 'AI: the meaning model needs an update',
+    arrange: async (page) => {
+      const set = (value: string | null) =>
+        page.evaluate(
+          async ({ path, value }) => {
+            const { put, del } = await import(path)
+            await (value ? put('prefs', value, 'meaning-model') : del('prefs', 'meaning-model'))
+          },
+          { path: '/src/lib/db.ts', value },
+        )
+      await set('an-earlier-revision')
+      return () => set(null)
+    },
+    act: (page) => page.getByTestId('meaning-toggle').filter({ hasText: 'Update' }).waitFor(),
+  },
   { id: 'settings-data', area: 'settings', route: '/settings/data', title: 'Data' },
   { id: 'settings-about', area: 'settings', route: '/settings/about', title: 'About' },
 
@@ -1224,7 +1328,7 @@ export const STATES: SweepState[] = [
       await shown(page, 'enroll-parse-error')
     },
   },
-  { id: 'share-doctor', area: 'share', route: '/share/doctor', title: 'Doctor links' },
+  { id: 'share-doctor', area: 'share', route: '/share/doctor', title: 'Doctor links', note: 'With a live link and a revoked one.' },
   {
     id: 'share-doctor-empty',
     area: 'share',
@@ -1272,6 +1376,103 @@ export const STATES: SweepState[] = [
     },
   },
 
+  {
+    id: 'share-doctor-live-trouble',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'Doctor links: a live link too large to update',
+    // Fails the update itself, which the next sync would retry, so the record
+    // the app keeps of it is set instead.
+    arrange: async (page) => {
+      const set = (problem: string | undefined) =>
+        page.evaluate(
+          async ({ problem, modules }) => {
+            const { liveLinksChanged } = await import(modules.live)
+            const { mutate } = await import(modules.db)
+            await mutate('prefs', 'liveLinkStates', (all: Record<string, object>) =>
+              Object.fromEntries(Object.entries(all).map(([id, s]) => [id, { ...s, problem }])),
+            )
+            liveLinksChanged.update((n: number) => n + 1)
+          },
+          { problem, modules: { live: '/src/lib/liveShare.ts', db: '/src/lib/db.ts' } },
+        )
+      await set('too-large')
+      return () => set(undefined)
+    },
+    act: (page) => shown(page, 'live-link-trouble'),
+  },
+  {
+    id: 'share-doctor-live-revoke',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'Doctor links: revoke a live link?',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'live-link-revoke').click()
+      await shown(page, 'live-revoke-confirm')
+    },
+  },
+  {
+    id: 'doctor-share-live',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New doctor link: kept current',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current').click()
+      await shown(page, 'share-live-ends')
+    },
+  },
+  {
+    id: 'doctor-share-live-preview',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New live link: preview what they see',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current').click()
+      await byId(page, 'share-preview-toggle').click()
+      await shown(page, 'share-preview')
+      await byId(page, 'share-preview').scrollIntoViewIfNeeded()
+    },
+  },
+  {
+    id: 'doctor-share-live-created',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New live link: created',
+    note: 'Each shot mints a real link, so Doctor links grows on every run.',
+    full: false,
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current').click()
+      await byId(page, 'share-create').click()
+      await shown(page, 'share-live-ready')
+    },
+  },
+  {
+    id: 'doctor-share-live-unavailable',
+    area: 'share',
+    route: '/share/doctor',
+    title: 'New doctor link: the relay cannot keep one current',
+    full: false,
+    arrange: (page) =>
+      intercept(
+        page,
+        (url) => url.pathname === '/v0/info',
+        async (route) => {
+          const body = await (await route.fetch()).json()
+          await route.fulfill({ json: { ...body, features: [] } })
+        },
+      ),
+    act: async (page) => {
+      await byId(page, 'new-doctor-link').click()
+      await byId(page, 'share-keep-current-note').filter({ hasText: 'needs an update' }).waitFor()
+    },
+  },
+
   // --- a shared record, read-only ---
   { id: 'person', area: 'person', route: '/person/{ed}', title: "Bailey's Today" },
   { id: 'person-timeline', area: 'person', route: '/person/{ed}/timeline', title: "Bailey's timeline" },
@@ -1285,6 +1486,14 @@ export const STATES: SweepState[] = [
     title: 'Doctor link, opened cold',
     context: 'cold',
     act: (page) => shown(page, 'clinician-summary'),
+  },
+  {
+    id: 'share-recipient-live',
+    area: 'recipient',
+    route: '/s/{live}',
+    title: 'Live doctor link, opened cold',
+    context: 'cold',
+    act: (page) => shown(page, 'share-watched'),
   },
   {
     id: 'share-recipient-expired',
