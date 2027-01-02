@@ -974,8 +974,6 @@
       color: #000;
     }
     :global(.app-header),
-    :global(.fab),
-    :global(.layer),
     :global(.settings-nav),
     :global(.seg),
     :global(.switcher),

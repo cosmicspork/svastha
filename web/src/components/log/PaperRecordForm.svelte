@@ -220,7 +220,7 @@
 
   .action-bar {
     position: fixed;
-    left: 0;
+    left: var(--rail-inset);
     right: 0;
     bottom: 0;
     background: var(--surface);

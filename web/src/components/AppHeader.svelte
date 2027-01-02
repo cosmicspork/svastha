@@ -74,7 +74,7 @@
       </button>
     {:else}
       <button
-        class="icon-btn"
+        class="icon-btn settings"
         onclick={() => navigate('#/settings')}
         aria-label="Settings"
         data-testid="nav-settings"
@@ -120,7 +120,26 @@
     line-height: 1;
   }
 
+  /* Beside the rail: it carries the name from 1100px (the heading stays for
+     screen readers) and Settings at any width. */
+  @media (min-width: 720px) {
+    .icon-btn.settings {
+      display: none;
+    }
+  }
+  @media (min-width: 1100px) {
+    .wordmark {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+    }
+  }
+
   .actions {
+    margin-left: auto;
     display: flex;
     align-items: center;
     gap: var(--space-1);

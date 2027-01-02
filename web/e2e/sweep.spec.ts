@@ -77,9 +77,9 @@ async function resetVault(page: Page): Promise<void> {
   if (await unlock.isVisible()) {
     await unlock.fill(PASSPHRASE)
     await page.getByTestId('unlock-submit').click()
-    await page.getByTestId('nav-settings').waitFor()
+    await page.getByTestId('nav-notifications').waitFor()
   }
-  for (let i = 0; i < 3 && (await page.locator('[role="dialog"], [data-testid="fab"][aria-expanded="true"]').count()); i++) {
+  for (let i = 0; i < 3 && (await page.locator('[role="dialog"], nav button[aria-expanded="true"]').count()); i++) {
     await page.keyboard.press('Escape')
   }
   // Closing a sheet hands focus back to the button that opened it, and its
@@ -137,7 +137,7 @@ async function shootOnce(
     }
     // A whole page is taken by growing the viewport to fit it, not with
     // fullPage, which stitches past the viewport and leaves the sticky header
-    // and the fixed bloom FAB where the first screenful put them.
+    // and the fixed navigation mark where the first screenful put them.
     if (state.full !== false) {
       const height = Math.min(MAX_HEIGHT, await page.evaluate(() => document.documentElement.scrollHeight))
       if (height > viewport.height) {

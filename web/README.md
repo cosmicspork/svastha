@@ -25,7 +25,7 @@ See the repository root `README.md` and `docs/ARCHITECTURE.md`.
 - **Import your records.** Settings → Import records accepts US EHR exports
   (Epic IHE XDM zips, C-CDA XML, FHIR R4 bundles). Re-importing is safe —
   duplicates collapse automatically.
-- **Capture paper records.** The log button's "Paper record" petal photographs
+- **Capture paper records.** Log's "Paper record" photographs
   a handed-over document (a specialist's notes, a printed med list) straight
   into the encrypted record, with a caption and date.
 - **Name the codes (optional).** Settings → Code dictionary downloads an

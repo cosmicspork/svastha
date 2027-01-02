@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, PASSPHRASE, RELAY } from './helpers'
+import { onboardViaUI, connectRelayViaUI, logBP, logFood, PASSPHRASE, RELAY, mainNav } from './helpers'
 
 const RXNORM = 'http://www.nlm.nih.gov/research/umls/rxnorm'
 
@@ -200,7 +200,7 @@ test('doctor share: create in one browser, read decrypted data in a fresh one, t
 
   // Cold load: nothing vault-like ever booted in the doctor's tab.
   await expect(doctorPage.getByTestId('generate-mnemonic')).toHaveCount(0)
-  await expect(doctorPage.getByTestId('nav-settings')).toHaveCount(0)
+  await expect(mainNav(doctorPage)).toHaveCount(0)
 
   // Owner revokes from the manage list on the Doctor screen (close the result
   // sheet with Done first, same as the create-only test above).

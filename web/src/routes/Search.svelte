@@ -517,7 +517,7 @@
 
   .composer {
     position: fixed;
-    left: 0;
+    left: var(--rail-inset);
     right: 0;
     bottom: 0;
     z-index: 40;

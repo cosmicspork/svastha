@@ -10,7 +10,7 @@
 
   const all: NavItem[] = [
     { key: 'today', label: 'Today', href: '#today', icon: 'today' },
-    { key: 'log', label: 'Log', href: '#log', icon: 'log', primary: true },
+    { key: 'log', label: 'Log', icon: 'log', primary: true },
     { key: 'meds', label: 'Medications', href: '#meds', icon: 'meds' },
     { key: 'symptoms', label: 'Symptoms', href: '#symptoms', icon: 'symptoms' },
     { key: 'timeline', label: 'Timeline', href: '#timeline', icon: 'timeline' },
@@ -22,7 +22,7 @@
     { key: 'inbox', label: 'Suggestions', href: '#inbox', icon: 'inbox', dot: true },
   ]
   const settings: NavItem = { key: 'settings', label: 'Settings', href: '#settings', icon: 'settings' }
-  const more: NavItem = { key: 'more', label: 'More', href: '#more', icon: 'dots', more: true, dot: true }
+  const more: NavItem = { key: 'more', label: 'More', icon: 'dots', more: true, dot: true }
   const mark = <T extends NavItem>(items: T[]) => items.map((i) => ({ ...i, current: i.key === current }))
   const go = (item: NavItem) => (current = item.key)
 </script>

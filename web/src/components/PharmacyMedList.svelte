@@ -491,9 +491,7 @@
       color: #000;
     }
 
-    :global(.app-header),
-    :global(.fab),
-    :global(.layer) {
+    :global(.app-header) {
       display: none !important;
     }
 

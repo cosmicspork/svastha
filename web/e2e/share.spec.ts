@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE } from './helpers'
+import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE, mainNav } from './helpers'
 
 /** Visit the "Your people" screen, set a display name, and return this
  * identity's exchange code. Leaves the page on that screen. */
@@ -105,7 +105,7 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
   // arrive via the same background shared pull, so wait for a single mounted
   // view to show both rather than sampling a mid-pull snapshot.
   await personEntriesVisible(pageB, ownerEdA, ['118/76', 'oatmeal'])
-  await expect(pageB.getByTestId('log-vitals')).toHaveCount(0)
+  await expect(mainNav(pageB).getByRole('button', { name: 'Log' })).toHaveCount(0)
 
   // A revokes from the "Your people" screen (where active grants live); B's
   // next shared pull 404s and the person screen goes stale gracefully — it
