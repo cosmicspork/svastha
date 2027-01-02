@@ -249,7 +249,8 @@ A co-manager logs and edits without the owner approving each entry. The rules ar
   app says so and keeps it.
 - **They read the overlay they edit.** Only a co-manager's grant admits `cur-`. It
   holds every curation record, so their app keeps those about the categories they
-  have and drops the rest, favorites and settings included. The owner's name for
+  have and drops the rest, favorites and settings included, and `provider:`, so a
+  provider shows to them as it was typed. The owner's name for
   each person is one of these (`person:`), so that all the owner's devices can say
   who logged an entry.
 

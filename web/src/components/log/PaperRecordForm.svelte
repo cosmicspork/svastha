@@ -25,7 +25,7 @@
   let providers = $state.raw<ProviderInUse[]>([])
   let names = $state.raw<ProviderNames>(new Map())
   onMount(async () => {
-    // Describing a page is its owner's.
+    // Only asked on this device's own record, where Documents can edit it.
     if (!target) ({ providers, names } = await loadDocuments())
   })
   // Kept so that trying again after a failed description does not log the

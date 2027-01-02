@@ -113,7 +113,7 @@
   // destructive hide demoted behind an explicit label.
   const actions = $derived<MenuItem[]>([
     { label: expanded && !beside ? 'Hide details' : 'View details', onSelect: onPress },
-    // Describing one is the owner's.
+    // That screen shows this device's own record.
     ...(isPaper && !vault
       ? [{ label: 'Describe document', onSelect: () => navigate(`#/documents/${encodeURIComponent(primaryEventId)}`) }]
       : []),
