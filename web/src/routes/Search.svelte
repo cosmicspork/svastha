@@ -4,13 +4,16 @@
   import { getAll } from '../lib/db'
   import type { StoredEvent } from '../lib/events'
   import { getShare, sharedEventsFor } from '../lib/shared'
-  import { searchEvents, type SearchHit } from '../lib/search'
+  import { closeInMeaning, searchEvents, type SearchHit } from '../lib/search'
+  import { meaningReady, meaningScores, updateIndex } from '../lib/meaning'
+  import { OWN } from '../lib/meaning-store'
+  import { meaning_floor } from '../lib/svastha'
   import { CATEGORY_META } from '../lib/category'
   import { categorize } from '../lib/category'
   import { focusedEventId } from '../lib/spine-focus'
   import { measureHref, measureKey } from '../lib/measure'
   import { chatTurns, refreshChat, conversationState, isLocalTurn } from '../lib/chat'
-  import { askAndRecord, localAnswerer } from '../lib/ask'
+  import { askAndRecord, indexCandidates, indexOwnRecord, localAnswerer } from '../lib/ask'
   import { InferenceError } from '../lib/inference'
   import { loadDictionaryIndex, dictionaryStatus } from '../lib/dictionary'
   import CitationList from '../components/CitationList.svelte'
@@ -53,6 +56,51 @@
   const result = $derived(
     aiOn ? { hits: [] as SearchHit[], truncated: false } : searchEvents(events, query, dictionary),
   )
+  // --- search by meaning ---
+  // `meaningOn` is null until known, so neither the "off" note nor the headings
+  // flash up first.
+  let meaningOn = $state<boolean | null>(null)
+  let scored = $state<{ query: string; scores: Map<string, number> }>({ query: '', scores: new Map() })
+  // Moves when more of the record is indexed, so an open search picks it up.
+  let indexed = $state(0)
+  let indexing = $state(false)
+
+  const owner = person ?? OWN
+  const looking = $derived(scored.query !== query.trim())
+  const close = $derived(
+    !meaningOn || aiOn || looking
+      ? []
+      : closeInMeaning(events, scored.scores, meaning_floor(), result.hits, dictionary),
+  )
+
+  async function startIndexing(): Promise<void> {
+    indexing = true
+    const progress = (done: number) => (indexed = done)
+    try {
+      if (!person) await indexOwnRecord(progress)
+      else {
+        const names = await loadDictionaryIndex()
+        await updateIndex(owner, indexCandidates(events, new Map(), new Map(), names), progress)
+      }
+    } catch {
+      // What is indexed so far still answers, and the next visit carries on.
+    } finally {
+      indexing = false
+    }
+  }
+
+  // Waits for a pause in typing: the keyword hits are already on screen.
+  $effect(() => {
+    const text = query.trim()
+    void indexed
+    if (!meaningOn || aiOn || !text) return
+    const timer = setTimeout(async () => {
+      const scores = await meaningScores(owner, text, new Set(events.map((e) => e.event.id)))
+      if (query.trim() === text) scored = { query: text, scores }
+    }, 250)
+    return () => clearTimeout(timer)
+  })
+
   const convoState = $derived(conversationState($chatTurns))
   // "On-device" is true only with AI off, where nothing leaves at all. With AI
   // on, the label is the place the question goes.
@@ -77,6 +125,8 @@
       localHost = local.host
     }
     ready = true
+    meaningOn = await meaningReady()
+    if (meaningOn) void startIndexing()
   })
 
   function toggleAi(): void {
@@ -147,6 +197,58 @@
   }
 </script>
 
+{#snippet hitList(hits: SearchHit[], testid: string)}
+  <ul class="hits">
+    {#each hits as hit (hit.event.event.id)}
+      {@const open = expandedId === hit.event.event.id}
+      <li>
+        <button
+          class="hit"
+          onclick={() => toggle(hit)}
+          aria-expanded={open}
+          data-testid={testid}
+        >
+          <span class="dot {hueClass(hit)}" aria-hidden="true">●</span>
+          <span class="hit-body">
+            <span class="hit-label">{hit.label}</span>
+            <span class="hit-sub muted">
+              {#if hit.coding}<span class="data">{hit.coding}</span> · {/if}{hit.category}
+            </span>
+          </span>
+          <span class="caret" class:open aria-hidden="true">›</span>
+        </button>
+        {#if open}
+          <div class="hit-detail" data-testid="search-hit-detail">
+            <EventDetail
+              effectiveAt={hit.event.event.effective_at}
+              kind={hit.event.event.kind}
+              code={hit.event.event.code ?? null}
+              value={describeEvent(hit.event.event).value}
+              source={hit.event.event.provenance.source}
+              sourceDoc={hit.event.event.provenance.source_doc}
+              category={categorize(hit.event.event)}
+              testid="search-event-detail"
+            />
+            {#if !person && measureKey(hit.event.event)}
+              <a class="open-measure" href={measureHref(measureKey(hit.event.event)!)} data-testid="search-open-measure">
+                See over time
+              </a>
+            {/if}
+            <button
+              type="button"
+              class="open-timeline"
+              onclick={() => openHit(hit)}
+              data-testid="search-open-timeline"
+            >
+              Open in timeline →
+            </button>
+          </div>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 <h1>Search</h1>
 {#if scopeLabel}
   <p class="scope muted" data-testid="search-scope">Searching {scopeLabel}'s record</p>
@@ -160,8 +262,13 @@
         answer cites the entries it used, and is not medical advice.
       </p>
       <p class="muted" data-testid="search-ai-expectations">
-        Answers match the words in your entries, so ask with the names you logged — "lipid panel",
-        not "cholesterol numbers". Each question stands on its own — name what you're asking about
+        {#if meaningOn}
+          Answers look for entries that match your words or come close in meaning.
+        {:else}
+          Answers match the words in your entries, so ask with the names you logged — "lipid panel",
+          not "cholesterol numbers".
+        {/if}
+        Each question stands on its own — name what you're asking about
         each time.
       </p>
     {:else}
@@ -205,60 +312,33 @@
     {/if}
   {:else if query.trim() === ''}
     <p class="muted" data-testid="search-prompt">Type to search titles, codes and notes across your record.</p>
-  {:else if result.hits.length === 0}
-    <p class="muted" data-testid="search-empty">No matches for “{query}”.</p>
   {:else}
-    <ul class="hits">
-      {#each result.hits as hit (hit.event.event.id)}
-        {@const open = expandedId === hit.event.event.id}
-        <li>
-          <button
-            class="hit"
-            onclick={() => toggle(hit)}
-            aria-expanded={open}
-            data-testid="search-hit"
-          >
-            <span class="dot {hueClass(hit)}" aria-hidden="true">●</span>
-            <span class="hit-body">
-              <span class="hit-label">{hit.label}</span>
-              <span class="hit-sub muted">
-                {#if hit.coding}<span class="data">{hit.coding}</span> · {/if}{hit.category}
-              </span>
-            </span>
-            <span class="caret" class:open aria-hidden="true">›</span>
-          </button>
-          {#if open}
-            <div class="hit-detail" data-testid="search-hit-detail">
-              <EventDetail
-                effectiveAt={hit.event.event.effective_at}
-                kind={hit.event.event.kind}
-                code={hit.event.event.code ?? null}
-                value={describeEvent(hit.event.event).value}
-                source={hit.event.event.provenance.source}
-                sourceDoc={hit.event.event.provenance.source_doc}
-                category={categorize(hit.event.event)}
-                testid="search-event-detail"
-              />
-              {#if !person && measureKey(hit.event.event)}
-                <a class="open-measure" href={measureHref(measureKey(hit.event.event)!)} data-testid="search-open-measure">
-                  See over time
-                </a>
-              {/if}
-              <button
-                type="button"
-                class="open-timeline"
-                onclick={() => openHit(hit)}
-                data-testid="search-open-timeline"
-              >
-                Open in timeline →
-              </button>
-            </div>
-          {/if}
-        </li>
-      {/each}
-    </ul>
-    {#if result.truncated}
-      <p class="muted more" data-testid="search-truncated">Showing the first {result.hits.length} matches — refine your search to narrow them.</p>
+    {#if result.hits.length > 0}
+      {#if meaningOn}<h2 class="group">Matches the word</h2>{/if}
+      {@render hitList(result.hits, 'search-hit')}
+      {#if result.truncated}
+        <p class="muted more" data-testid="search-truncated">Showing the first {result.hits.length} matches — refine your search to narrow them.</p>
+      {/if}
+    {:else if !meaningOn || (!looking && !indexing && close.length === 0)}
+      <p class="muted" data-testid="search-empty">No matches for “{query}”.</p>
+    {/if}
+    {#if meaningOn && (looking || indexing || close.length > 0)}
+      <h2 class="group">Close in meaning</h2>
+      {#if close.length > 0}
+        {@render hitList(close, 'search-meaning-hit')}
+      {/if}
+      {#if looking || indexing}
+        <p class="muted more" role="status" data-testid="search-meaning-waiting">
+          {indexing && indexed < events.length
+            ? `Reading your entries for the first time: ${indexed} of ${events.length}.`
+            : `Looking through ${events.length} entries on this device.`}
+        </p>
+      {/if}
+    {:else if meaningOn === false}
+      <p class="muted more" data-testid="search-meaning-off">
+        Search by meaning is off. With it on, “numbness” also finds “tingling in feet”.
+        <a href="#/settings/ai">Turn it on in Settings</a>
+      </p>
     {/if}
   {/if}
 
@@ -395,6 +475,11 @@
 
   .hit-sub {
     font-size: var(--text-xs);
+  }
+
+  .group {
+    margin: var(--space-5) 0 var(--space-1);
+    font-size: var(--text-lg);
   }
 
   .more {

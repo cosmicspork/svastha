@@ -52,8 +52,6 @@ the sections below describe what the code does today:
   ([#256](https://github.com/cosmicspork/svastha/issues/256)).
 - **No handwriting.** Handwritten pages will be readable by a vision model the
   owner chooses ([#261](https://github.com/cosmicspork/svastha/issues/261)).
-- **No search by meaning.** It will sit alongside keyword search, on the device
-  ([#260](https://github.com/cosmicspork/svastha/issues/260)).
 
 ## The trust contract (`crates/core`)
 
@@ -629,7 +627,15 @@ this was retired in [#262](https://github.com/cosmicspork/svastha/issues/262).
   cites the event ids it drew from, and an answer that cannot be grounded is an
   honest "couldn't answer".
 
-The app ships no language models. Coding and answering go to a user-supplied
+- **Search by meaning.** Off until the owner downloads a small sentence model,
+  served from the app's own origin and checked against hashes built into the
+  app. It runs in a Web Worker on the device. Each entry becomes one or more
+  vectors in IndexedDB, at rest as the entry itself is. That index is derived
+  data: never signed, synced, exported or sent, dropped with the record it came
+  from, and rebuilt when the model changes. Ask fuses it with the keyword rank,
+  over candidates the sensitive-category scope has already filtered.
+
+That model only compares texts; the app ships none that writes. Coding and answering go to a user-supplied
 OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, or a cloud endpoint the
 user explicitly chooses), which is how AI features stay compatible with a
 zero-knowledge relay: the trust decision about who sees plaintext belongs to the
