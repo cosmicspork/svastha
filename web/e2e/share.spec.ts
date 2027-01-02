@@ -1,16 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE, mainNav, openDestination } from './helpers'
-
-/** Visit the "Your people" screen, set a display name, and return this
- * identity's exchange code. Leaves the page on that screen. */
-async function openShareAndSetName(page: Page, name: string): Promise<string> {
-  await page.evaluate(() => {
-    window.location.hash = '#/share/people'
-  })
-  await page.getByTestId('display-name').fill(name)
-  await expect(page.getByTestId('my-code')).toContainText(encodeURIComponent(name))
-  return (await page.getByTestId('my-code').innerText()).trim()
-}
+import { exchangeCode, shareWith, revokePerson, onboardViaUI, connectRelayViaUI, logBP, logFood, syncNowAndWait, PASSPHRASE, mainNav, openDestination } from './helpers'
 
 /** Wait (on Settings' Sync & devices sub-screen) until the outbox is fully
  * pushed — same pattern as sync.spec.ts's `waitForPushed`. */
@@ -66,8 +55,8 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
 
   // Exchange codes: A grabs B's, B grabs A's (out of band, in this test just
   // read straight off each Share screen).
-  const codeA = await openShareAndSetName(pageA, 'Alex')
-  const codeB = await openShareAndSetName(pageB, 'Bailey')
+  const codeA = await exchangeCode(pageA, 'Alex')
+  const codeB = await exchangeCode(pageB, 'Bailey')
   const ownerEdA = codeA.split(':')[1]
 
   await pageB.evaluate(() => {
@@ -76,11 +65,7 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
 
   // A pastes B's code, confirms the fingerprint, and shares — this grants B
   // and mails B the wrapped vault key.
-  await pageA.getByTestId('enroll-paste').fill(codeB)
-  await expect(pageA.getByTestId('enroll-submit')).toBeVisible()
-  await expect(pageA.getByTestId('enroll-fingerprint')).toBeVisible()
-  await pageA.getByTestId('enroll-submit').click()
-  await expect(pageA.getByTestId('enroll-done')).toBeVisible()
+  await shareWith(pageA, codeB)
 
   // B opens the sharing home (fresh mount re-checks the mailbox) and sees the
   // invite in "Waiting for you".
@@ -109,14 +94,7 @@ test('spousal sharing: grant, accept, read-only timeline, then revoke goes stale
   // A revokes from the "Your people" screen (where active grants live); B's
   // next shared pull 404s and the person screen goes stale gracefully — it
   // keeps showing what already synced rather than crashing.
-  await pageA.evaluate(() => {
-    window.location.hash = '#/share/people'
-  })
-  await pageA.locator('[data-testid^="grant-revoke-"]').click()
-  // Revoke-and-rotate now confirms via a dialog (the consolidated screen).
-  await expect(pageA.getByTestId('rotate-confirm')).toBeVisible()
-  await pageA.getByTestId('rotate-confirm-yes').click()
-  await expect(pageA.getByTestId('rotate-confirm')).toHaveCount(0)
+  await revokePerson(pageA, codeB.split(':')[1])
 
   await syncNowAndWait(pageB)
   // Bounce off Home first: B is already on the person screen, and assigning
@@ -147,7 +125,7 @@ test('a scanned share link prefills the confirm box, surviving a locked-vault re
   const pageB = await contextB.newPage()
   await onboardViaUI(pageB)
   await connectRelayViaUI(pageB)
-  const codeB = await openShareAndSetName(pageB, 'Bailey')
+  const codeB = await exchangeCode(pageB, 'Bailey')
 
   // Simulate a camera app opening A's link to B's QR: a genuine fresh
   // document load (a same-document hash-only `goto` wouldn't reset the
@@ -162,7 +140,7 @@ test('a scanned share link prefills the confirm box, surviving a locked-vault re
   await pageA.getByTestId('unlock-passphrase').fill(PASSPHRASE)
   await pageA.getByTestId('unlock-submit').click()
 
-  await expect(pageA.getByTestId('enroll-paste')).toHaveValue(codeB)
+  await expect(pageA.getByTestId('enroll-label')).toHaveText('Bailey')
   await expect(pageA.getByTestId('enroll-submit')).toBeVisible()
   await expect(pageA.getByTestId('enroll-fingerprint')).toBeVisible()
 
@@ -192,7 +170,7 @@ test('the sharing home reaches both audiences: cards with counts, from the navig
 
   await page.getByTestId('card-people').click()
   await expect(page).toHaveURL(/#\/share\/people$/)
-  await expect(page.getByTestId('my-code')).toBeVisible()
+  await expect(page.getByTestId('no-people')).toBeVisible()
 
   await page.evaluate(() => {
     window.location.hash = '#/share'

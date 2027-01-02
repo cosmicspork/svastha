@@ -121,6 +121,25 @@ caveat: it cannot retract already-decrypted data, and the UI must say so. (The
 relay's grant and mailbox endpoints are specified in the Relay section below;
 the wire contract is in `spec/README.md`.)
 
+**Roles** sit on top of that grant. For each person the owner signs a role
+statement naming a role and the categories it covers, and the other person's app
+reads and stores only those. The latest statement is the one in force, so a
+change is a new statement, needs no new key, and reaches the owner's other
+devices by ordinary sync. Viewer is the role today; contributor
+([#255](https://github.com/cosmicspork/svastha/issues/255)) and co-manager
+([#256](https://github.com/cosmicspork/svastha/issues/256)) are added with their
+mechanisms, and the app offers a role only once it can carry it out. Sensitive
+categories stay out unless the owner names them. A grant from before roles has no
+statement and reads as a viewer of everything, so nothing migrates.
+
+The categories are **not** a cryptographic limit. The vault has one key, and a
+household grant hands it over, so someone determined can read outside them, and a
+build from before roles shows everything. The role screen says so before the owner
+confirms. Narrowing a role removes what it no longer covers from the other
+person's device when their app next syncs. Per-category keys
+would make it a hard limit and are not planned. The wire contract is
+`spec/README.md`'s "Role statement" section.
+
 The second shipped slice is the **doctor share**: a *scoped, point-in-time*
 share for a recipient with no Svastha identity — the person across the desk at
 an appointment. The owner filters the record client-side (categories and a date
@@ -409,8 +428,9 @@ the web client's own pull sends back the etag from its last fetch, so unchanged
 curation costs a round trip, not a re-open-and-merge (see
 `spec/README.md`, "Curation etags").
 
-**Owner-only in v1.** Shared read-only pulls fetch only `ev-*` and
-`att-*` blobs (the record and the captured documents its events point at) — a
+**Owner-only in v1.** Shared read-only pulls fetch only `ev-*`,
+`att-*` and `role-*` blobs (the record, the captured documents its events point
+at, and what the owner lets each person do) — a
 household grant (the code's name for a person-kind grant) never touches
 `cur-*`. The owner's tags, hides, notes, and reminders are
 their own working state, not something to project onto someone reading their
@@ -720,6 +740,7 @@ by prefix:
 | `vault.key` | the vault **keyring** — each epoch key wrapped to the owner's own X25519 key, serialized into one blob (a legacy single wrapped key still reads as an epoch-0 keyring). See "Key epochs" in `spec/README.md`. |
 | `doc-{sha256_hex}` | one imported source document's verbatim bytes (name + base64 bytes, JSON), keyed by its own content hash |
 | `att-{sha256_hex}` | one captured document's bytes (mime + base64 bytes, JSON — a photographed paper record or an attached PDF), keyed by the plaintext content hash the event's `attachment` value carries |
+| `role-{id_hex}` | one sealed `SignedRoleStatement` (JSON): what the owner lets one person do. Immutable. See "Role statement" in `spec/README.md`. |
 | `cur-{sha256_hex(key)}` | one sealed `SignedCurationRecord` (JSON — a tag, note, hide, favorite, a concept-level status/name/regimen/allergy/priority record, a target on a measure, or a reminder; see the Event model's "Curation overlay" subsection), keyed by the hash of its own app-level `key`. Unlike `ev-`/`doc-`/`att-`, this blob is **mutable**: a write `PUT`s over the existing id rather than minting a new one. |
 
 **AAD = blob id (plus epoch marker).** Every blob sealed under an epoch key uses

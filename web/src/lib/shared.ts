@@ -9,8 +9,9 @@
 // runtime directly: the relay/mailbox client and the identity are passed in
 // explicitly via `configureSharing`, wired from vault.ts (which already holds the
 // session) rather than read from it here.
-import { get, put, del, getAll, getAllFromIndex } from './db'
-import { verify_event, WasmKeyring } from './svastha'
+import { get, put, del, mutate, getAll, getAllFromIndex } from './db'
+import { accessFrom, admits, currentStatement, type Access, type RoleStatement } from './roles'
+import { verify_event, verify_role, WasmKeyring } from './svastha'
 import type { WasmIdentity } from './svastha'
 import { KeyringBlobKey, mergeWrappedKeyrings, keyringUnwrapsTo } from './keyring'
 import { fromHex } from './hex'
@@ -80,6 +81,15 @@ export interface Share {
    * either way; only the UI (person screen, record switcher) reads this to say
    * "no longer shared with you" instead of silently going stale. */
   stale?: boolean
+  /** What the owner's statement in force gives us, as of the last pull. Absent
+   * on a share from before roles: a viewer of everything. */
+  access?: Access
+  /** The id of that statement, to notice when another replaces it. */
+  roleId?: string
+  /** Ids of entries outside our categories. They are opened once to find that
+   * out and never stored, so this is what keeps each pull from fetching them
+   * again. */
+  leftOut?: string[]
 }
 
 /** One event pulled from a share, keyed `[ownerEd, id]` in `shared_events` —
@@ -260,6 +270,7 @@ function aad(blobId: string): Uint8Array {
 async function applySharedSealed(
   share: Share,
   known: Set<string>,
+  leftOut: Set<string>,
   blobId: string,
   sealed: Uint8Array,
 ): Promise<void> {
@@ -291,6 +302,10 @@ async function applySharedSealed(
   if (signed.author !== share.ownerEd) {
     throw new Error(`shared blob ${blobId}: author is not the vault owner`)
   }
+  if (share.access && !admits(share.access, signed.event)) {
+    leftOut.add(eventId)
+    return
+  }
   await put('shared_events', { ownerEd: share.ownerEd, id: eventId, event: signed })
   // Keep the caller's diff set true for the rest of this pull, so an id seen
   // twice (a relay listing a duplicate, or a re-walked page) isn't reopened.
@@ -308,11 +323,12 @@ async function applySharedSealed(
 async function applyOrSkip(
   share: Share,
   known: Set<string>,
+  leftOut: Set<string>,
   blobId: string,
   sealed: Uint8Array,
 ): Promise<void> {
   try {
-    await applySharedSealed(share, known, blobId, sealed)
+    await applySharedSealed(share, known, leftOut, blobId, sealed)
   } catch (err) {
     console.warn(`shared blob ${blobId} from ${share.ownerEd} skipped:`, err)
   }
@@ -332,15 +348,14 @@ async function batchPullShare(
   client: SharingClient & BatchSharedListClient,
   share: Share,
   known: Set<string>,
+  leftOut: Set<string>,
 ): Promise<boolean> {
   let cursor: string | null = null
   for (;;) {
     const page = await client.listSharedBlobsWithBodies(share.ownerEd, cursor)
     if (page === null) {
-      // Revoked between the listing and now. Written unconditionally because
-      // the caller may have just cleared `stale`, so this in-memory copy of the
-      // share can't be trusted to report the stored value.
-      await putShare({ ...share, stale: true })
+      // Revoked between the listing and now.
+      await patchShare(share.ownerEd, { stale: true })
       return true
     }
     if (page.kind === 'unsupported') return false
@@ -349,19 +364,94 @@ async function batchPullShare(
       // The same pre-checks the per-blob loop makes before fetching; here they
       // drop the frame instead, before it is ever opened.
       if (id.startsWith('ev-')) {
-        if (known.has(id.slice('ev-'.length))) continue
+        if (known.has(id.slice('ev-'.length)) || leftOut.has(id.slice('ev-'.length))) continue
       } else if (id.startsWith('att-')) {
+        // Under a role, only once the entries that point at them are in.
+        if (share.access?.categories) continue
         if ((await get('attachments', id.slice('att-'.length))) !== undefined) continue
       } else {
         continue
       }
-      await applyOrSkip(share, known, id, blob)
+      await applyOrSkip(share, known, leftOut, id, blob)
     }
 
     // Same non-advancing-cursor guard as sync.ts's own walk: a buggy relay
     // must not spin this loop forever.
     if (page.next === null || page.next === cursor) return true
     cursor = page.next
+  }
+}
+
+/** Change some fields of a stored share and leave the rest as they are now: a
+ * re-keying handoff can land while a pull is running. */
+async function patchShare(ownerEd: string, patch: Partial<Share>): Promise<void> {
+  await mutate<Share>('shares', ownerEd, (current) => (current ? { ...current, ...patch } : undefined))
+}
+
+interface SharedRoleRow {
+  ownerEd: string
+  id: string
+  statement: RoleStatement
+}
+
+const attachmentOf = (e: StoredEvent): string | undefined =>
+  e.event.value && 'attachment' in e.event.value ? e.event.value.attachment.sha256 : undefined
+
+/**
+ * Bring in the owner's new role statements and return the share as the one in
+ * force leaves it, having removed from this device what it no longer covers.
+ *
+ * This runs before any entry is opened, and a statement that is listed but
+ * cannot be fetched or decoded throws, which ends this share's pull: reading on
+ * under the previous one could store what the owner has just taken back. One
+ * that decodes and does not verify is not the owner's word, so it is skipped.
+ */
+async function applyRoles(client: SharingClient, share: Share, ids: string[]): Promise<Share> {
+  const rows = await getAllFromIndex<SharedRoleRow>('shared_roles', 'by-owner', IDBKeyRange.only(share.ownerEd))
+  const have = new Set(rows.map((r) => r.id))
+  for (const blobId of ids) {
+    const id = blobId.slice('role-'.length)
+    if (!blobId.startsWith('role-') || have.has(id)) continue
+    const sealed = await client.getSharedBlob(share.ownerEd, blobId)
+    if (!sealed) throw new Error(`shared blob ${blobId}: listed but not served`)
+    const json = new TextDecoder().decode(openKeyFor(share).open(sealed, aad(blobId)))
+    const verified = verify_role(json)
+    const statement = JSON.parse(json) as RoleStatement
+    if (!verified || statement.id !== id || statement.author !== share.ownerEd) {
+      console.warn(`shared blob ${blobId} from ${share.ownerEd} skipped: not a role the owner signed`)
+      continue
+    }
+    const row = { ownerEd: share.ownerEd, id, statement }
+    await put('shared_roles', row)
+    rows.push(row)
+  }
+
+  const statement = currentStatement(
+    rows.map((r) => r.statement),
+    share.ownerEd,
+    identity!.ed25519_public_hex,
+  )
+  if (!statement || statement.id === share.roleId) return share
+  const patch = { access: accessFrom(statement), roleId: statement.id, leftOut: [] }
+  await patchShare(share.ownerEd, patch)
+  // A closed role is a revocation, which leaves what was already read.
+  if (patch.access.open) await removeUncovered(share.ownerEd, patch.access)
+  return { ...share, ...patch }
+}
+
+/** Delete cached entries outside `access`, and their documents unless this
+ * device holds the same bytes for another entry, its own or a shared one. */
+async function removeUncovered(ownerEd: string, access: Access): Promise<void> {
+  const rows = await getAll<SharedEventRow>('shared_events')
+  const gone = rows.filter((r) => r.ownerEd === ownerEd && !admits(access, r.event.event))
+  if (gone.length === 0) return
+  for (const r of gone) await del('shared_events', [ownerEd, r.id])
+  const removed = new Set(gone)
+  const kept = new Set(
+    [...(await getAll<StoredEvent>('events')), ...rows.filter((r) => !removed.has(r)).map((r) => r.event)].map(attachmentOf),
+  )
+  for (const sha256 of new Set(gone.map((r) => attachmentOf(r.event)))) {
+    if (sha256 && !kept.has(sha256)) await del('attachments', sha256)
   }
 }
 
@@ -380,48 +470,64 @@ async function batchPullShare(
 export async function pullShared(): Promise<void> {
   if (!sharingClient || !identity) return
 
-  for (const share of await listShares()) {
+  const client = sharingClient
+  for (const stored of await listShares()) {
+    let share = stored
+    const leftOut = new Set<string>()
     try {
-      const ids = await sharingClient.listSharedBlobs(share.ownerEd)
+      const ids = await client.listSharedBlobs(share.ownerEd)
       if (ids === null) {
-        if (!share.stale) await putShare({ ...share, stale: true })
+        if (!share.stale) await patchShare(share.ownerEd, { stale: true })
         continue
       }
-      if (share.stale) await putShare({ ...share, stale: false })
+      share = await applyRoles(client, share, ids)
+      const stale = share.access?.open === false
+      if ((share.stale ?? false) !== stale) await patchShare(share.ownerEd, { stale })
+      if (stale) continue
+      share.leftOut?.forEach((id) => leftOut.add(id))
 
-      const known = new Set(
-        (
-          await getAllFromIndex<SharedEventRow>(
-            'shared_events',
-            'by-owner',
-            IDBKeyRange.only(share.ownerEd),
-          )
-        ).map((r) => r.id),
-      )
+      const known = new Set((await sharedEventsFor(share.ownerEd)).map((e) => e.event.id))
 
-      // The blobs this pull is actually missing — how many there are is what
-      // picks between the two paths below, and the `att-` lookups are the same
-      // IDB reads the per-blob loop would have made on its way past them.
-      const toFetch: string[] = []
-      for (const blobId of ids) {
-        if (blobId.startsWith('ev-')) {
-          if (!known.has(blobId.slice('ev-'.length))) toFetch.push(blobId)
-        } else if (blobId.startsWith('att-')) {
-          if ((await get('attachments', blobId.slice('att-'.length))) === undefined) toFetch.push(blobId)
+      // The blobs this pull is actually missing: how many there are is what
+      // picks between the two paths below.
+      const events = ids.filter((id) => {
+        const eventId = id.slice('ev-'.length)
+        return id.startsWith('ev-') && !known.has(eventId) && !leftOut.has(eventId)
+      })
+      const missingDocuments = async (): Promise<string[]> => {
+        // Under a role, only the documents behind entries it let in.
+        const wanted = share.access?.categories
+          ? new Set((await sharedEventsFor(share.ownerEd)).map(attachmentOf))
+          : null
+        const missing: string[] = []
+        for (const id of ids) {
+          const sha256 = id.slice('att-'.length)
+          if (!id.startsWith('att-') || (wanted && !wanted.has(sha256))) continue
+          if ((await get('attachments', sha256)) === undefined) missing.push(id)
+        }
+        return missing
+      }
+      const fetchEach = async (blobIds: string[]): Promise<void> => {
+        for (const blobId of blobIds) {
+          const sealed = await client.getSharedBlob(share.ownerEd, blobId)
+          if (sealed) await applyOrSkip(share, known, leftOut, blobId, sealed)
         }
       }
-      if (toFetch.length >= BATCH_PULL_THRESHOLD && supportsBatchSharedList(sharingClient)) {
-        if (await batchPullShare(sharingClient, share, known)) continue
-      }
 
-      for (const blobId of toFetch) {
-        const sealed = await sharingClient.getSharedBlob(share.ownerEd, blobId)
-        if (!sealed) continue
-        await applyOrSkip(share, known, blobId, sealed)
-      }
+      const missing = events.length + (await missingDocuments()).length
+      const walked =
+        missing >= BATCH_PULL_THRESHOLD &&
+        supportsBatchSharedList(client) &&
+        (await batchPullShare(client, share, known, leftOut))
+      if (!walked) await fetchEach(events)
+      if (!walked || share.access?.categories) await fetchEach(await missingDocuments())
     } catch (err) {
       // Left for the next pull rather than aborting every other share.
       console.warn(`shared pull for ${share.ownerEd} failed:`, err)
+    } finally {
+      if (leftOut.size !== (share.leftOut?.length ?? 0)) {
+        await patchShare(share.ownerEd, { leftOut: [...leftOut] })
+      }
     }
   }
 }

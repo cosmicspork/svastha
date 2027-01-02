@@ -12,6 +12,7 @@
 use crate::curation::{CurationRecord, SignedCurationRecord};
 use crate::envelope::{DataKey, EnvelopeError, SealedBox, WrappedKey};
 use crate::event::{Event, SignedEvent};
+use crate::role::{RoleStatement, SignedRoleStatement};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -133,6 +134,13 @@ impl Identity {
         };
         let signature = self.sign(&record.signing_bytes());
         SignedCurationRecord::new(record, signature.to_bytes())
+    }
+
+    /// Sign a role statement as the owner of a record (see [`crate::role`]). Its
+    /// lists are sorted first, so the same role always signs to the same bytes.
+    pub fn sign_role(&self, mut statement: RoleStatement) -> SignedRoleStatement {
+        statement.normalize();
+        SignedRoleStatement::sign(statement, self)
     }
 }
 

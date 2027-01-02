@@ -1,5 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import {
+  exchangeCode,
+  shareWith,
+  revokePerson,
   onboardViaUI,
   connectRelayViaUI,
   logBP,
@@ -9,17 +12,6 @@ import {
   RELAY,
 } from './helpers'
 import { stubAnswers } from './synthetic'
-
-/** Visit "Your people", set a display name, and return this identity's exchange
- * code (`svastha1:{ed}:{x}:{label}`). */
-async function openShareAndSetName(page: Page, name: string): Promise<string> {
-  await page.evaluate(() => {
-    window.location.hash = '#/share/people'
-  })
-  await page.getByTestId('display-name').fill(name)
-  await expect(page.getByTestId('my-code')).toContainText(encodeURIComponent(name))
-  return (await page.getByTestId('my-code').innerText()).trim()
-}
 
 async function waitForPushed(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -62,8 +54,8 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
   await waitForPushed(pageA)
 
   // A sets a name; B's code is grabbed out of band (read off B's screen here).
-  await openShareAndSetName(pageA, 'Alex')
-  const codeB = await openShareAndSetName(pageB, 'Bailey')
+  await exchangeCode(pageA, 'Alex')
+  const codeB = await exchangeCode(pageB, 'Bailey')
   const edB = codeB.split(':')[1]
   await pageB.evaluate(() => {
     window.location.hash = '#/'
@@ -71,16 +63,10 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
 
   // A enrolls B as a household grantee from the consolidated Sharing screen: scoped
   // grant + wrapped-keyring handoff.
-  await pageA.evaluate(() => {
-    window.location.hash = '#/share/people'
-  })
-  await pageA.getByTestId('enroll-paste').fill(codeB)
-  await expect(pageA.getByTestId('enroll-fingerprint')).toBeVisible()
-  await pageA.getByTestId('enroll-submit').click()
-  await expect(pageA.getByTestId('enroll-done')).toBeVisible()
+  await shareWith(pageA, codeB)
 
   // Baseline: access works before revocation.
-  const ownerEdA = (await openShareAndSetName(pageA, 'Alex')).split(':')[1]
+  const ownerEdA = (await exchangeCode(pageA, 'Alex')).split(':')[1]
   await pageB.evaluate(() => {
     window.location.hash = '#/share'
   })
@@ -90,16 +76,7 @@ test('devices & grants: enroll a grantee, then revoke-and-rotate cuts off future
   await personEntriesVisible(pageB, ownerEdA, ['120/80'])
 
   // A revokes B and rotates in one action, confirming the honest caveat.
-  await pageA.evaluate(() => {
-    window.location.hash = '#/share/people'
-  })
-  await pageA.getByTestId(`grant-revoke-${edB}`).click()
-  await expect(pageA.getByTestId('rotate-confirm')).toBeVisible()
-  await expect(pageA.getByTestId('revoke-caveat')).toContainText('already been decrypted')
-  await pageA.getByTestId('rotate-confirm-yes').click()
-  await expect(pageA.getByTestId('rotate-confirm')).toHaveCount(0)
-  // B is gone from the outgoing grant list.
-  await expect(pageA.getByTestId(`grant-${edB}`)).toHaveCount(0)
+  await revokePerson(pageA, edB)
 
   // A logs a NEW entry AFTER the rotation — it seals under the new epoch.
   await logFood(pageA, 'post-rotation-apple')
@@ -256,7 +233,7 @@ test('a vault that had a processing node opens, syncs, and can revoke its grant'
 
   // The grant is an ordinary row, and revoking it reaches the relay.
   await page.evaluate(() => (window.location.hash = '#/share/people'))
-  const row = page.getByTestId(`grant-${nodeEd}`)
+  const row = page.getByTestId(`person-${nodeEd}`)
   await expect(row).toContainText('Home node')
   await page.getByTestId(`grant-revoke-${nodeEd}`).click()
   await page.getByTestId('rotate-confirm-yes').click()

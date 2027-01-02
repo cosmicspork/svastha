@@ -179,3 +179,54 @@ export async function logFood(page: Page, item: string): Promise<void> {
   await page.getByTestId('save').click()
   await expect(page.getByTestId('spine-entry').filter({ hasText: item })).toBeVisible()
 }
+
+/** Open "Add someone" on Your people, set this identity's display name, and
+ * return its exchange code (`svastha1:{ed}:{x}:{label}`). */
+export async function exchangeCode(page: Page, name: string): Promise<string> {
+  await page.evaluate(() => (window.location.hash = '#/'))
+  await page.evaluate(() => (window.location.hash = '#/share/people'))
+  await page.getByTestId('add-someone').click()
+  await page.getByTestId('display-name').fill(name)
+  await page.getByText('Your code as text').click()
+  await expect(page.getByTestId('my-code')).toContainText(encodeURIComponent(name))
+  const code = (await page.getByTestId('my-code').innerText()).trim()
+  await page.keyboard.press('Escape')
+  return code
+}
+
+/** Share this identity's record with whoever owns `code`, with the role and
+ * categories the form starts on unless `choose` changes them. */
+export async function shareWith(page: Page, code: string, choose?: () => Promise<void>): Promise<void> {
+  await page.evaluate(() => (window.location.hash = '#/'))
+  await page.evaluate(() => (window.location.hash = '#/share/people'))
+  await page.getByTestId('add-someone').click()
+  await page.getByTestId('enroll-paste').fill(code)
+  await expect(page.getByTestId('enroll-fingerprint')).toBeVisible()
+  await choose?.()
+  await page.getByTestId('enroll-submit').click()
+  await expect(page.getByTestId('enroll-done')).toBeVisible()
+}
+
+/** Accept the invite from `name`, waiting for it to arrive. */
+export async function acceptInviteFrom(page: Page, name: string): Promise<void> {
+  const invite = page.getByTestId('invite-banner').filter({ hasText: name })
+  await syncUntil(page, async () => {
+    await page.evaluate(() => (window.location.hash = '#/'))
+    await page.evaluate(() => (window.location.hash = '#/share'))
+    await expect(invite).toBeVisible({ timeout: 3000 })
+  })
+  await invite.getByTestId('invite-accept').click()
+  await expect(invite).toHaveCount(0, { timeout: 30_000 })
+}
+
+/** Revoke a person from Your people and wait for the new key. */
+export async function revokePerson(page: Page, ed: string): Promise<void> {
+  await page.evaluate(() => (window.location.hash = '#/'))
+  await page.evaluate(() => (window.location.hash = '#/share/people'))
+  await page.getByTestId(`grant-change-${ed}`).click()
+  await page.getByTestId(`grant-revoke-${ed}`).click()
+  await expect(page.getByTestId('revoke-caveat')).toContainText('already seen')
+  await page.getByTestId('rotate-confirm-yes').click()
+  await expect(page.getByTestId('rotate-confirm')).toHaveCount(0)
+  await expect(page.getByTestId(`grant-${ed}`)).toHaveCount(0)
+}

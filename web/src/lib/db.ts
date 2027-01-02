@@ -119,6 +119,14 @@ export const MIGRATIONS: ((db: IDBDatabase, tx: IDBTransaction) => void)[] = [
   (db) => {
     db.createObjectStore('secrets')
   },
+  // v12: signed role statements (see lib/roles.ts): the ones this record's owner
+  // made, and the ones in each record shared with this device. Apart, like
+  // `events` and `shared_events`, because only the first is this vault's own.
+  (db) => {
+    db.createObjectStore('roles', { keyPath: 'id' })
+    const shared = db.createObjectStore('shared_roles', { keyPath: ['ownerEd', 'id'] })
+    shared.createIndex('by-owner', 'ownerEd')
+  },
 ]
 
 function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {
