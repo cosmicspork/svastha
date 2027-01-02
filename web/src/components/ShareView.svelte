@@ -13,7 +13,7 @@
   import { fingerprint } from '../lib/exchange'
   import { base64ToBytes } from '../lib/base64'
   import { buildTimeline, type TimelineEntry, type AttachmentRef } from '../lib/timeline'
-  import { mimeForDocName } from '../lib/provenance'
+  import { friendlyDocName, mimeForDocName } from '../lib/provenance'
   import ClinicianSummary from './ClinicianSummary.svelte'
   import PharmacyMedList from './PharmacyMedList.svelte'
   import AttachmentViewer from './AttachmentViewer.svelte'
@@ -136,8 +136,8 @@
       seen.set(sha, se.event.effective_at ?? result.bundle.createdAt)
     }
     return [...seen.entries()]
-      .map(([sha256, recordedIso]) => ({ sha256, name: documents[sha256].name, recordedIso }))
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(([sha256, recordedIso]) => ({ sha256, name: friendlyDocName(documents[sha256].name), recordedIso }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
   })
 
   function openSourceDoc(entry: SourceDocEntry): void {

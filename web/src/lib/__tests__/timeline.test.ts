@@ -428,7 +428,7 @@ describe('buildTimeline: clinical/other default formatting', () => {
       'all',
     )[0].entries[0]
     expect(entry.label).toBe('observation')
-    expect(entry.hint).toBe('import:Nebraska Medicine')
+    expect(entry.hint).toBe('Imported from Nebraska Medicine')
   })
 
   it('leaves the hint empty when a self-logged row carries no code', () => {
