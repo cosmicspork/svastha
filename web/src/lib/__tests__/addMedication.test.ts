@@ -131,6 +131,55 @@ describe('planAddMedication', () => {
   })
 })
 
+describe('adding a medication picked from the dictionary', () => {
+  const now = new Date(NOW)
+  const code: Code = { system: RXNORM, code: '198440', display: 'acetaminophen 500 MG Oral Tablet' }
+  const picked: AddMedicationFields = {
+    name: 'acetaminophen 500 MG Oral Tablet',
+    code,
+    dose: '',
+    schedule: '',
+    route: '',
+    as_needed: false,
+    started: '',
+  }
+  const rowsOf = (events: StoredEvent[], stopped: string[] = []) =>
+    buildSummary(events, { now: NOW, status: new Map(stopped.map((k) => [k, 'inactive' as const])) }).medications
+
+  it('writes the code and its name, and no text value', () => {
+    const plan = planAddMedication(picked, [], now)
+    expect(plan.kind === 'add' && plan.draft).toEqual({
+      kind: 'medication_statement',
+      code,
+      effective_at: toLocalIso(now),
+      value: null,
+    })
+  })
+
+  it.each([
+    ['as it is', RXNORM],
+    ['under its OID', 'urn:oid:2.16.840.1.113883.6.88'],
+  ])('finds the same code already on the list, recorded %s', (_label, system) => {
+    const rows = rowsOf([statement({ code: { system, code: '198440', display: 'Tylenol' } })])
+    const plan = planAddMedication(picked, rows, now)
+    expect(plan.kind === 'existing' && plan.row.label).toBe('Tylenol')
+  })
+
+  it.each([
+    ['the same number in another system', { code: { system: 'http://hl7.org/fhir/sid/ndc', code: '198440' } }],
+    ['the same words as free text', { text: 'acetaminophen 500 MG Oral Tablet' }],
+  ])('does not take %s for the same medication', (_label, identity) => {
+    expect(planAddMedication(picked, rowsOf([statement(identity)]), now).kind).toBe('add')
+  })
+
+  it('makes a stopped one current again only where the new statement joins it', () => {
+    const joins = statement({ code })
+    const beside = statement({ code: { ...code, system: 'urn:oid:2.16.840.1.113883.6.88' } })
+    const plans = [joins, beside].map((e) => planAddMedication(picked, rowsOf([e], [conceptKey(e.event)]), now))
+    expect(plans.map((p) => p.kind === 'add' && p.reactivate)).toEqual([true, false])
+  })
+})
+
 describe('adding a medication from its logged doses', () => {
   const now = new Date(NOW)
   const blank: AddMedicationFields = { name: '', dose: '', schedule: '', route: '', as_needed: false, started: '' }

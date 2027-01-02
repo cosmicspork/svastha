@@ -101,3 +101,60 @@ test('add a medication from its logged doses, which link to it', async ({ page }
     'Used 2× in the last 30 days · last today',
   )
 })
+
+test('a picked name is coded offline, and a later dose of it offers an amount', async ({ page, context }) => {
+  test.slow()
+  await onboardViaUI(page)
+  await page.evaluate(() => (window.location.hash = '#/medications'))
+  await page.getByTestId('medications-add').click()
+  // Without the dictionary the sheet says so, and takes the name as typed.
+  await expect(page.getByTestId('add-med-no-dictionary')).toBeVisible()
+  await page.getByTestId('add-med-name').fill('Ashwagandha')
+  await expect(page.getByTestId('add-med-matches')).toHaveCount(0)
+  await page.getByTestId('add-med-save').click()
+  await expect(row(page, 'Ashwagandha')).toHaveCount(1)
+
+  await page.evaluate(async () => {
+    const { downloadDictionary, fetchManifest } = await import('/src/lib/dictionary.ts')
+    const manifest = await fetchManifest()
+    await downloadDictionary({ ...manifest, files: manifest.files.filter((f) => f.label === 'RxNorm') })
+  })
+  await context.setOffline(true)
+  await page.getByTestId('medications-add').click()
+  await expect(page.getByTestId('add-med-no-dictionary')).toHaveCount(0)
+  const name = page.getByTestId('add-med-name')
+
+  // Free text stays one tap away with the dictionary there.
+  await name.fill('Triphala churna')
+  await page.getByTestId('add-med-as-typed').click()
+  await expect(page.getByTestId('add-med-matches')).toHaveCount(0)
+  await page.getByTestId('add-med-save').click()
+  await expect(row(page, 'Triphala churna')).toHaveCount(1)
+
+  await page.getByTestId('medications-add').click()
+  await name.fill('paracetamol 500')
+  const match = page.getByTestId('add-med-match').filter({ hasText: /^acetaminophen 500 MG Oral Tablet/ }).first()
+  await expect(match).toContainText('Another name for paracetamol')
+  await match.click()
+  await expect(page.getByTestId('add-med-chosen')).toHaveText('acetaminophen 500 MG Oral Tablet')
+  await page.getByTestId('add-med-change').click()
+  await expect(name).toHaveValue('paracetamol 500')
+  await match.click()
+  await page.getByTestId('add-med-save').click()
+  await expect(row(page, 'acetaminophen 500 MG Oral Tablet')).toHaveCount(1)
+
+  // The same code again is the medication already on the list.
+  await page.getByTestId('medications-add').click()
+  await name.fill('acetaminophen 500 tablet')
+  await match.click()
+  await expect(page.getByTestId('add-med-duplicate')).toBeVisible()
+  await page.getByTestId('add-med-cancel').click()
+
+  await openLog(page, 'med')
+  await page.getByTestId('dose-med-chip').filter({ hasText: 'acetaminophen' }).click()
+  await page.getByTestId('dose-amount').fill('2')
+  await page.getByTestId('dose-unit').selectOption({ label: 'tablets' })
+  await page.getByTestId('save').click()
+  await expect(page.getByTestId('spine-entry').filter({ hasText: 'Took acetaminophen' })).toContainText('2 tablets')
+  await context.setOffline(false)
+})

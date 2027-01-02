@@ -174,10 +174,10 @@ export function standingMedDraft(name: string, effectiveAt: string): Draft {
   return { kind: 'medication_statement', effective_at: effectiveAt, value: text(name.trim()) }
 }
 
-/** The standing medication for doses logged before there was one: the dose's
- * own identity under the other kind, copied and not trimmed or re-typed, so the
- * doses already logged link to it (see summary.ts's `standingKeyForDose`). */
-export function standingMedFromDose(identity: DoseIdentity, effectiveAt: string): Draft {
+/** A standing medication under an identity that must be copied as it is, not
+ * trimmed or re-typed: a code picked from the dictionary, or what doses already
+ * logged call it, which is how they link (summary.ts's `standingKeyForDose`). */
+export function standingMedOf(identity: DoseIdentity, effectiveAt: string): Draft {
   return 'code' in identity
     ? { kind: 'medication_statement', code: identity.code, effective_at: effectiveAt, value: null }
     : { kind: 'medication_statement', effective_at: effectiveAt, value: text(identity.text) }
