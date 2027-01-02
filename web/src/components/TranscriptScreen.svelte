@@ -453,6 +453,7 @@
     background: var(--flare-muted);
     color: var(--flare-ink);
     font-weight: 700;
+    white-space: nowrap;
   }
 
   .small {

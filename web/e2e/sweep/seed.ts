@@ -216,6 +216,9 @@ async function seedHandwriting(page: Page): Promise<void> {
   await page.getByTestId('paper-file').setInputFiles('../fixtures/ocr/handwritten-prescription.png')
   await expect(page.getByTestId('paper-thumbs').locator('img')).toHaveCount(1)
   await page.getByTestId('paper-caption').fill('Handwritten prescription')
+  // At its own time: entries logged in one minute share a group, and a viewer.
+  await page.getByTestId('time-earlier').click()
+  await page.getByTestId('effective-at').fill(localDatetimeInput(new Date(Date.now() - 20 * HOUR)))
   await page.getByTestId('save').click()
   await page.getByTestId('bulk-read-import-decline').click({ timeout: 3000 }).catch(() => undefined)
   await expect(page).toHaveURL(/#\/timeline$/)

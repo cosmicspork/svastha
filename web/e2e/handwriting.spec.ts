@@ -68,7 +68,6 @@ async function configure(page: Page, visionModel?: string): Promise<void> {
 }
 
 async function readPage(page: Page): Promise<void> {
-  await page.evaluate(() => (window.location.hash = '#/timeline'))
   await page.getByTestId('spine-entry').first().getByTestId('spine-entry-trigger').click()
   await expect(page.getByTestId('viewer-image')).toBeVisible()
   await page.getByTestId('viewer-read').click()
@@ -85,6 +84,9 @@ async function addPage(page: Page): Promise<void> {
   await expect(page.getByTestId('paper-thumbs').locator('img')).toHaveCount(1)
   await page.getByTestId('save').click()
   await page.getByTestId('bulk-read-import-decline').click()
+  // The form goes there itself. Going first would have it open the timeline a
+  // second time, under a viewer already showing.
+  await expect(page).toHaveURL(/#\/timeline$/)
 }
 
 test('a handwritten page is sent only after consent, checked, saved, and found by search', async ({ page }) => {

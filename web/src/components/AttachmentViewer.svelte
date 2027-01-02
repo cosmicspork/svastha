@@ -324,6 +324,8 @@
     margin-left: auto;
     margin-right: var(--space-3);
     font-size: var(--text-sm);
+    /* The viewer's white text would vanish on the light theme's button. */
+    color: var(--text);
   }
 
   .read + .read {
