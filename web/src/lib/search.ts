@@ -8,6 +8,7 @@ import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import { shortenSystem, type Code } from './codes'
 import { categorize, CATEGORY_META } from './category'
 import { isoToMillis } from './time'
+import { isTranscript } from './transcripts'
 
 /** Cap on returned hits — a search box wants the strongest matches, not the
  * whole record; the UI notes when more were elided. */
@@ -62,7 +63,20 @@ function haystack(ev: Ev, index: Map<string, string>, dictionary: Map<string, st
     .toLowerCase()
 }
 
-function labelFor(ev: Ev, index: Map<string, string>, dictionary: Map<string, string>): string {
+/** A transcript is a whole page, so its row shows the line that matched. */
+function matchingLine(text: string, terms: string[]): string {
+  const lines = text.split('\n')
+  const matches = (line: string) => terms.filter((t) => line.toLowerCase().includes(t)).length
+  return lines.reduce((best, line) => (matches(line) > matches(best) ? line : best), lines[0])
+}
+
+function labelFor(
+  ev: Ev,
+  index: Map<string, string>,
+  dictionary: Map<string, string>,
+  terms: string[],
+): string {
+  if (isTranscript(ev) && ev.value && 'text' in ev.value) return matchingLine(ev.value.text, terms)
   const resolved = ev.code?.display ?? resolveDisplay(index, ev.code, dictionary)
   if (resolved) return resolved
   if (ev.value && 'text' in ev.value && ev.value.text.trim()) return ev.value.text
@@ -95,7 +109,7 @@ export function searchEvents(
     if (!terms.every((t) => blob.includes(t))) continue
     matched.push({
       event: e,
-      label: labelFor(ev, index, dictionary),
+      label: labelFor(ev, index, dictionary, terms),
       coding: ev.code ? `${shortenSystem(ev.code.system)} ${ev.code.code}` : '',
       category: CATEGORY_META[categorize(ev)].label,
     })

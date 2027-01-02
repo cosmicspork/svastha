@@ -74,6 +74,7 @@ export function friendlySource(source: string | null | undefined): string {
   if (!source) return 'Unknown source'
   if (source === 'self') return 'Logged by you'
   if (source === 'ocr') return 'Read from a page'
+  if (source === 'transcript') return 'Transcript of a page'
   if (source.startsWith('import:')) {
     // Drop the prefix and a trailing file extension so "import:Mercy Health.xml"
     // reads as "Imported from Mercy Health".

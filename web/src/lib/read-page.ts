@@ -1,7 +1,8 @@
 // Reading a captured page on this device and proposing what it says.
 //
 // The whole path is local except one call: transcribe here, send only the text
-// for coding, validate the reply here. The page image never leaves the device.
+// for coding, validate the reply here. Nothing in this module can send a page
+// image. That is `handwriting.ts`, and only when the owner asks for it on a page.
 //
 // **Local drafts skip the mailbox entirely.** The proposal mechanism exists
 // because another identity cannot sign as the owner, so its suggestions travel as
@@ -13,6 +14,7 @@ import {
   extract_system_prompt,
   extract_user_prompt,
   code_from_lines,
+  codable_lines,
   event_id,
 } from './svastha'
 import { pdfTextEngine } from './pdf'
@@ -20,7 +22,8 @@ import { imageOcrEngine } from './ocr-engine'
 import { assetsEnabled, pageReadingEnabled } from './ocr-assets'
 import { renderPages } from './ocr-layout'
 import { UnreadablePageError, type OcrLine } from './ocr'
-import { loadConfig, chatComplete, InferenceError } from './inference'
+import { loadConfig, chatComplete, InferenceError, type InferenceConfig } from './inference'
+import type { TranscriptMethod } from './transcripts'
 import { buildProposalRecord, getProposal, upsertProposal, type DraftEvent } from './proposals'
 import { clearUnusableReplies, MAX_UNUSABLE_REPLIES, recordUnusableReply } from './read-attempts'
 import { session } from './session.svelte'
@@ -66,6 +69,36 @@ export { UnreadablePageError }
  * where they hit it, so the UI can offer that instead of only naming it. */
 export class ReadingOffError extends UnreadablePageError {}
 
+/** The reader on this device found nothing on the image, or is not confident in
+ * what it found. Carries what it found, for the owner to correct. */
+export class UnsurePageError extends UnreadablePageError {
+  constructor(readonly found: string[]) {
+    super(
+      "Couldn't read this page. It may be handwritten, or the photo may not be clear enough for the reader on this device.",
+    )
+  }
+}
+
+/**
+ * The least confidence, averaged over a page's characters, at which the reader's
+ * text goes on to be coded.
+ *
+ * Measured with the shipped reader: the printed pages in `fixtures/ocr` score
+ * 0.91 to 0.92, and prescriptions set in six handwriting faces 0.31 to 0.70,
+ * with doses among the misreadings ("500 mg" as "soo wg").
+ */
+export const MIN_PAGE_CONFIDENCE = 0.75
+
+function pageConfidence(lines: OcrLine[]): number {
+  let characters = 0
+  let total = 0
+  for (const word of lines.flatMap((line) => line.words)) {
+    characters += word.text.length
+    total += word.conf * word.text.length
+  }
+  return characters > 0 ? total / characters : 0
+}
+
 /** The endpoint answered with something that was not a findings object. Kept
  * apart from "nothing on this page": one is worth retrying, and the other is a
  * conclusion about the page. */
@@ -110,11 +143,8 @@ export async function transcribe(bytes: Uint8Array, mime: string): Promise<OcrLi
   }
 
   const recognized = await imageOcrEngine.recognize(bytes, mime)
-  if (recognized.length > 0) return [recognized]
-
-  throw new UnreadablePageError(
-    "Couldn't read this page — nothing legible was found on it, and handwriting isn't supported.",
-  )
+  if (pageConfidence(recognized) >= MIN_PAGE_CONFIDENCE) return [recognized]
+  throw new UnsurePageError(recognized.map((line) => line.text))
 }
 
 /** The prompt body: the schema, then the page as {@link renderPages} shows it. */
@@ -188,14 +218,7 @@ export async function readAndPropose(
   mime: string,
   fromPage = 1,
 ): Promise<ReadResult> {
-  const config = await loadConfig()
-  if (!config?.endpoint || !config.model) {
-    throw new InferenceError(
-      'No inference endpoint is configured on this device (Settings → AI).',
-    )
-  }
-  if (!session.identity) throw new Error('Unlock the vault before reading a page.')
-
+  const config = await codingConfig()
   await initSvastha()
   const document = await transcribe(bytes, mime)
   const totalPages = document.length
@@ -208,15 +231,60 @@ export async function readAndPropose(
   const chunk = document
     .slice(start - 1, toPage)
     .map((page) => page.map((line) => ({ ...line, index: ++numbered })))
-  const lines = chunk.flat()
-  const span = { fromPage: start, toPage, totalPages }
+  return propose(config, sourceSha, chunk, METHOD, { fromPage: start, toPage, totalPages })
+}
 
-  const answer = await chatComplete(config, extract_system_prompt(), buildExtractionPrompt(chunk))
+/**
+ * Propose entries from a transcript the owner has checked.
+ *
+ * The lines sent are also the lines each finding must quote, and a line with a
+ * part nobody could read is withheld from both.
+ */
+export async function proposeFromTranscript(
+  sourceSha: string,
+  transcript: string[],
+  method: TranscriptMethod,
+): Promise<ReadResult> {
+  const config = await codingConfig()
+  await initSvastha()
+  const codable = JSON.parse(codable_lines(JSON.stringify(transcript))) as string[]
+  const page = codable.map((text, i): OcrLine => {
+    const words = text ? [{ text, x0: 0, x1: text.length, y0: i, y1: i + 1, conf: 1 }] : []
+    return { index: i + 1, words, text, y: i }
+  })
+  return propose(config, sourceSha, [page], method, { fromPage: 1, toPage: 1, totalPages: 1 })
+}
+
+async function codingConfig(): Promise<InferenceConfig> {
+  const config = await loadConfig()
+  if (!config?.endpoint || !config.model) {
+    throw new InferenceError(
+      'No inference endpoint is configured on this device (Settings → AI).',
+    )
+  }
+  if (!session.identity) throw new Error('Unlock the vault before reading a page.')
+  return config
+}
+
+/** Code some pages' lines and file what holds up into the review queue. */
+async function propose(
+  config: InferenceConfig,
+  sourceSha: string,
+  chunk: OcrLine[][],
+  method: string,
+  span: Pick<ReadResult, 'fromPage' | 'toPage' | 'totalPages'>,
+): Promise<ReadResult> {
+  const lines = chunk.flat()
+  // With every line withheld there is nothing to ask about, but drafts from an
+  // earlier version of the transcript still have to go.
+  const answer = lines.some((line) => line.text !== '')
+    ? await chatComplete(config, extract_system_prompt(), buildExtractionPrompt(chunk))
+    : '{"findings":[]}'
   const coded = JSON.parse(
     code_from_lines(answer, JSON.stringify(lines.map((l) => l.text))),
   ) as Coded
 
-  const readId = proposalIdFor(sourceSha, start)
+  const readId = proposalIdFor(sourceSha, span.fromPage)
   // No findings object, or findings of which none held up. Either way a verdict
   // on the reply; an empty findings list is a usable answer about the page.
   const unusable = coded.unparseable || (coded.drafts.length === 0 && coded.dropped > 0)
@@ -232,14 +300,14 @@ export async function readAndPropose(
 
   const record = buildProposalRecord({
     id: readId,
-    fromEd: session.identity.ed25519_public_hex,
+    fromEd: session.identity!.ed25519_public_hex,
     mailboxItemId: '',
     sentAt: Date.now(),
     local: true,
     drafts: coded.drafts.map((draft) => ({
       event: toDraftEvent(draft, sourceSha),
       source_blob: sourceSha,
-      method: METHOD,
+      method,
       model: config.model,
     })),
   })

@@ -1,5 +1,6 @@
 // The symptom log: one list to read aloud, grouped by day, with a count for each
 // symptom over the same entries. Pure over its inputs; Symptoms.svelte loads them.
+import { isTranscript } from './transcripts'
 import type { StoredEvent } from './events'
 import { categorize } from './category'
 import { buildCodeNameIndex } from './code-names'
@@ -54,6 +55,7 @@ export function symptomEntries(
   // A note is its own event; sharing the timestamp is what ties the two.
   const notes = new Map<string, string[]>()
   for (const { event } of visible) {
+    if (isTranscript(event)) continue
     if (categorize(event) !== 'note' || !event.effective_at || !event.value || !('text' in event.value)) continue
     notes.set(event.effective_at, [...(notes.get(event.effective_at) ?? []), event.value.text])
   }

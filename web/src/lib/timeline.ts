@@ -25,6 +25,7 @@ import { buildCodeNameIndex, resolveDisplay } from './code-names'
 import type { EventKind } from './drafts'
 import type { StoredEvent } from './events'
 import { dayKey, formatDay } from './time'
+import { isTranscript } from './transcripts'
 
 /** The first event's raw provenance/coding, carried through for the spine
  * row's inline detail panel (SpineEntry). A group can fold several events
@@ -410,6 +411,7 @@ function formatPaperRecord(
   attachments: AttachmentRef[],
 ): Omit<TimelineEntry, 'effective_at' | 'category' | 'eventIds' | 'detail' | 'notes'> {
   const caption = events
+    .filter((e) => !isTranscript(e))
     .map(textOf)
     .filter((t): t is string => t !== null)
     .join(', ')
@@ -516,6 +518,10 @@ export function buildTimeline(
 
   const built: Built[] = []
   for (const group of groups.values()) {
+    // Tags and hides are kept under a row's first event, and events arrive in
+    // hash order, so a transcript saved later could take that place and lose the
+    // document its tags.
+    group.events.sort((a, b) => Number(isTranscript(a)) - Number(isTranscript(b)))
     const first = group.events[0]
     const attachments = group.category === 'note' ? attachmentRefs(group.events) : []
     // A paper record's caption text event is its label, not detail-panel
